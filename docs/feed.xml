@@ -7,7 +7,700 @@
     <atom:link href="https://sedzinfo.github.io/vignettes/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Tutorials in R with the code on every page: psychometrics, adaptive testing, scale validation, statistics, machine learning and data visualisation with real data.</description>
     <language>en</language>
-    <lastBuildDate>Sat, 28 Nov 2026 18:48:24 +0200</lastBuildDate>
+    <lastBuildDate>Sat, 28 Nov 2026 21:09:57 +0200</lastBuildDate>
+    <item>
+      <title>The Crowded Sky: Every Working Satellite Around the Earth</title>
+      <link>https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SATELLITES.html</link>
+      <guid isPermaLink="true">https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SATELLITES.html</guid>
+      <pubDate>Sat, 28 Nov 2026 21:09:57 +0200</pubDate>
+      <category>R</category>
+      <category>Illustrations in R</category>
+      <description>Every working satellite around the Earth on a 3D globe, placed from CelesTrak’s orbital data: how crowded the sky has become since Starlink, where the satellites fly, when they were launched, who owns them, and where Greece’s own satellites are.</description>
+      <content:encoded><![CDATA[<p><em>Every working satellite around the Earth on a 3D globe, placed from CelesTrak’s orbital data: how crowded the sky has become since Starlink, where the satellites fly, when they were launched, who owns them, and where Greece’s own satellites are.</em></p>
+<p><img src="https://sedzinfo.github.io/vignettes/illustration/social-card.png" alt="Illustrations in R" width="1200" height="630"></p>
+<section id="what-is-this" class="level2">
+<h2 class="anchored" data-anchor-id="what-is-this">What is this?</h2>
+<p>Satellites carry telephone calls and television, watch the weather, the crops and the forests, guide ships, planes and cars, and, more and more since 2019, bring the internet to homes from low orbits. This story places every working satellite around the Earth at one moment, from the orbits that CelesTrak publishes, and asks five questions:</p>
+<ol type="1">
+<li><strong>How crowded is the sky?</strong></li>
+<li><strong>Where do the satellites fly?</strong></li>
+<li><strong>When were they launched?</strong></li>
+<li><strong>Who owns them?</strong></li>
+<li><strong>Where are Greece’s satellites?</strong></li>
+</ol>
+<p>The data are CelesTrak’s (Kelso 2026): the orbit of every working satellite, which it updates every two hours, and its catalogue of every object put into orbit, with its owner and its launch date. They are downloaded when the page is rendered. The globes can be turned with the mouse and zoomed, and every satellite shows its name when the pointer is over it.</p>
+<hr>
+</section>
+<section id="packages" class="level2">
+<h2 class="anchored" data-anchor-id="packages">Packages</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre><code class="language-r"># install.packages(c("plotly","rnaturalearth","rnaturalearthdata","sf"))
+library(plotly)
+library(rnaturalearth)</code></pre></div></div>
+</details>
+</div>
+</section>
+<section id="the-data" class="level2">
+<h2 class="anchored" data-anchor-id="the-data">The data</h2>
+<p>An orbit is given by six numbers: its size, its shape, its tilt to the equator, how it is turned around the Earth’s axis and within its own plane, and where the satellite was on it at a given moment. From them, Kepler’s equation tells where the satellite is at any other moment; the page also turns each orbit a little every day, as the Earth’s flattened shape does (Vallado 2013). Each satellite is placed where it was when the orbits were downloaded. For most of them, whose orbits were measured a day or two before, that place is right to within some tens of kilometres: enough to see the whole sky at once, but not to find a satellite in the night sky, which takes the full model that the orbits are fitted with. The coastlines of the globes are Natural Earth’s.</p>
+<p>CelesTrak counts a satellite as active, and this page as working, when it is operational, partly operational, kept as a backup or a spare, or on an extended mission.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre><code class="language-r"># CelesTrak updates the orbits every two hours and its catalogue once or twice a day, and asks that
+# each be downloaded at most once per update: a copy is kept on this computer, and downloaded again
+# only when it is older than that
+kept&lt;-tools::R_user_dir("illustration",which="cache")
+dir.create(kept,recursive=TRUE,showWarnings=FALSE)
+download_kept&lt;-function(url,name,hours) {
+  file&lt;-file.path(kept,name)
+  if(!file.exists(file)||difftime(Sys.time(),file.mtime(file),units="hours")&gt;hours) {
+    temporary&lt;-tempfile()
+    download.file(url,temporary,quiet=TRUE,mode="wb")
+    file.copy(temporary,file,overwrite=TRUE)
+  }
+  return(file)
+}
+orbits_file&lt;-download_kept(paste0("https://celestrak.org/NORAD/elements/gp.php",
+                                  "?GROUP=active&amp;FORMAT=csv"),"celestrak_active.csv",2)
+catalogue_file&lt;-download_kept("https://celestrak.org/pub/satcat.csv","celestrak_satcat.csv",12)
+# the orbit of every working satellite, with its owner and launch date from the catalogue
+sat&lt;-merge(read.csv(orbits_file),
+           read.csv(catalogue_file)[,c("NORAD_CAT_ID","OWNER","LAUNCH_DATE")],by="NORAD_CAT_ID")
+sat$launched&lt;-as.Date(sat$LAUNCH_DATE)
+sat$year&lt;-as.integer(format(sat$launched,"%Y"))
+# the moment of the page: when the orbits were downloaded, to the minute
+moment&lt;-as.POSIXct(trunc(file.mtime(orbits_file),"mins"))
+mu&lt;-398600.4418         # the Earth's gravity, km³/s²
+earth_radius&lt;-6378.137  # at the equator, km
+j2&lt;-1.08263e-3          # how much the Earth is flattened
+# where satellites are at a moment, from their orbits, in kilometres from the centre of the Earth
+# on axes that turn with it: x towards longitude 0, y towards 90° East, z towards the North Pole.
+# `shift` moves each satellite along its orbit by that angle, to draw the whole orbit
+place&lt;-function(x,moment,shift=0) {
+  epoch&lt;-as.POSIXct(x$EPOCH,format="%Y-%m-%dT%H:%M:%OS",tz="UTC")
+  seconds&lt;-as.numeric(difftime(moment,epoch,units="secs"))
+  motion&lt;-x$MEAN_MOTION*2*pi/86400             # radians a second
+  size&lt;-(mu/motion^2)^(1/3)                    # half the longest width of the orbit, km
+  e&lt;-x$ECCENTRICITY
+  tilt&lt;-x$INCLINATION*pi/180
+  # the Earth's flattening turns the plane of each orbit, and the orbit within its plane, a little
+  # every day
+  turn&lt;-1.5*motion*j2*(earth_radius/(size*(1-e^2)))^2
+  node&lt;-x$RA_OF_ASC_NODE*pi/180-turn*cos(tilt)*seconds
+  perigee&lt;-x$ARG_OF_PERICENTER*pi/180+turn/2*(5*cos(tilt)^2-1)*seconds
+  anomaly&lt;-(x$MEAN_ANOMALY*pi/180+motion*seconds+shift)%%(2*pi)
+  # Kepler's equation, solved by Newton's method
+  eccentric&lt;-anomaly
+  for(step in 1:20)
+    eccentric&lt;-eccentric-(eccentric-e*sin(eccentric)-anomaly)/(1-e*cos(eccentric))
+  distance&lt;-size*(1-e*cos(eccentric))
+  angle&lt;-perigee+2*atan2(sqrt(1+e)*sin(eccentric/2),sqrt(1-e)*cos(eccentric/2))
+  space_x&lt;-distance*(cos(node)*cos(angle)-sin(node)*sin(angle)*cos(tilt))
+  space_y&lt;-distance*(sin(node)*cos(angle)+cos(node)*sin(angle)*cos(tilt))
+  # how far the Earth has turned at that moment: Greenwich sidereal time
+  days&lt;-as.numeric(moment)/86400-10957.5
+  earth&lt;-((280.46061837+360.98564736629*days)%%360)*pi/180
+  result&lt;-data.frame(x=cos(earth)*space_x+sin(earth)*space_y,
+                     y=cos(earth)*space_y-sin(earth)*space_x,
+                     z=distance*sin(angle)*sin(tilt),
+                     height=distance-earth_radius,
+                     mean_height=size-earth_radius)
+  return(result)
+}
+sat&lt;-cbind(sat,place(sat,moment))
+sat$tilt&lt;-sat$INCLINATION
+sat$period&lt;-1440/sat$MEAN_MOTION   # minutes to go once around the Earth
+# the large internet constellations, by the names of their satellites; Greece's satellites, by
+# their owner (Hellas Sat 4 is shared with Saudi Arabia); and all the others
+groups&lt;-c(Starlink="Starlink (SpaceX)",OneWeb="OneWeb (Eutelsat)",Kuiper="Kuiper (Amazon)",
+          China="Qianfan and Guowang (China)",Other="Other satellites",
+          Greece="Greece's satellites")
+sat$group&lt;-"Other"
+sat$group[grepl("^STARLINK",sat$OBJECT_NAME)]&lt;-"Starlink"
+sat$group[grepl("^ONEWEB",sat$OBJECT_NAME)]&lt;-"OneWeb"
+sat$group[grepl("^KUIPER",sat$OBJECT_NAME)]&lt;-"Kuiper"
+sat$group[grepl("^QIANFAN|^HULIANWANG DIGUI",sat$OBJECT_NAME)]&lt;-"China"
+sat$group[sat$OWNER%in%c("GREC","GRSA")]&lt;-"Greece"
+sat$group&lt;-factor(sat$group,levels=names(groups))
+count&lt;-table(sat$group)
+# the owners, by CelesTrak's codes: countries, and organisations or companies of several countries
+# (the codes without a name here keep their code). TBD: not yet known
+owner_name&lt;-c(US="United States",PRC="China",UK="United Kingdom",CIS="Russia (CIS)",JPN="Japan",
+              IT="Italy",IND="India",SKOR="South Korea",GER="Germany",FR="France",
+              ESA="European Space Agency",SPN="Spain",CA="Canada",TURK="Türkiye",
+              GREC="Greece",GRSA="Greece")
+sat$owner&lt;-ifelse(sat$OWNER%in%names(owner_name),owner_name[sat$OWNER],sat$OWNER)
+owners&lt;-sort(table(sat$owner[sat$OWNER!="TBD"]),decreasing=TRUE)</code></pre></div></div>
+</details>
+</div>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre><code class="language-r">greek_red&lt;-"#d62728"
+blue&lt;-"#1f77b4"
+gray&lt;-"#9e9e9e"
+light_gray&lt;-"#e3e3e3"
+dark_gray&lt;-"#6b6b6b" # also the colour of the notes and the labels
+# a colour for each group of satellites, the same on every chart; the five colours apart from gray
+# were checked for colour blindness
+group_colour&lt;-c(Starlink=blue,OneWeb="#1b9e77",Kuiper="#c47f17",China="#e377c2",Other=gray,
+                Greece=greek_red)
+# the source of a chart, as a note under it, and the common layout; a globe has no x and y axes
+chart&lt;-function(p,title,source,y_title="",x_title="",y_axis=list(),x_axis=list(),
+                annotations=list(),margin=list(t=70,b=90),note_y=-0.16,...) {
+  note&lt;-list(text=paste("Source:",source),xref="paper",yref="paper",x=0,y=note_y,xanchor="left",
+             yanchor="top",showarrow=FALSE,font=list(size=11,color=dark_gray))
+  result&lt;-layout(p,
+                 title=list(text=title,x=0.02,xanchor="left",y=0.97,yanchor="top"),
+                 margin=margin,
+                 annotations=c(annotations,list(note)),
+                 ...)
+  if(nchar(paste0(y_title,x_title))&gt;0||length(c(y_axis,x_axis))&gt;0)
+    result&lt;-layout(result,yaxis=c(list(title=y_title),y_axis),xaxis=c(list(title=x_title),x_axis))
+  result&lt;-config(result,displaylogo=FALSE)
+  return(result)
+}
+legend_top&lt;-list(orientation="h",x=0,y=1.02,yanchor="bottom",itemsizing="constant")
+# short labels of numbers and dates, and lists of names in words
+number&lt;-function(x) {
+  result&lt;-format(round(x),big.mark=",",trim=TRUE,scientific=FALSE)
+  return(result)
+}
+ordinal&lt;-function(n) {
+  suffix&lt;-ifelse(n%%100%in%11:13,"th",c("th","st","nd","rd",rep("th",6))[n%%10+1])
+  result&lt;-paste0(n,suffix)
+  return(result)
+}
+in_words&lt;-function(x) {
+  result&lt;-if(length(x)&lt;2) x else paste(paste(x[-length(x)],collapse=", "),"and",x[length(x)])
+  return(result)
+}
+count_words&lt;-function(n) {
+  words&lt;-c("one","two","three","four","five","six","seven","eight","nine","ten")
+  result&lt;-if(n&lt;=10) words[n] else number(n)
+  return(result)
+}
+# names as they are written in a sentence: "the United States"; "Hellas Sat 4", which CelesTrak
+# writes "HELLAS-SAT 4 &amp; SGS-1" (SGS-1 is the Saudi part of the satellite)
+with_the&lt;-function(x) {
+  result&lt;-ifelse(x%in%c("United States","United Kingdom"),paste("the",x),x)
+  return(result)
+}
+hellas&lt;-function(x) {
+  result&lt;-sub("^HELLAS-SAT ([0-9]+).*$","Hellas Sat \\1",x)
+  return(result)
+}
+date_words&lt;-function(x) {
+  result&lt;-paste(as.integer(format(x,"%d")),month.name[as.integer(format(x,"%m"))],format(x,"%Y"))
+  return(result)
+}
+when&lt;-paste0(date_words(as.Date(moment)),", ",format(moment,"%H:%M",tz="UTC")," UTC")
+# the Earth of the globes: a pale sphere, and Natural Earth's coastlines just above it
+latitude&lt;-seq(-90,90,by=3)*pi/180
+longitude&lt;-seq(-180,180,by=3)*pi/180
+sphere_x&lt;-round(earth_radius*outer(cos(longitude),cos(latitude)))
+sphere_y&lt;-round(earth_radius*outer(sin(longitude),cos(latitude)))
+sphere_z&lt;-round(earth_radius*outer(rep(1,length(longitude)),sin(latitude)))
+coastline&lt;-sf::st_coordinates(ne_coastline(scale=110,returnclass="sf"))
+piece&lt;-apply(coastline[,grep("^L",colnames(coastline)),drop=FALSE],1,paste,collapse="-")
+# the points of each piece of coast, with a gap after each piece
+points&lt;-unlist(lapply(split(seq_along(piece),factor(piece,levels=unique(piece))),c,NA))
+coast_lon&lt;-coastline[points,"X"]*pi/180
+coast_lat&lt;-coastline[points,"Y"]*pi/180
+coast&lt;-data.frame(x=round(1.003*earth_radius*cos(coast_lat)*cos(coast_lon)),
+                  y=round(1.003*earth_radius*cos(coast_lat)*sin(coast_lon)),
+                  z=round(1.003*earth_radius*sin(coast_lat)))
+globe&lt;-function() {
+  result&lt;-plot_ly() %&gt;%
+    add_surface(x=sphere_x,y=sphere_y,z=sphere_z,colorscale=list(c(0,1),c("#eef2f6","#eef2f6")),
+                showscale=FALSE,hoverinfo="skip",
+                lighting=list(ambient=1,diffuse=0,specular=0,roughness=1,fresnel=0)) %&gt;%
+    add_trace(data=coast,x=~x,y=~y,z=~z,type="scatter3d",mode="lines",hoverinfo="skip",
+              line=list(color="#9aa8b6",width=2),showlegend=FALSE)
+  return(result)
+}
+# the view of a globe: from above Greece, with the axes hidden and as long as each other, out to
+# r km from the centre of the Earth; and two buttons, to show the low orbits only or every orbit
+view_range&lt;-function(r) {
+  result&lt;-list("scene.xaxis.range"=c(-r,r),"scene.yaxis.range"=c(-r,r),
+               "scene.zaxis.range"=c(-r,r))
+  return(result)
+}
+above_greece&lt;-c(x=cos(38*pi/180)*cos(23.7*pi/180),y=cos(38*pi/180)*sin(23.7*pi/180),
+                z=sin(38*pi/180))
+globe_scene&lt;-function(r) {
+  axis&lt;-list(range=c(-r,r),visible=FALSE)
+  result&lt;-list(xaxis=axis,yaxis=axis,zaxis=axis,aspectmode="cube",dragmode="turntable",
+               camera=list(eye=as.list(1.2*above_greece)))
+  return(result)
+}
+low_range&lt;-8500
+all_range&lt;-45000
+zoom_buttons&lt;-list(list(type="buttons",direction="right",x=0,y=0.02,xanchor="left",
+                        yanchor="bottom",
+                        buttons=list(list(label="Low orbits",method="relayout",
+                                          args=list(view_range(low_range))),
+                                     list(label="All orbits",method="relayout",
+                                          args=list(view_range(all_range))))))</code></pre></div></div>
+</details>
+</div>
+<hr>
+</section>
+<section id="how-crowded-is-the-sky" class="level2">
+<h2 class="anchored" data-anchor-id="how-crowded-is-the-sky">1. How crowded is the sky?</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre><code class="language-r">total&lt;-nrow(sat)
+starlink_height&lt;-median(sat$mean_height[sat$group=="Starlink"])
+# the other internet constellations, the largest first
+others&lt;-sort(count[c("OneWeb","Kuiper","China")],decreasing=TRUE)
+other_words&lt;-c(OneWeb="Eutelsat's OneWeb (%s)",Kuiper="Amazon's Kuiper (%s)",
+               China="China's Qianfan and Guowang (%s together)")
+low&lt;-sat$mean_height&lt;2000</code></pre></div></div>
+</details>
+</div>
+<p><strong>Most of them belong to one company.</strong> On 28 November 2026, 18:12 UTC, CelesTrak listed 16,931 working satellites around the Earth. 11,186 of them, 66%, were SpaceX’s Starlink satellites, which bring the internet to homes, ships and planes from about 470 km up. The next largest internet constellations had far fewer: Eutelsat’s OneWeb (651), China’s Qianfan and Guowang (524 together) and Amazon’s Kuiper (427).</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre><code class="language-r">p&lt;-globe()
+for(g in names(groups)[count&gt;0])
+  p&lt;-add_trace(p,data=sat[sat$group==g,],x=~round(x),y=~round(y),z=~round(z),type="scatter3d",
+               mode="markers",name=paste0(groups[[g]],": ",number(count[[g]])),
+               text=~OBJECT_NAME,customdata=~round(height),
+               marker=list(color=group_colour[[g]],size=if(g=="Greece") 5 else 2,
+                           line=list(width=0)))
+p&lt;-style(p,hovertemplate="&lt;b&gt;%{text}&lt;/b&gt;&lt;br&gt;%{customdata:,} km up&lt;extra&gt;&lt;/extra&gt;")
+chart(p,paste("Every working satellite,",when),
+      "CelesTrak: the orbits of the active satellites, each placed where it was at that moment",
+      scene=globe_scene(low_range),legend=legend_top,updatemenus=zoom_buttons,
+      margin=list(t=110,b=50,l=0,r=0),note_y=0)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SATELLITES.html">Interactive chart: Every working satellite, 28 November 2026, 18:12 UTC</a></p>
+</div>
+</div>
+<p>At this scale most of the satellites hug the Earth: 95% fly less than 2,000 km up, under a third of the Earth’s radius above the ground. <strong>All orbits</strong> shows the others, out to the geostationary ring, about 36,000 km up.</p>
+<hr>
+</section>
+<section id="where-do-the-satellites-fly" class="level2">
+<h2 class="anchored" data-anchor-id="where-do-the-satellites-fly">2. Where do the satellites fly?</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre><code class="language-r">band&lt;-floor(sat$mean_height[low]/100)*100
+busiest_band&lt;-as.numeric(names(which.max(table(band))))
+middle&lt;-sat$mean_height&gt;=2000&amp;sat$mean_height&lt;35000
+navigation&lt;-grepl("NAVSTAR|GSAT0|GLONASS|BEIDOU",sat$OBJECT_NAME)
+geostationary&lt;-abs(sat$mean_height-35786)&lt;200&amp;sat$tilt&lt;20
+sun_synchronous&lt;-low&amp;sat$tilt&gt;96&amp;sat$tilt&lt;100</code></pre></div></div>
+</details>
+</div>
+<p><strong>Most of them in a thin shell close to the Earth.</strong> 16,134 satellites, 95%, fly less than 2,000 km up, in low orbits; 10,704 of them between 400 and 500 km alone. There a satellite goes around the Earth in about an hour and a half: in 94 minutes, for a Starlink satellite. Further out, 210 fly between 2,000 and 35,000 km up, most of them the navigation satellites of GPS, Galileo, GLONASS and BeiDou, about 20,000 km up. And 542 sit in the geostationary ring, 35,786 km above the equator, where one turn takes a day: each stays above the same place on the Earth.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre><code class="language-r">p&lt;-plot_ly()
+for(g in names(groups)[count&gt;0])
+  p&lt;-add_trace(p,data=sat[sat$group==g,],x=~round(tilt,2),y=~round(mean_height),
+               type="scattergl",mode="markers",name=groups[[g]],text=~OBJECT_NAME,
+               marker=list(color=group_colour[[g]],size=if(g=="Greece") 8 else 4,opacity=0.6))
+p&lt;-style(p,hovertemplate=paste0("&lt;b&gt;%{text}&lt;/b&gt;&lt;br&gt;%{y:,} km up on average,",
+                                " orbit tilted %{x:.1f}°&lt;extra&gt;&lt;/extra&gt;"))
+# labels for the main kinds of orbit, at the middle of their satellites (a log axis takes the
+# logarithm of the height)
+orbit_label&lt;-function(rows,text,ax,ay) {
+  result&lt;-list(x=median(sat$tilt[rows]),y=log10(median(sat$mean_height[rows])),text=text,
+               showarrow=TRUE,arrowhead=0,ax=ax,ay=ay,arrowcolor=dark_gray,
+               font=list(size=12,color=dark_gray))
+  return(result)
+}
+station&lt;-sat$OBJECT_NAME=="ISS (ZARYA)"
+labels&lt;-list(orbit_label(geostationary,"Geostationary ring",70,-25),
+             orbit_label(navigation&amp;middle,"Navigation satellites",80,-30),
+             orbit_label(sun_synchronous,"Sun-synchronous orbits",20,65))
+if(any(station))
+  labels&lt;-c(labels,list(orbit_label(station,"International Space Station",40,-80)))
+heights&lt;-c(200,500,1000,2000,5000,10000,20000,50000,100000)
+chart(p,"Every working satellite by the tilt and the height of its orbit",
+      "CelesTrak: the average height and the tilt of the orbit of each active satellite",
+      "Average height above the Earth, km","Tilt of the orbit to the equator, degrees",
+      y_axis=list(type="log",tickvals=heights,ticktext=number(heights)),
+      x_axis=list(range=c(-3,ceiling(max(sat$tilt)/10)*10)),annotations=labels,
+      legend=legend_top,margin=list(t=100,b=90),note_y=-0.13)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SATELLITES.html">Interactive chart: Every working satellite by the tilt and the height of its orbit</a></p>
+</div>
+</div>
+<p>Each point is a satellite. The large constellations stand in columns, each a set of orbits of the same tilt at a few heights. The column at about 98° holds orbits that pass over every place at the same hour of the day: <em>sun-synchronous</em> orbits, which Earth-observation satellites use so that the light falls the same way in every picture (Vallado 2013). A tilt above 90° means that the satellite goes around the Earth against its turn, from east to west.</p>
+<hr>
+</section>
+<section id="when-were-they-launched" class="level2">
+<h2 class="anchored" data-anchor-id="when-were-they-launched">3. When were they launched?</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre><code class="language-r">since_2019&lt;-mean(sat$year&gt;=2019)
+per_year&lt;-table(sat$year)
+top_year&lt;-as.integer(names(which.max(per_year)))
+top_starlink&lt;-mean(sat$group[sat$year==top_year]=="Starlink")
+oldest&lt;-sat[sat$launched==min(sat$launched),]
+this_year&lt;-as.integer(format(moment,"%Y",tz="UTC"))</code></pre></div></div>
+</details>
+</div>
+<p><strong>Almost all of them in the last few years.</strong> 93% of the working satellites were launched in 2019 or later. More of those launched in 2025 are at work than of any other year: 4,288, 73% of them Starlink’s. The oldest Starlink satellites still at work went up in 2019, and the oldest of all the working satellites, Calsphere 1 and Calsphere 2, in 1964.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre><code class="language-r">years&lt;-min(sat$year):max(sat$year)
+p&lt;-plot_ly()
+for(g in names(groups)[count&gt;0]) {
+  x&lt;-data.frame(year=years,satellites=as.vector(table(factor(sat$year[sat$group==g],
+                                                              levels=years))))
+  p&lt;-add_trace(p,data=x,x=~year,y=~satellites,type="bar",name=groups[[g]],
+               marker=list(color=group_colour[[g]]),
+               hovertemplate=paste0(groups[[g]],", launched in %{x}: %{y:,}&lt;extra&gt;&lt;/extra&gt;"))
+}
+chart(p,"Working satellites by the year they were launched",
+      paste0("CelesTrak's satellite catalogue. ",this_year,": up to ",date_words(as.Date(moment))),
+      "Satellites",y_axis=list(tickformat=","),barmode="stack",bargap=0.1,
+      legend=c(legend_top,list(traceorder="normal")),margin=list(t=110,b=80),note_y=-0.12)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SATELLITES.html">Interactive chart: Working satellites by the year they were launched</a></p>
+</div>
+</div>
+<p>Satellites in low orbits last only some years: the thin air up there slows them down, and they fall back and burn up. So the bars of the earlier years count only the satellites that are still at work, not all those that were launched.</p>
+<hr>
+</section>
+<section id="who-owns-them" class="level2">
+<h2 class="anchored" data-anchor-id="who-owns-them">4. Who owns them?</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre><code class="language-r">us&lt;-owners[["United States"]]
+greek_count&lt;-owners[["Greece"]]
+greek_rank&lt;-sum(owners&gt;greek_count)+1
+tied&lt;-sum(owners==greek_count)&gt;1</code></pre></div></div>
+</details>
+</div>
+<p><strong>Mostly the United States.</strong> 12,681 of the working satellites, 75%, belong to the United States, most of them Starlink’s. Then come China, with 1,607, and the United Kingdom, with 699. CelesTrak’s catalogue names 97 owners of working satellites: countries, and also organisations and companies that work across countries, such as the European Space Agency. Greece comes 24th, with 25 satellites, counting the one it shares with Saudi Arabia.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre><code class="language-r"># the largest owners, and Greece, in boxes of their own; within an owner, a box for each
+# constellation
+shown&lt;-unique(c(names(owners)[1:14],"Greece"))
+sat$box&lt;-ifelse(sat$owner%in%shown&amp;sat$OWNER!="TBD",sat$owner,"Other owners or not yet known")
+boxes&lt;-aggregate(list(satellites=rep(1,nrow(sat))),list(owner=sat$box,group=sat$group),sum)
+owner_total&lt;-tapply(boxes$satellites,boxes$owner,sum)
+divided&lt;-names(which(tapply(boxes$group,boxes$owner,function(g) any(!g%in%c("Other","Greece")))))
+inside&lt;-boxes[boxes$owner%in%divided,]
+short&lt;-c(Starlink="Starlink",OneWeb="OneWeb",Kuiper="Kuiper",China="Qianfan and Guowang",
+         Other="Other satellites",Greece="Greece")
+owner_colour&lt;-ifelse(names(owner_total)%in%divided,light_gray,
+                     ifelse(names(owner_total)=="Greece",greek_red,gray))
+tree&lt;-data.frame(id=c("all",names(owner_total),paste(inside$owner,inside$group)),
+                 parent=c("",rep("all",length(owner_total)),inside$owner),
+                 label=c("All working satellites",names(owner_total),
+                         short[as.character(inside$group)]),
+                 satellites=c(total,owner_total,inside$satellites),
+                 colour=c("white",owner_colour,group_colour[as.character(inside$group)]))
+p&lt;-plot_ly(tree,type="treemap",ids=~id,parents=~parent,labels=~label,values=~satellites,
+           branchvalues="total",marker=list(colors=~colour),texttemplate="%{label}&lt;br&gt;%{value:,}",
+           hovertemplate=paste0("%{label}: %{value:,} satellites,",
+                                " %{percentRoot:.1%} of all&lt;extra&gt;&lt;/extra&gt;"))
+# a box too small for its name at a readable size shows it only on hover
+chart(p,"Working satellites by owner",
+      "CelesTrak's satellite catalogue: the owner of each active satellite. CIS: Russia",
+      uniformtext=list(minsize=10,mode="hide"),margin=list(t=50,b=50,l=0,r=0),note_y=0)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SATELLITES.html">Interactive chart: Working satellites by owner</a></p>
+</div>
+</div>
+<p>Each box is as large as the number of satellites it holds; Greece’s is the small red one. A click on an owner opens its box, and a box too small for its name shows it when the pointer is over it.</p>
+<hr>
+</section>
+<section id="where-are-greeces-satellites" class="level2">
+<h2 class="anchored" data-anchor-id="where-are-greeces-satellites">5. Where are Greece’s satellites?</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre><code class="language-r">greek&lt;-sat[sat$group=="Greece",]
+greek&lt;-greek[order(greek$launched,greek$OBJECT_NAME),]
+large&lt;-greek[greek$mean_height&gt;30000,]
+small&lt;-greek[greek$mean_height&lt;2000,]
+shared&lt;-greek$OBJECT_NAME[greek$OWNER=="GRSA"]
+# where the geostationary ones stay: the longitude below them
+large$east&lt;-round(atan2(large$y,large$x)*180/pi)
+large$where&lt;-paste0(abs(large$east),"° ",ifelse(large$east&lt;0,"West","East"))
+level&lt;-large[large$tilt&lt;1,]
+tilted&lt;-large[large$tilt&gt;=1,]</code></pre></div></div>
+</details>
+</div>
+<p><strong>For many years, three large satellites; since 2025, 22 small ones too.</strong> Greece owns 24 working satellites and shares one more with Saudi Arabia, Hellas Sat 4. Until 23 June 2025, its working satellites were the three communication satellites of Hellas Sat, launched in 2003, 2017 and 2019, in the geostationary ring. Hellas Sat 3 and Hellas Sat 4 sit together above the equator at 39° East. Hellas Sat 2 is still listed as working, but its orbit is now tilted by 7.8°, so it swings north and south of the equator every day.</p>
+<p>Since then, 22 small satellites have joined them, the last on 1 October 2026. They fly between 470 and 590 km up, all of them in sun-synchronous orbits, and go around the Earth in about 95 minutes. Most of them were built under the Greek National Small Satellite Programme, which Greece funds through the EU’s Recovery and Resilience Facility and ESA carries out for its Ministry of Digital Governance (ESA 2026a). Among them are two ICEYE radar satellites, launched at the end of 2025, and the four FOREST satellites of the Hellenic Fire System, which OroraTech built to spot wildfires by their heat and which went up on 3 May 2026 (ESA 2026b).</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre><code class="language-r"># each orbit as a line of 121 points, with a gap after it
+steps&lt;-seq(0,2*pi,length.out=121)
+orbit_line&lt;-function(i) {
+  result&lt;-rbind(place(greek[rep(i,length(steps)),],moment,steps)[,c("x","y","z")],NA)
+  return(result)
+}
+paths&lt;-do.call(rbind,lapply(seq_len(nrow(greek)),orbit_line))
+greek$label&lt;-paste0("&lt;b&gt;",greek$OBJECT_NAME,"&lt;/b&gt;&lt;br&gt;launched ",date_words(greek$launched),
+                    "&lt;br&gt;",number(greek$height)," km up")
+p&lt;-globe() %&gt;%
+  add_trace(data=paths,x=~round(x),y=~round(y),z=~round(z),type="scatter3d",mode="lines",
+            name="Their orbits",line=list(color="rgba(214,39,40,0.45)",width=2),
+            hoverinfo="skip") %&gt;%
+  add_trace(data=greek,x=~round(x),y=~round(y),z=~round(z),type="scatter3d",mode="markers",
+            name="Greece's satellites",text=~label,marker=list(color=greek_red,size=5),
+            hovertemplate="%{text}&lt;extra&gt;&lt;/extra&gt;")
+chart(p,paste("Greece's satellites and their orbits,",when),
+      paste0("CelesTrak: the active satellites owned by Greece, and ",hellas(shared),
+             ", shared with Saudi Arabia"),
+      scene=globe_scene(low_range),legend=legend_top,updatemenus=zoom_buttons,
+      margin=list(t=100,b=50,l=0,r=0),note_y=0)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SATELLITES.html">Interactive chart: Greece&#x27;s satellites and their orbits, 28 November 2026, 18:12 UTC</a></p>
+</div>
+</div>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre><code class="language-r">knitr::kable(data.frame(Satellite=greek$OBJECT_NAME,
+                        Launched=date_words(greek$launched),
+                        `Average height, km`=number(greek$mean_height),
+                        `Tilt, degrees`=format(round(greek$tilt,1),nsmall=1),
+                        `Minutes to go around the Earth`=number(greek$period),
+                        check.names=FALSE),
+             align="llrrr")</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 15%">
+<col style="width: 17%">
+<col style="width: 12%">
+<col style="width: 28%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Satellite</th>
+<th style="text-align: left;">Launched</th>
+<th style="text-align: right;">Average height, km</th>
+<th style="text-align: right;">Tilt, degrees</th>
+<th style="text-align: right;">Minutes to go around the Earth</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">HELLAS-SAT 2</td>
+<td style="text-align: left;">13 May 2003</td>
+<td style="text-align: right;">35,787</td>
+<td style="text-align: right;">7.8</td>
+<td style="text-align: right;">1,436</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">HELLAS-SAT 3</td>
+<td style="text-align: left;">28 June 2017</td>
+<td style="text-align: right;">35,787</td>
+<td style="text-align: right;">0.1</td>
+<td style="text-align: right;">1,436</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">HELLAS-SAT 4 &amp; SGS-1</td>
+<td style="text-align: left;">5 February 2019</td>
+<td style="text-align: right;">35,787</td>
+<td style="text-align: right;">0.1</td>
+<td style="text-align: right;">1,436</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">DUTHSAT-2</td>
+<td style="text-align: left;">23 June 2025</td>
+<td style="text-align: right;">473</td>
+<td style="text-align: right;">97.5</td>
+<td style="text-align: right;">94</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">ICEYE-X59</td>
+<td style="text-align: left;">28 November 2025</td>
+<td style="text-align: right;">564</td>
+<td style="text-align: right;">97.5</td>
+<td style="text-align: right;">96</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">ICEYE-X60</td>
+<td style="text-align: left;">28 November 2025</td>
+<td style="text-align: right;">535</td>
+<td style="text-align: right;">97.4</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">MICE-1</td>
+<td style="text-align: left;">28 November 2025</td>
+<td style="text-align: right;">505</td>
+<td style="text-align: right;">97.4</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">PHASMA-DIRAC</td>
+<td style="text-align: left;">28 November 2025</td>
+<td style="text-align: right;">479</td>
+<td style="text-align: right;">97.4</td>
+<td style="text-align: right;">94</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">PHASMA-LAMARR</td>
+<td style="text-align: left;">28 November 2025</td>
+<td style="text-align: right;">484</td>
+<td style="text-align: right;">97.4</td>
+<td style="text-align: right;">94</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">ERMIS-1</td>
+<td style="text-align: left;">30 March 2026</td>
+<td style="text-align: right;">506</td>
+<td style="text-align: right;">97.5</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">ERMIS-2</td>
+<td style="text-align: left;">30 March 2026</td>
+<td style="text-align: right;">499</td>
+<td style="text-align: right;">97.5</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">ERMIS-3</td>
+<td style="text-align: left;">30 March 2026</td>
+<td style="text-align: right;">505</td>
+<td style="text-align: right;">97.5</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">OPTISAT</td>
+<td style="text-align: left;">30 March 2026</td>
+<td style="text-align: right;">505</td>
+<td style="text-align: right;">97.5</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">PEAKSAT</td>
+<td style="text-align: left;">30 March 2026</td>
+<td style="text-align: right;">502</td>
+<td style="text-align: right;">97.5</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">FOREST-16 (SOWITASGOHT)</td>
+<td style="text-align: left;">3 May 2026</td>
+<td style="text-align: right;">588</td>
+<td style="text-align: right;">97.7</td>
+<td style="text-align: right;">96</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">FOREST-17 (TELPERION)</td>
+<td style="text-align: left;">3 May 2026</td>
+<td style="text-align: right;">588</td>
+<td style="text-align: right;">97.7</td>
+<td style="text-align: right;">96</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">FOREST-18 (MANGOSHRIKHAND)</td>
+<td style="text-align: left;">3 May 2026</td>
+<td style="text-align: right;">588</td>
+<td style="text-align: right;">97.7</td>
+<td style="text-align: right;">96</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">FOREST-19 (PATADASTRA)</td>
+<td style="text-align: left;">3 May 2026</td>
+<td style="text-align: right;">588</td>
+<td style="text-align: right;">97.7</td>
+<td style="text-align: right;">96</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">HELIOS</td>
+<td style="text-align: left;">3 May 2026</td>
+<td style="text-align: right;">500</td>
+<td style="text-align: right;">97.4</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">SELENE</td>
+<td style="text-align: left;">3 May 2026</td>
+<td style="text-align: right;">502</td>
+<td style="text-align: right;">97.4</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">HYPERION GR-1</td>
+<td style="text-align: left;">7 July 2026</td>
+<td style="text-align: right;">595</td>
+<td style="text-align: right;">97.7</td>
+<td style="text-align: right;">97</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">SIDLOC PQ-03</td>
+<td style="text-align: left;">1 October 2026</td>
+<td style="text-align: right;">510</td>
+<td style="text-align: right;">97.4</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">SIDLOC PQ-04</td>
+<td style="text-align: left;">1 October 2026</td>
+<td style="text-align: right;">511</td>
+<td style="text-align: right;">97.4</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">SIDLOC PQ-05</td>
+<td style="text-align: left;">1 October 2026</td>
+<td style="text-align: right;">511</td>
+<td style="text-align: right;">97.4</td>
+<td style="text-align: right;">95</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">SIDLOC PQ-06</td>
+<td style="text-align: left;">1 October 2026</td>
+<td style="text-align: right;">511</td>
+<td style="text-align: right;">97.4</td>
+<td style="text-align: right;">95</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<hr>
+</section>
+<section id="sources" class="level2">
+<h2 class="anchored" data-anchor-id="sources">Sources</h2>
+<ul>
+<li>Kelso, T. S. (2026), CelesTrak: the <a href="https://celestrak.org/NORAD/elements/">orbits of the active satellites</a> (general perturbations data, CSV), the <a href="https://celestrak.org/satcat/search.php">satellite catalogue</a> (SATCAT, CSV), its <a href="https://celestrak.org/satcat/sources.php">owner codes</a> and <a href="https://celestrak.org/satcat/status.php">status codes</a>, and the <a href="https://celestrak.org/usage-policy.php">usage policy</a> on how often to download them.</li>
+<li>Vallado, D. A. (2013), <em>Fundamentals of Astrodynamics and Applications</em>, 4th edition, Microcosm Press: Kepler’s equation, the turning of orbits by the Earth’s flattening, and sun-synchronous orbits.</li>
+<li>Natural Earth, <a href="https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-coastline/">coastlines at 1:110 million</a>, through the rnaturalearth package, version 1.2.0.</li>
+<li>ESA (2026a), <a href="https://resilience.esa.int/archives/news/greek-connectivity-programme-implemented-by-esa-proceeds-with-satellite-commissioning-and-launches">Greek Connectivity Programme implemented by ESA proceeds with satellite commissioning and launches</a>, 13 February 2026.</li>
+<li>ESA (2026b), <a href="https://www.esa.int/Applications/Observing_the_Earth/Hellenic_Fire_System_satellites_launched_for_Greece">Hellenic Fire System satellites launched for Greece</a>, 4 May 2026.</li>
+</ul>
+<hr>
+<p><em>Rendered with R 4.6.2 · plotly · rnaturalearth</em></p>
+<!-- -->
+</section>
+<p>This post first appeared on <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SATELLITES.html">Illustrations in R</a>, with its interactive charts and the full R code.</p>]]></content:encoded>
+    </item>
     <item>
       <title>Who Learns Most at 15? PISA Scores of Greece, Europe and the World Since 2000</title>
       <link>https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_PISA.html</link>
@@ -5443,943 +6136,6 @@ p %&gt;%
 <!-- -->
 </section>
 <p>This post first appeared on <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html">Illustrations in R</a>, with its interactive charts and the full R code.</p>]]></content:encoded>
-    </item>
-    <item>
-      <title>Where the Water Rises: Large Floods in Every Part of the World</title>
-      <link>https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_FLOODS.html</link>
-      <guid isPermaLink="true">https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_FLOODS.html</guid>
-      <pubDate>Thu, 26 Nov 2026 15:02:07 +0200</pubDate>
-      <category>R</category>
-      <category>Illustrations in R</category>
-      <description>Where in the world floods happen, kill and displace the most people, when each part of the world floods, the worst floods on record, and whether floods have become more frequent or deadlier, from two open flood records.</description>
-      <content:encoded><![CDATA[<p><em>Where in the world floods happen, kill and displace the most people, when each part of the world floods, the worst floods on record, and whether floods have become more frequent or deadlier, from two open flood records.</em></p>
-<p><img src="https://sedzinfo.github.io/vignettes/illustration/social-card.png" alt="Illustrations in R" width="1200" height="630"></p>
-<section id="what-is-this" class="level2">
-<h2 class="anchored" data-anchor-id="what-is-this">What is this?</h2>
-<p>Wherever rain falls and a river runs, a flood is possible, so the records show floods in every part of the world. But they do not happen equally often, and they do not kill equally often. This story asks five questions:</p>
-<ol type="1">
-<li><strong>Where in the world do the large floods happen?</strong></li>
-<li><strong>Where do floods kill the most people?</strong></li>
-<li><strong>When does each part of the world flood?</strong></li>
-<li><strong>Which were the worst floods?</strong></li>
-<li><strong>Are floods more frequent or deadlier than they were?</strong></li>
-</ol>
-<p>It is one of a series on natural hazards: see <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_NATURAL_DISASTERS.html">Natural Disasters</a> for the overview, and <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html">Tornadoes</a> for another hazard of the weather.</p>
-<p>No single record of floods is complete, so the page uses two, which count different things, and downloads them when it is rendered:</p>
-<ul>
-<li><strong>The Global Flood Records of the DFO Flood Observatory</strong> (University of Colorado), one row for each <em>large</em> flood from January 1985 to December 2023: when it started and ended, the countries it hit, its estimated cause, the people killed and the people displaced (<a href="https://floodobservatory.colorado.edu/wiki/FloodRecords">DFO</a>, <a href="https://doi.org/10.5281/zenodo.19288171">data</a>). DFO gives a flood an entry when it “appears to be large”: significant damage to buildings or farmland, a long time since the last similar flood, or deaths. It builds the record from news and government reports (<a href="https://web.archive.org/web/2023/https://floodobservatory.colorado.edu/Archives/ArchiveNotes.html">DFO notes on the archive</a>). The rows say where the flood was, not how many people lived there.</li>
-<li><strong>EM-DAT</strong>, the international disaster database of the Centre for Research on the Epidemiology of Disasters (CRED, UCLouvain), as yearly totals for each country since 2000: floods that are confirmed by at least two sources and meet one of its entry criteria, which are 10 or more deaths, 100 or more people affected, a call for international help or a declaration of an emergency (<a href="https://doc.emdat.be/docs/additional-resources-and-tutorials/faq/">EM-DAT FAQ</a>). The totals come from the <a href="https://data.humdata.org/dataset/emdat-country-profiles">Humanitarian Data Exchange</a>.</li>
-<li><strong>The population and the land area of each country</strong>, and the continent it is in, from Our World in Data (<a href="https://ourworldindata.org/grapher/population">population</a>, <a href="https://ourworldindata.org/grapher/land-area-km">land area</a>, <a href="https://ourworldindata.org/grapher/continents-according-to-our-world-in-data">continents</a>).</li>
-</ul>
-<p><strong>What counts as a flood.</strong> EM-DAT uses “flood” as a general term for water that overflows a river onto dry land, for higher-than-normal water along a coast or around a lake, and for flash floods, where water ponds where the rain fell; it includes glacial lake outburst floods (<a href="https://ourworldindata.org/grapher/natural-disasters-deaths">Our World in Data</a>). <strong>Dead</strong> in EM-DAT means the dead plus the missing; in DFO, the missing are not counted. <strong>Affected</strong> in EM-DAT means injured, affected or homeless (<a href="https://doc.emdat.be/docs/data-structure-and-content/impact-variables/human/">EM-DAT</a>). A <strong>tropical cyclone</strong> is a large storm that forms over warm sea and brings wind, heavy rain and a rise of the sea; a <strong>monsoon</strong> is a season of heavy rain that comes with a seasonal change in the wind.</p>
-<hr>
-</section>
-<section id="packages" class="level2">
-<h2 class="anchored" data-anchor-id="packages">Packages</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre><code class="language-r"># install.packages(c("plotly", "jsonlite", "readxl"))
-library(plotly)
-library(jsonlite)
-library(readxl)</code></pre></div></div>
-</details>
-</div>
-</section>
-<section id="the-data" class="level2">
-<h2 class="anchored" data-anchor-id="the-data">The data</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre><code class="language-r"># a chart of Our World in Data as a table: one row for each country or region and each year
-owid&lt;-function(chart) {
-  result&lt;-read.csv(paste0("https://ourworldindata.org/grapher/",chart,
-                          ".csv?v=1&amp;csvType=full&amp;useColumnShortNames=true"))
-  return(result)
-}
-continents&lt;-owid("continents-according-to-our-world-in-data")
-population&lt;-owid("population")
-land&lt;-owid("land-area-km")
-# the DFO Global Flood Records, version 0.9.0 (CC0): one row for each large flood
-dfo_url&lt;-"https://zenodo.org/records/19288171/files/Global_Flood_Records.csv"
-dfo_file&lt;-tempfile(fileext=".csv")
-download.file(dfo_url,dfo_file,quiet=TRUE)
-dfo&lt;-read.csv(dfo_file,encoding="UTF-8",check.names=FALSE)
-# the column names, in the order of the file
-names(dfo)&lt;-c("id","glide","start","end","country","area","source","cause","dead","displaced",
-              "severity","magnitude")
-# the EM-DAT country profiles: the yearly figures of each country, from the page of the dataset on
-# the Humanitarian Data Exchange, which gives the address of the latest file
-hdx&lt;-fromJSON("https://data.humdata.org/api/3/action/package_show?id=emdat-country-profiles")$result
-emdat_url&lt;-hdx$resources$url[grepl("xlsx$",hdx$resources$url)][1]
-emdat_file&lt;-tempfile(fileext=".xlsx")
-download.file(emdat_url,emdat_file,mode="wb",quiet=TRUE)
-# the second row of the sheet holds codes, not data
-emdat&lt;-read_xlsx(emdat_file,col_types="text")[-1,]
-names(emdat)&lt;-c("year","country","iso","group","subgroup","type","subtype","events","affected",
-                "dead","damage","damage_adjusted","cpi")</code></pre></div></div>
-</details>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre><code class="language-r"># the countries: rows with a country code that Our World in Data puts on a continent (its regions
-# have no code or one that starts with OWID_, except Kosovo's)
-continents&lt;-continents[nzchar(continents$code)&amp;
-                       (!grepl("^OWID_",continents$code)|continents$code=="OWID_KOS"),]
-country_codes&lt;-continents$code
-# the continents of Our World in Data count all of Russia in Europe: Russia is on its own here
-group_of&lt;-function(code) {
-  continent&lt;-continents$owid_region[match(code,continents$code)]
-  result&lt;-ifelse(code=="RUS","Russia",ifelse(continent=="Europe","Europe without Russia",continent))
-  return(result)
-}
-# the name of a country in a sentence (with the same names as Our World in Data)
-name_of&lt;-function(code) {
-  result&lt;-continents$entity[match(code,continents$code)]
-  return(result)
-}
-with_the&lt;-function(x) {
-  with_article&lt;-c("Central African Republic","Democratic Republic of Congo","United States",
-                  "United Kingdom","Gambia","Netherlands","Philippines","Dominican Republic")
-  result&lt;-ifelse(x%in%with_article,paste("the",x),x)
-  return(result)
-}
-# the land area of each country (the latest year that the World Bank has) and its population
-land_now&lt;-land[land$code%in%country_codes&amp;!is.na(land$ag_lnd_totl_k2),]
-land_now&lt;-land_now[order(land_now$code,-land_now$year),]
-land_now&lt;-land_now[!duplicated(land_now$code),]
-land_of&lt;-function(code) {
-  result&lt;-land_now$ag_lnd_totl_k2[match(code,land_now$code)]
-  return(result)
-}
-pop_key&lt;-setNames(population$population_historical,paste(population$code,population$year))
-pop_of&lt;-function(code,year) {
-  result&lt;-unname(pop_key[paste(code,year)])
-  return(result)
-}</code></pre></div></div>
-</details>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre><code class="language-r"># the dates: month, day and year of two digits ("1/6/24")
-dfo$start_date&lt;-as.Date(dfo$start,"%m/%d/%y")
-dfo$year&lt;-as.integer(format(dfo$start_date,"%Y"))
-dfo$month&lt;-as.integer(format(dfo$start_date,"%m"))
-dfo$area&lt;-as.numeric(gsub(",","",dfo$area))
-dfo$row&lt;-seq_len(nrow(dfo))
-n_records&lt;-nrow(dfo)
-last_dfo_year&lt;-2023 # the last year that the archive covers
-n_after&lt;-sum(dfo$year&gt;last_dfo_year)
-# a flood can hit more than one country: the countries are written in one cell, separated by commas
-# and with names of the United Nations; they are given the names of Our World in Data here
-renamed&lt;-c("Azores Islands"="Portugal","Bolivia (Plurinational State of)"="Bolivia",
-           "Canary Islands"="Spain","Côte d’Ivoire"="Cote d'Ivoire","Réunion"="Reunion",
-           "Democratic Republic of the Congo"="Democratic Republic of Congo",
-           "Democratic People's Republic of Korea"="North Korea",
-           "Germany Federal Republic"="Germany",
-           "Hong Kong Special Administrative Region"="Hong Kong",
-           "Iran (Islamic Republic of)"="Iran","Lao People's Democratic Republic"="Laos",
-           "Micronesia (Federated States of)"="Micronesia (country)",
-           "Netherlands (Kingdom of the)"="Netherlands","Republic of Korea"="South Korea",
-           "Republic of Moldova"="Moldova","Russian Federation"="Russia",
-           "State of Palestine"="Palestine","Syrian Arab Republic"="Syria",
-           "Taiwan (Province of China)"="Taiwan","Timor-Leste"="East Timor","Türkiye"="Turkey",
-           "United Kingdom of Great Britain and Northern Ireland"="United Kingdom",
-           "United Republic of Tanzania"="Tanzania","United States of America"="United States",
-           "Venezuela (Bolivarian Republic of)"="Venezuela","Viet Nam"="Vietnam")
-parts&lt;-strsplit(gsub("\\s+"," ",gsub("&amp;#039;","'",dfo$country)),",\\s*")
-places&lt;-data.frame(row=rep(dfo$row,lengths(parts)),name=trimws(unlist(parts)))
-places$name&lt;-ifelse(places$name%in%names(renamed),renamed[places$name],places$name)
-places$code&lt;-continents$code[match(places$name,continents$entity)]
-places$group&lt;-group_of(places$code)
-gone&lt;-sort(unique(places$name[is.na(places$code)]))
-n_gone&lt;-length(unique(places$row[is.na(places$code)]))
-n_multi&lt;-sum(lengths(parts)&gt;1)
-# the cause: written freely in the file (with typing mistakes and names of storms), sorted here by
-# the words it contains; when several match, the last line below wins (monsoon before cyclone, dam,
-# snow and rain)
-cause_of&lt;-function(x) {
-  x&lt;-tolower(x)
-  result&lt;-rep("Other or not given",length(x))
-  result[grepl("rain|torrential",x)]&lt;-"Heavy rain"
-  result[grepl("snow|\\bice\\b|avalan",x)]&lt;-"Snowmelt or ice"
-  result[grepl("dam|levy|levee",x)]&lt;-"Dam or levee failure"
-  result[grepl("cyclone|tropical|typhoon|hurricane",x)]&lt;-"Cyclone"
-  result[grepl("monso|monoo",x)]&lt;-"Monsoon rain"
-  return(result)
-}
-dfo$cause_group&lt;-cause_of(dfo$cause)
-# tsunamis are not floods (EM-DAT sorts them with the earthquakes): DFO has four records with the
-# cause "tsunami", and one more that it calls a tidal surge, of 26 December 2004 in Thailand, the
-# day of the tsunami of the Indian Ocean
-dfo$tsunami&lt;-grepl("tsunami",tolower(dfo$cause))|
-             (dfo$start_date==as.Date("2004-12-26")&amp;dfo$country=="Thailand")
-n_tsunami&lt;-sum(dfo$tsunami)
-thai&lt;-dfo[dfo$tsunami&amp;dfo$country=="Thailand",]
-# the floods used on this page: not tsunamis, and in the years that the archive covers
-floods&lt;-dfo[!dfo$tsunami&amp;dfo$year&lt;=last_dfo_year,]
-places&lt;-places[places$row%in%floods$row,]
-places_ok&lt;-places[!is.na(places$code),]
-first_dfo_year&lt;-min(floods$year)
-n_floods&lt;-nrow(floods)</code></pre></div></div>
-</details>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre><code class="language-r">for(v in c("year","events","affected","dead")) emdat[[v]]&lt;-as.numeric(emdat[[v]])
-# the Canary Islands have a code of their own in EM-DAT
-emdat$iso[emdat$iso=="SPI"]&lt;-"ESP"
-emdat_date&lt;-as.Date(sub(".*_(\\d{4}_\\d{2}_\\d{2})\\.xlsx$","\\1",emdat_url),"%Y_%m_%d")
-# the floods, with the glacial lake outburst floods that EM-DAT lists apart
-em_flood&lt;-emdat[emdat$type%in%c("Flood","Glacial lake outburst flood"),]
-n_glof&lt;-sum(em_flood$type=="Glacial lake outburst flood")
-first_em_year&lt;-min(emdat$year)
-partial_year&lt;-max(emdat$year) # the year that is not over
-n_partial&lt;-sum(em_flood$events[em_flood$year==partial_year])
-em_flood&lt;-em_flood[em_flood$year&lt;partial_year,]
-last_em_year&lt;-max(em_flood$year)
-# the rows whose country Our World in Data does not have (the former Serbia and Montenegro)
-em_lost&lt;-em_flood[!em_flood$iso%in%country_codes,]
-em_flood&lt;-em_flood[em_flood$iso%in%country_codes,]
-# a missing figure of deaths (or of people affected) is a figure that nobody reported, not a zero
-share_no_dead&lt;-100*mean(is.na(em_flood$dead))
-share_no_affected&lt;-100*mean(is.na(em_flood$affected))
-n_years_em&lt;-last_em_year-first_em_year+1</code></pre></div></div>
-</details>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre><code class="language-r">red&lt;-"#d62728"
-gray&lt;-"#bdbdbd"
-dark_gray&lt;-"#6b6b6b" # also the colour of the notes
-# one hue, from light to dark, for amounts: the map and the calendar (water: blue)
-blues&lt;-c("#eff3ff","#c6dbef","#9ecae1","#6baed6","#3182bd","#08519c","#08306b")
-# the source of a plotly chart, as a note under it, and the common layout
-chart&lt;-function(p,title,source,y_title="",y_axis=list(),x_axis=list(),annotations=list(),
-                margin=list(t=70,b=90),note_y=-0.16,...) {
-  note&lt;-list(text=paste("Source:",source),xref="paper",yref="paper",x=0,y=note_y,xanchor="left",
-             yanchor="top",showarrow=FALSE,font=list(size=11,color=dark_gray))
-  result&lt;-layout(p,title=list(text=title,x=0.02,xanchor="left",y=0.97,yanchor="top"),
-                 yaxis=c(list(title=y_title),y_axis),xaxis=c(list(title=""),x_axis),margin=margin,
-                 annotations=c(annotations,list(note)),...) %&gt;%
-    config(displaylogo=FALSE)
-  return(result)
-}
-legend_top&lt;-list(orientation="h",x=0,y=1.02,yanchor="bottom")
-# numbers in the text
-number&lt;-function(x) {
-  result&lt;-format(round(x),big.mark=",",scientific=FALSE,trim=TRUE)
-  return(result)
-}
-percent&lt;-function(x,digits=0) {
-  result&lt;-paste0(format(round(x,digits),nsmall=digits,trim=TRUE),"%")
-  return(result)
-}
-one&lt;-function(x) {
-  result&lt;-format(round(x,1),nsmall=1,trim=TRUE)
-  return(result)
-}
-two&lt;-function(x) {
-  result&lt;-format(round(x,2),nsmall=2,trim=TRUE)
-  return(result)
-}
-# millions of people: whole numbers from 10 million, one decimal below
-million&lt;-function(x) {
-  result&lt;-ifelse(abs(x)&gt;=1e7,number(x/1e6),one(x/1e6))
-  return(result)
-}
-and_list&lt;-function(x) {
-  if(length(x)&lt;2) {
-    return(paste(x))
-  }
-  result&lt;-paste(paste(head(x,-1),collapse=", "),"and",tail(x,1))
-  return(result)
-}
-# a rank test of a trend over the years: the chance, in 100, of a pattern as strong as this one
-# without a trend
-chance&lt;-function(x,years) {
-  p&lt;-cor.test(years,x,method="kendall",exact=FALSE)$p.value
-  result&lt;-if(p&lt;0.01) "less than 1" else as.character(round(100*p))
-  return(result)
-}</code></pre></div></div>
-</details>
-</div>
-<p><strong>The archive and the countries.</strong> The DFO archive has 5,503 records; 2 of them start in January 2024, after the end of the years it covers, and are left out. 424 records name more than one country, and a flood counts once for each country it hit. 18 records name only Czechoslovakia, Serbia Montenegro, Soviet Union and Yugoslavia, which no longer exist as countries, and are left out of the figures by country.</p>
-<p><strong>Tsunamis are not floods.</strong> DFO’s records have 5 tsunamis: 4 with the cause “tsunami”, and the record of 26 December 2004 in Thailand, which DFO calls a “tidal surge” and gives 160,000 dead: the date of the earthquake and tsunami in the Indian Ocean, which left 227,898 people dead or missing in all the countries on its shores (<a href="https://www.ngdc.noaa.gov/hazard/data/publications/2004_1226.pdf">NOAA</a>). EM-DAT counts the Thai tsunami with the earthquakes, with 8,345 dead and missing. These 5 are left out, which leaves 5,496 floods from 1985 to 2023.</p>
-<p><strong>EM-DAT: the years, and the empty cells.</strong> The yearly figures of EM-DAT that this page uses start in 2000, and they are those of the version of 25 November 2026. 2026 is not over, and its 61 floods so far are left out: the figures run from 2000 to 2025. In 24% of the rows of floods (a country, a year and a kind of flood) no number of dead is given, and in 6% no number of people affected. EM-DAT cannot tell an unreported number from none (<a href="https://doc.emdat.be/docs/additional-resources-and-tutorials/faq/">EM-DAT FAQ</a>), so a total here is a minimum, and the rows without a figure are counted as zero. A flood that hit several countries is a record in each. 5 rows for former countries are left out. EM-DAT includes 7 country-years of glacial lake outburst floods, which are kept.</p>
-<hr>
-</section>
-<section id="where-in-the-world-do-the-large-floods-happen" class="level2">
-<h2 class="anchored" data-anchor-id="where-in-the-world-do-the-large-floods-happen">1. Where in the world do the large floods happen?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre><code class="language-r"># the groups: the continents, with Russia on its own
-groups_all&lt;-c("Africa","Asia","Europe without Russia","North America","Oceania","South America",
-              "Russia")
-# the floods of each group: a flood that hit two groups counts in both
-in_groups&lt;-unique(places_ok[,c("row","group")])
-counts&lt;-table(in_groups$group)
-by_group&lt;-data.frame(group=names(counts),n_floods=as.integer(counts))
-group_land&lt;-data.frame(code=country_codes,km2=land_of(country_codes),group=group_of(country_codes))
-group_land&lt;-aggregate(km2~group,data=group_land,FUN=sum)
-by_group$km2&lt;-group_land$km2[match(by_group$group,group_land$group)]
-by_group$per_area&lt;-by_group$n_floods/by_group$km2*1e6
-by_group&lt;-by_group[order(-by_group$n_floods),]
-of_group&lt;-function(g,column) {
-  result&lt;-by_group[[column]][by_group$group==g]
-  return(result)
-}
-n_distinct_floods&lt;-length(unique(places_ok$row))
-# the countries, from the one with the most large floods
-counts&lt;-table(places_ok$code)
-by_country&lt;-data.frame(code=names(counts),n_floods=as.integer(counts))
-by_country$name&lt;-name_of(by_country$code)
-by_country$km2&lt;-land_of(by_country$code)
-by_country$per_area&lt;-by_country$n_floods/by_country$km2*1e6
-by_country&lt;-by_country[order(-by_country$n_floods),]
-top_count&lt;-head(by_country,5)
-# per square kilometre, the countries of more than 25,000 square kilometres (the smallest ones
-# would lead with a handful of floods)
-min_km2&lt;-25000
-n_small&lt;-sum(by_country$km2&lt;min_km2,na.rm=TRUE)
-large&lt;-by_country[which(by_country$km2&gt;=min_km2),]
-top_area&lt;-head(large[order(-large$per_area),],5)
-in_country&lt;-function(name,column) {
-  result&lt;-by_country[[column]][by_country$name==name]
-  return(result)
-}
-# the share of the floods of each part of the world in the first three groups
-share_asia&lt;-100*of_group("Asia","n_floods")/n_distinct_floods
-# a second record: the events that EM-DAT counts in each country from 2000 to the last year that
-# both records have
-both_from&lt;-2000
-both_to&lt;-min(last_dfo_year,last_em_year)
-in_years&lt;-em_flood[em_flood$year&gt;=both_from&amp;em_flood$year&lt;=both_to,]
-em_count&lt;-aggregate(cbind(n_em=events)~iso,data=in_years,FUN=sum)
-names(em_count)[1]&lt;-"code"
-counts&lt;-table(places_ok$code[places_ok$row%in%floods$row[floods$year&gt;=both_from]])
-dfo_count&lt;-data.frame(code=names(counts),n_dfo=as.integer(counts))
-top_em&lt;-head(em_count$code[order(-em_count$n_em)],10)
-top_dfo&lt;-head(dfo_count$code[order(-dfo_count$n_dfo)],10)
-shared_top&lt;-intersect(top_em,top_dfo)
-only_em&lt;-setdiff(top_em,top_dfo)
-only_dfo&lt;-setdiff(top_dfo,top_em)
-europe&lt;-places_ok[places_ok$group%in%c("Europe without Russia"),]
-n_europe&lt;-length(unique(europe$row))
-greece_n&lt;-sum(places_ok$code=="GRC")
-greece_years&lt;-aggregate(dead~year,data=em_flood[em_flood$iso=="GRC",],FUN=sum,na.rm=TRUE,
-                        na.action=na.pass)
-greece_worst&lt;-greece_years[which.max(greece_years$dead),]</code></pre></div></div>
-</details>
-</div>
-<p><strong>Asia: more than two in five of the large floods.</strong> DFO’s 5,496 large floods from 1985 to 2023 include 5,479 in at least one country that has a continent (a flood that crosses a border counts in each continent it touches). 43% of these floods were in Asia: 2,361 floods, one for every 13,160 square kilometres of land. In South America there were 501, in North America 886, in Africa 913, in Europe without Russia 481, in Oceania 249 and in Russia 115. Per square kilometre, Europe without Russia has 2.7 times as many large floods as Africa does, which may say as much about how much news reaches DFO as about floods: its notes say that news from poorer countries tends to arrive later and in less detail (<a href="https://web.archive.org/web/2023/https://floodobservatory.colorado.edu/Archives/ArchiveNotes.html">DFO notes on the archive</a>).</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre><code class="language-r">bars&lt;-by_group[order(by_group$n_floods),] # the largest at the top
-bars$group&lt;-factor(bars$group,levels=bars$group)
-bar_colors&lt;-ifelse(bars$group=="Asia",red,gray)
-left&lt;-plot_ly(bars,x=~n_floods,y=~group,type="bar",orientation="h",marker=list(color=bar_colors),
-              text=~number(n_floods),textposition="outside",cliponaxis=FALSE,
-              hovertemplate="%{y}: %{x} large floods&lt;extra&gt;&lt;/extra&gt;",showlegend=FALSE)
-right&lt;-plot_ly(bars,x=~per_area,y=~group,type="bar",orientation="h",marker=list(color=bar_colors),
-               text=~one(per_area),textposition="outside",cliponaxis=FALSE,
-               hovertemplate="%{y}: %{x:.1f} large floods per million km²&lt;extra&gt;&lt;/extra&gt;",
-               showlegend=FALSE)
-hidden_axis&lt;-list(title="",showticklabels=FALSE,showgrid=FALSE,zeroline=FALSE)
-panel_title&lt;-function(text,axis) {
-  result&lt;-list(text=text,xref=paste(axis,"domain"),yref="paper",x=0,y=1,xanchor="left",
-               yanchor="bottom",showarrow=FALSE,font=list(size=13))
-  return(result)
-}
-subplot(left,right,shareY=TRUE,margin=0.04,widths=c(0.55,0.45)) %&gt;%
-  chart(paste0("Large floods, ",first_dfo_year,"–",last_dfo_year),
-        "DFO Global Flood Records v0.9.0; land areas: World Bank (FAO), via Our World in Data.",
-        x_axis=c(hidden_axis,list(range=c(0,1.25*max(bars$n_floods)))),
-        xaxis2=c(hidden_axis,list(range=c(0,1.3*max(bars$per_area)))),
-        annotations=list(panel_title("Floods","x"),
-                         panel_title("Floods per million km² of land","x2")),
-        margin=list(l=150,t=90,b=50,r=10),note_y=-0.06)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_FLOODS.html">Interactive chart: Large floods, 1985–2023</a></p>
-</div>
-</div>
-<p><strong>The most large floods are in a few large countries.</strong> The most large floods were in the United States (509), China (380), India (316), Indonesia (247) and the Philippines (215): large countries, with a lot of land for a flood to hit. Per square kilometre of land, the list changes. Of the countries of more than 25,000 square kilometres, Haiti, Sri Lanka, Bangladesh, the Dominican Republic and Burundi come first, with 1,488, 1,115, 885, 788 and 740 large floods per million km²; the United States has 56. The 38 countries of less than 25,000 square kilometres are not ranked, because a handful of floods would put them first.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre><code class="language-r">on_map&lt;-by_country[!is.na(by_country$n_floods),]
-classes&lt;-c(0,10,25,50,100,200,Inf)
-class_names&lt;-c("Under 10","10–24","25–49","50–99","100–199","200 or more")
-on_map$class&lt;-as.integer(cut(on_map$n_floods,classes,right=FALSE))
-# a colour scale of six steps, one colour for each class
-shades&lt;-blues[2:7]
-steps&lt;-do.call(c,lapply(seq_along(shades),function(i) {
-  list(list((i-1)/6,shades[i]),list(i/6,shades[i]))
-}))
-plot_ly(on_map,type="choropleth",locations=~code,z=~class,zmin=0.5,zmax=6.5,colorscale=steps,
-        marker=list(line=list(color="white",width=0.3)),
-        text=~paste0(name,": ",number(n_floods)," large floods&lt;br&gt;",
-                     ifelse(is.na(per_area),"",paste0(number(per_area)," per million km²"))),
-        hoverinfo="text",
-        colorbar=list(title=list(text="Large&lt;br&gt;floods"),tickvals=1:6,ticktext=class_names,len=0.8,
-                      thickness=14)) %&gt;%
-  chart(paste0("Large floods in each country, ",first_dfo_year,"–",last_dfo_year),
-        "DFO Global Flood Records v0.9.0. Grey: no large flood in the record.",
-        geo=list(showframe=FALSE,showcoastlines=FALSE,showland=TRUE,landcolor="#e8e8e8",
-                 projection=list(type="natural earth"),lataxis=list(range=c(-57,85))),
-        margin=list(t=50,b=40,l=0,r=0),note_y=-0.02)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_FLOODS.html">Interactive chart: Large floods in each country, 1985–2023</a></p>
-</div>
-</div>
-<p><strong>EM-DAT, a different record, finds much the same countries.</strong> Counting the floods that EM-DAT records in each country from 2000 to 2023, and the large floods of DFO in the same years, 8 of the 10 countries with the most floods are the same in both records. Pakistan and Colombia come in the top 10 of EM-DAT only, Australia and Russia in the top 10 of DFO only.</p>
-<p><strong>Europe.</strong> 481 large floods hit Europe without Russia, 33 of them Greece, which also has 22 floods in EM-DAT from 2000 to 2025. 2017 is the year with the most dead and missing in the floods of Greece in EM-DAT (23).</p>
-<hr>
-</section>
-<section id="where-do-floods-kill-the-most-people" class="level2">
-<h2 class="anchored" data-anchor-id="where-do-floods-kill-the-most-people">2. Where do floods kill the most people?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre><code class="language-r"># EM-DAT, the years from first_em_year to last_em_year: the floods of each country, their dead and
-# the people affected, and the average population of the country in those years
-em_country&lt;-aggregate(cbind(n_em=events,dead,affected)~iso,data=em_flood,FUN=sum,na.rm=TRUE,
-                      na.action=na.pass)
-names(em_country)[1]&lt;-"code"
-in_years&lt;-population[population$code%in%country_codes&amp;
-                     population$year%in%first_em_year:min(last_em_year,max(population$year)),]
-average_pop&lt;-aggregate(cbind(pop=population_historical)~code,data=in_years,FUN=mean)
-em_country$pop&lt;-average_pop$pop[match(em_country$code,average_pop$code)]
-em_country$name&lt;-name_of(em_country$code)
-# deaths a year for each million people, and the share of the people affected each year
-em_country$per_million&lt;-em_country$dead/em_country$pop*1e6/n_years_em
-em_country$affected_share&lt;-100*em_country$affected/em_country$pop/n_years_em
-total_dead&lt;-sum(em_country$dead)
-top_dead&lt;-head(em_country[order(-em_country$dead),],10)
-# per million people: the countries of more than one million people
-min_pop&lt;-1e6
-large&lt;-em_country[which(em_country$pop&gt;=min_pop),]
-top_rate&lt;-head(large[order(-large$per_million),],10)
-top_affected&lt;-head(large[order(-large$affected_share),],5)
-of_dead&lt;-function(name,column) {
-  result&lt;-em_country[[column]][em_country$name==name]
-  return(result)
-}
-world_dead_rate&lt;-total_dead/sum(em_country$pop)*1e6/n_years_em</code></pre></div></div>
-</details>
-</div>
-<p><strong>Most of the dead are in a few large countries.</strong> From 2000 to 2025, EM-DAT counts 142,432 dead and missing in floods. India (36,103), China (13,447) and Pakistan (11,356) come first, and the ten countries with the most dead have 63% of all of them: India alone has 25%. But a large country has a lot of people to lose. Per million people, a different list leads: Haiti (12.6 a year), Afghanistan (5.3 a year) and Nepal (5.1 a year), against 0.8 a year for all the countries together.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre><code class="language-r"># the leader of each list, in red in both panels
-leaders&lt;-c(top_dead$name[1],top_rate$name[1])
-# ten countries as bars, the largest at the top
-country_bars&lt;-function(name,value,label,what) {
-  name&lt;-sub("Democratic Republic of Congo","DR Congo",name)
-  result&lt;-plot_ly(x=value,y=factor(name,levels=rev(name)),type="bar",orientation="h",
-                  marker=list(color=ifelse(name%in%leaders,red,gray)),text=label,
-                  textposition="outside",cliponaxis=FALSE,
-                  hovertemplate=paste0("%{y}: %{text} ",what,"&lt;extra&gt;&lt;/extra&gt;"),showlegend=FALSE)
-  return(result)
-}
-subplot(country_bars(top_dead$name,top_dead$dead,number(top_dead$dead),"dead and missing"),
-        country_bars(top_rate$name,top_rate$per_million,one(top_rate$per_million),
-                     "a year for each million people"),margin=0.09) %&gt;%
-  chart(paste0("Where floods killed most, ",first_em_year,"–",last_em_year),
-        paste0("EM-DAT, CRED / UCLouvain, via the Humanitarian Data Exchange; ",
-               "population: Our World in Data.&lt;br&gt;Right: countries of over ",
-               number(min_pop/1e6)," million people."),
-        x_axis=c(hidden_axis,list(range=c(0,1.3*max(top_dead$dead)))),
-        xaxis2=c(hidden_axis,list(range=c(0,1.3*max(top_rate$per_million)))),
-        annotations=list(panel_title("Dead and missing in floods, total","x"),
-                         panel_title("A year for each million people","x2")),
-        margin=list(l=110,t=90,b=75,r=10),note_y=-0.08)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_FLOODS.html">Interactive chart: Where floods killed most, 2000–2025</a></p>
-</div>
-</div>
-<p><strong>The people affected: a different list again.</strong> Deaths are one measure; EM-DAT also counts the people affected (injured, affected or homeless, counted again each time they are hit). In an average year of 2000–2025, the countries of over 1 million people with the largest share of their people affected are South Sudan (3.0%), Cambodia (2.9%), Slovenia (2.9%), Bangladesh (2.8%) and Thailand (2.8%). Read these with care: how many people are “affected” depends on who counts, and EM-DAT takes the number that its source gives (<a href="https://doc.emdat.be/docs/data-structure-and-content/impact-variables/human/">EM-DAT</a>).</p>
-<hr>
-</section>
-<section id="when-does-each-part-of-the-world-flood" class="level2">
-<h2 class="anchored" data-anchor-id="when-does-each-part-of-the-world-flood">3. When does each part of the world flood?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre><code class="language-r"># the share of the floods of each group that start in each month (a flood that crosses two groups
-# counts in both)
-in_groups&lt;-unique(places_ok[,c("row","group")])
-in_groups$month&lt;-floods$month[match(in_groups$row,floods$row)]
-season&lt;-aggregate(cbind(n=row)~group+month,data=in_groups,FUN=length)
-season$share&lt;-100*season$n/ave(season$n,season$group,FUN=sum)
-season&lt;-merge(expand.grid(group=groups_all,month=1:12),season,all.x=TRUE)
-season$share[is.na(season$share)]&lt;-0
-season&lt;-season[order(season$group,season$month),]
-# the three months in a row in which each group floods the most (December to February included)
-three&lt;-function(shares) {
-  result&lt;-sapply(1:12,function(m) sum(shares[(m-1+0:2)%%12+1]))
-  return(result)
-}
-in_three&lt;-tapply(season$share,season$group,three)
-best&lt;-data.frame(group=names(in_three),start=sapply(in_three,which.max),share=sapply(in_three,max))
-season_months&lt;-function(g) {
-  s&lt;-best$start[best$group==g]
-  result&lt;-(s-1+0:2)%%12+1
-  return(result)
-}
-season_text&lt;-function(g) {
-  m&lt;-season_months(g)
-  result&lt;-paste(month.name[m[1]],"to",month.name[m[3]])
-  return(result)
-}
-season_share&lt;-function(g) {
-  result&lt;-percent(best$share[best$group==g])
-  return(result)
-}
-# the causes: the share of the floods of a group that DFO puts down to each
-cause_share&lt;-function(g,cause,from=1:12) {
-  rows&lt;-places_ok$row[places_ok$group==g]
-  rows&lt;-unique(rows)
-  fl&lt;-floods[floods$row%in%rows&amp;floods$month%in%from,]
-  result&lt;-100*mean(fl$cause_group==cause)
-  return(result)
-}
-asia_months&lt;-floods[floods$row%in%unique(places_ok$row[places_ok$group=="Asia"]),]
-asia_jjas&lt;-100*mean(asia_months$month%in%6:9)
-asia_jul&lt;-100*mean(asia_months$month==7)
-monsoon_share&lt;-100*mean(asia_months$cause_group=="Monsoon rain")
-monsoon_in_jjas&lt;-100*mean(asia_months$cause_group[asia_months$month%in%6:9]=="Monsoon rain")
-heavy_in_jjas&lt;-100*mean(asia_months$cause_group[asia_months$month%in%6:9]=="Heavy rain")
-counts&lt;-table(floods$cause_group)
-all_causes&lt;-data.frame(cause_group=names(counts),n=as.integer(counts))
-all_causes$share&lt;-100*all_causes$n/sum(all_causes$n)
-of_cause&lt;-function(x) {
-  result&lt;-all_causes$share[all_causes$cause_group==x]
-  return(result)
-}</code></pre></div></div>
-</details>
-</div>
-<p><strong>Each part of the world floods in its own wet season.</strong> The calendar shows, for each group, the share of its large floods that start in each month, from 1985 to 2023. If floods came evenly through the year, each month would have 8% to 9%.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre><code class="language-r"># six classes, in the six blues of the map
-season$class&lt;-as.integer(cut(season$share,c(-Inf,5,7.5,10,12.5,15,Inf),right=FALSE))
-season_classes&lt;-c("Under 5%","5–7.5%","7.5–10%","10–12.5%","12.5–15%","15% or more")
-plot_ly(season,x=~month,y=~group,z=~class,type="heatmap",zmin=0.5,zmax=6.5,colorscale=steps,xgap=2,
-        ygap=2,text=~paste0(group,", ",month.abb[month],": ",one(share),"% of its large floods"),
-        hoverinfo="text",
-        colorbar=list(title=list(text="Share of the large floods that start in the month",
-                                 side="top"),
-                      orientation="h",x=0,xanchor="left",y=-0.1,yanchor="top",tickvals=1:6,
-                      ticktext=season_classes,len=0.9,thickness=12,tickfont=list(size=10))) %&gt;%
-  chart(paste0("When each continent floods, ",first_dfo_year,"–",last_dfo_year),
-        "DFO Global Flood Records v0.9.0.",
-        x_axis=list(tickvals=1:12,ticktext=month.abb,showgrid=FALSE,zeroline=FALSE),
-        y_axis=list(categoryorder="array",categoryarray=rev(groups_all),showgrid=FALSE),
-        margin=list(l=150,t=60,b=120,r=10),note_y=-0.36)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_FLOODS.html">Interactive chart: When each continent floods, 1985–2023</a></p>
-</div>
-</div>
-<p><strong>Asia floods in the summer of the north.</strong> 53% of the large floods of Asia start from June to September, 18% in July alone. DFO puts 19% of them down to monsoon rain. Of the floods that start from June to September, 29% are put down to monsoon rain and 56% to heavy rain, so DFO’s word for the cause is not a count of monsoon floods. In South America and Oceania the floods come in the other half of the year: South America floods most from January to March (41% of its floods), Oceania from January to March (53%). Africa’s season is August to October (33%), North America’s August to October (34%) and Europe’s, without Russia, September to November (32%); Russia’s floods come in May to July (49%).</p>
-<p><strong>What causes them, in DFO’s words.</strong> DFO writes down one main cause for each flood. For all the floods of the record, 77% are down to heavy or torrential rain, 9% to a cyclone (including a tropical storm), 8% to monsoon rain, 3% to snowmelt or ice, and 1% to the failure of a dam or levee. The rest is another cause, or none is given. The names are written freely in the file, with typing mistakes and storm names, and are sorted here by the words they contain.</p>
-<hr>
-</section>
-<section id="which-were-the-worst-floods" class="level2">
-<h2 class="anchored" data-anchor-id="which-were-the-worst-floods">4. Which were the worst floods?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre><code class="language-r"># EM-DAT's dead for the floods and the storms (the group that holds tropical cyclones, which DFO
-# counts as floods) of each country and year
-em_deadly&lt;-aggregate(dead~iso+year,
-                     data=emdat[emdat$type%in%c("Flood","Glacial lake outburst flood","Storm"),],
-                     FUN=sum,na.rm=TRUE,na.action=na.pass)
-em_dead_of&lt;-function(codes,y) {
-  result&lt;-sum(em_deadly$dead[em_deadly$iso%in%codes&amp;em_deadly$year%in%c(y,y+1)])
-  return(result)
-}
-# the floods with the most dead in DFO, and the dead that EM-DAT has for the same countries in the
-# year of the flood and the year after (EM-DAT starts in 2000)
-worst&lt;-head(floods[order(-floods$dead),],25)
-worst$codes&lt;-lapply(worst$row,function(r) places_ok$code[places_ok$row==r])
-worst$em_dead&lt;-ifelse(worst$year&gt;=first_em_year,
-                      mapply(function(codes,y) em_dead_of(codes,y),worst$codes,worst$year),NA)
-worst$where&lt;-sapply(worst$codes,function(codes) and_list(with_the(name_of(codes))))
-worst$where_plain&lt;-sapply(worst$codes,function(codes) and_list(name_of(codes)))
-# a record whose dead are more than ten times those of EM-DAT for the same countries and years
-worst$doubtful&lt;-!is.na(worst$em_dead)&amp;worst$dead&gt;10*worst$em_dead
-doubtful&lt;-worst[worst$doubtful,]
-worst_ok&lt;-worst[!worst$doubtful,]
-top_worst&lt;-head(worst_ok,10)
-all_dead&lt;-sum(floods$dead[!floods$row%in%doubtful$row])
-top_share&lt;-100*sum(top_worst$dead)/all_dead
-# the people displaced: a number larger than the population of the countries of the flood is wrong
-floods$pop_of_places&lt;-sapply(floods$row,function(r) {
-  codes&lt;-places_ok$code[places_ok$row==r]
-  if(length(codes)==0||floods$year[floods$row==r]&gt;max(population$year)) {
-    return(NA_real_)
-  }
-  sum(pop_of(codes,floods$year[floods$row==r]),na.rm=TRUE)
-})
-too_many&lt;-floods[!is.na(floods$pop_of_places)&amp;floods$displaced&gt;floods$pop_of_places,]
-too_many_text&lt;-paste0(sapply(too_many$row,
-                             function(r) and_list(with_the(name_of(places_ok$code[places_ok$row==
-                                                                                  r])))),
-                      " ",too_many$year,": ",million(too_many$displaced)," million displaced, ",
-                      million(too_many$pop_of_places)," million people")
-displaced_ok&lt;-floods[!floods$row%in%too_many$row,]
-top_displaced&lt;-head(displaced_ok[order(-displaced_ok$displaced),],8)
-top_displaced$codes&lt;-lapply(top_displaced$row,function(r) places_ok$code[places_ok$row==r])
-top_displaced$where_plain&lt;-sapply(top_displaced$codes,function(codes) and_list(name_of(codes)))
-top_displaced$share&lt;-100*top_displaced$displaced/
-                     sapply(seq_len(nrow(top_displaced)),function(i) {
-  sum(pop_of(top_displaced$codes[[i]],top_displaced$year[i]),na.rm=TRUE)
-})
-# the flood of Storm Daniel in Greece, in DFO and EM-DAT
-daniel&lt;-floods[floods$start_date==as.Date("2023-09-05")&amp;grepl("Greece",floods$country),]
-daniel_em&lt;-emdat[emdat$iso=="GRC"&amp;emdat$year==2023&amp;emdat$type=="Flood",]
-libya&lt;-floods[floods$year==2023&amp;floods$country=="Libya",]
-libya_em&lt;-emdat[emdat$iso=="LBY"&amp;emdat$year==2023&amp;emdat$type=="Storm",]</code></pre></div></div>
-</details>
-</div>
-<p><strong>A handful of floods kill most of the people.</strong> Leaving out the 4 doubtful records named below, DFO’s floods have 507,360 dead. The 10 floods in the table, 0.2% of all the floods, have 60% of them. The table is the floods with the most dead in DFO’s record, after two checks: the tsunami is out (see the data), and so are the records that give more than ten times the dead that EM-DAT has, for the same countries in the year of the flood and the year after, in floods and storms together: Uganda, September 2020 (12,000 dead in DFO, 40 in EM-DAT), Costa Rica and Nicaragua, November 2016 (4,000 dead in DFO, 44 in EM-DAT), Tanzania, December 2000 (3,600 dead in DFO, 41 in EM-DAT) and Nicaragua and Honduras, October 2005 (2,000 dead in DFO, 73 in EM-DAT). EM-DAT starts in 2000, so the floods before it cannot be checked this way.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre><code class="language-r">knitr::kable(data.frame(start=format(top_worst$start_date,"%d %b %Y"),
-                        where=top_worst$where_plain,
-                        cause=top_worst$cause_group,
-                        dead=number(top_worst$dead),
-                        em_dead=ifelse(is.na(top_worst$em_dead),"–",number(top_worst$em_dead)),
-                        displaced=number(top_worst$displaced)),
-             col.names=c("Start","Where","Cause (DFO)","Dead (DFO)","Dead, flood or storm (EM-DAT)",
-                         "Displaced (DFO)"),align="lllrrr")</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<table class="caption-top table table-sm table-striped small">
-<colgroup>
-<col style="width: 10%">
-<col style="width: 24%">
-<col style="width: 17%">
-<col style="width: 9%">
-<col style="width: 25%">
-<col style="width: 13%">
-</colgroup>
-<thead>
-<tr class="header">
-<th style="text-align: left;">Start</th>
-<th style="text-align: left;">Where</th>
-<th style="text-align: left;">Cause (DFO)</th>
-<th style="text-align: right;">Dead (DFO)</th>
-<th style="text-align: right;">Dead, flood or storm (EM-DAT)</th>
-<th style="text-align: right;">Displaced (DFO)</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: left;">29 Apr 1991</td>
-<td style="text-align: left;">Bangladesh</td>
-<td style="text-align: left;">Cyclone</td>
-<td style="text-align: right;">138,000</td>
-<td style="text-align: right;">–</td>
-<td style="text-align: right;">10,000,000</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">03 May 2008</td>
-<td style="text-align: left;">Myanmar</td>
-<td style="text-align: left;">Cyclone</td>
-<td style="text-align: right;">100,000</td>
-<td style="text-align: right;">138,366</td>
-<td style="text-align: right;">1,500,000</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">15 Dec 1999</td>
-<td style="text-align: left;">Venezuela and Colombia</td>
-<td style="text-align: left;">Heavy rain</td>
-<td style="text-align: right;">20,006</td>
-<td style="text-align: right;">–</td>
-<td style="text-align: right;">400,000</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">24 Oct 1998</td>
-<td style="text-align: left;">Honduras and Panama</td>
-<td style="text-align: left;">Heavy rain</td>
-<td style="text-align: right;">11,000</td>
-<td style="text-align: right;">–</td>
-<td style="text-align: right;">2,000,000</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">29 Oct 1999</td>
-<td style="text-align: left;">India</td>
-<td style="text-align: left;">Cyclone</td>
-<td style="text-align: right;">9,803</td>
-<td style="text-align: right;">–</td>
-<td style="text-align: right;">10,000,000</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">05 Nov 1991</td>
-<td style="text-align: left;">Philippines</td>
-<td style="text-align: left;">Cyclone</td>
-<td style="text-align: right;">6,315</td>
-<td style="text-align: right;">–</td>
-<td style="text-align: right;">28,000</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">12 Jun 2013</td>
-<td style="text-align: left;">India</td>
-<td style="text-align: left;">Monsoon rain</td>
-<td style="text-align: right;">5,748</td>
-<td style="text-align: right;">7,300</td>
-<td style="text-align: right;">75,000</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">10 Sep 2023</td>
-<td style="text-align: left;">Libya</td>
-<td style="text-align: left;">Dam or levee failure</td>
-<td style="text-align: right;">5,300</td>
-<td style="text-align: right;">13,205</td>
-<td style="text-align: right;">40,000</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">15 Nov 2007</td>
-<td style="text-align: left;">Bangladesh</td>
-<td style="text-align: left;">Cyclone</td>
-<td style="text-align: right;">3,447</td>
-<td style="text-align: right;">5,560</td>
-<td style="text-align: right;">3,000,000</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">23 May 2004</td>
-<td style="text-align: left;">Dominican Republic and Haiti</td>
-<td style="text-align: left;">Heavy rain</td>
-<td style="text-align: right;">3,300</td>
-<td style="text-align: right;">6,225</td>
-<td style="text-align: right;">13,000</td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-<p>5 of these 10 floods came with a cyclone: the cause column shows it. EM-DAT counts a tropical cyclone as a storm, not as a flood; this is why the table compares DFO with EM-DAT’s floods and storms together. The totals are also two ways of counting: DFO does not count the missing, EM-DAT does.</p>
-<p><strong>The floods that drove the most people from their homes were the monsoon floods of South Asia.</strong> DFO’s “displaced” is the people left homeless or evacuated, and it makes estimates when the news gives only words such as “thousands” (<a href="https://web.archive.org/web/2023/https://floodobservatory.colorado.edu/Archives/ArchiveNotes.html">DFO notes on the archive</a>). 3 records give more displaced than all the people of the countries in the flood (Guyana 2008: 1.2 million displaced, 0.8 million people, Nicaragua 2001: 27 million displaced, 5.1 million people and New Caledonia 1989: 0.5 million displaced, 0.2 million people) and are left out here.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre><code class="language-r">knitr::kable(data.frame(start=format(top_displaced$start_date,"%d %b %Y"),
-                        where=top_displaced$where_plain,
-                        cause=top_displaced$cause_group,
-                        displaced=million(top_displaced$displaced),
-                        share=percent(top_displaced$share,1)),
-             col.names=c("Start","Where","Cause (DFO)","Displaced (millions)",
-                         "Share of the people of the countries"),align="lllrr")</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<table class="caption-top table table-sm table-striped small">
-<colgroup>
-<col style="width: 11%">
-<col style="width: 20%">
-<col style="width: 12%">
-<col style="width: 20%">
-<col style="width: 35%">
-</colgroup>
-<thead>
-<tr class="header">
-<th style="text-align: left;">Start</th>
-<th style="text-align: left;">Where</th>
-<th style="text-align: left;">Cause (DFO)</th>
-<th style="text-align: right;">Displaced (millions)</th>
-<th style="text-align: right;">Share of the people of the countries</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: left;">20 Jun 2004</td>
-<td style="text-align: left;">India and Bangladesh</td>
-<td style="text-align: left;">Monsoon rain</td>
-<td style="text-align: right;">40</td>
-<td style="text-align: right;">3.1%</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">11 Jul 1999</td>
-<td style="text-align: left;">Bangladesh and India</td>
-<td style="text-align: left;">Monsoon rain</td>
-<td style="text-align: right;">33</td>
-<td style="text-align: right;">2.8%</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">05 Jul 1998</td>
-<td style="text-align: left;">Bangladesh and India</td>
-<td style="text-align: left;">Monsoon rain</td>
-<td style="text-align: right;">25</td>
-<td style="text-align: right;">2.2%</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">18 Sep 2000</td>
-<td style="text-align: left;">India</td>
-<td style="text-align: left;">Monsoon rain</td>
-<td style="text-align: right;">24</td>
-<td style="text-align: right;">2.3%</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">25 May 1993</td>
-<td style="text-align: left;">China</td>
-<td style="text-align: left;">Heavy rain</td>
-<td style="text-align: right;">17</td>
-<td style="text-align: right;">1.4%</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">21 Jun 2002</td>
-<td style="text-align: left;">India and Bangladesh</td>
-<td style="text-align: left;">Monsoon rain</td>
-<td style="text-align: right;">15</td>
-<td style="text-align: right;">1.2%</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">04 Jul 1995</td>
-<td style="text-align: left;">Bangladesh</td>
-<td style="text-align: left;">Monsoon rain</td>
-<td style="text-align: right;">15</td>
-<td style="text-align: right;">12.2%</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">12 Jul 2007</td>
-<td style="text-align: left;">India</td>
-<td style="text-align: left;">Monsoon rain</td>
-<td style="text-align: right;">11</td>
-<td style="text-align: right;">0.9%</td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-<p><strong>Storm Daniel, September 2023.</strong> The storm brought record rain to Greece on 5 and 6 September, with a reported 750 mm in 24 hours at a station in Zagora, and heavy floods in Libya a few days later, where two old dams burst above the city of Derna (<a href="https://wmo.int/media/news/storm-daniel-leads-extreme-rain-and-floods-mediterranean-heavy-loss-of-life-libya">WMO</a>). In DFO’s record, the flood of Greece, Türkiye and Bulgaria has 11 dead and 340 displaced; EM-DAT has 17 dead and missing in Greece in 1 flood in 2023. The flood of Libya (cause in DFO: dam failure) has 5,300 dead in DFO, and EM-DAT has no flood in Libya in 2023, only a storm, with 13,200 dead and missing. The two records differ, as the numbers of such a disaster do: the Libyan Red Crescent reported up to 10,000 people missing in the first days, and the WMO says that “the number of casualties was not immediately confirmed”.</p>
-<hr>
-</section>
-<section id="are-floods-more-frequent-or-deadlier-than-they-were" class="level2">
-<h2 class="anchored" data-anchor-id="are-floods-more-frequent-or-deadlier-than-they-were">5. Are floods more frequent or deadlier than they were?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre><code class="language-r"># DFO: the large floods that start in each year
-counts&lt;-table(floods$year)
-dfo_year&lt;-data.frame(year=as.integer(names(counts)),n=as.integer(counts))
-# EM-DAT: the floods, the dead and the people affected each year
-em_year&lt;-aggregate(cbind(n=events,dead,affected)~year,data=em_flood,FUN=sum,na.rm=TRUE,
-                   na.action=na.pass)
-world_pop&lt;-population[population$entity=="World",]
-# the population of the world is known up to the last year of Our World in Data's file
-em_year$per_million_world&lt;-em_year$dead/
-                           world_pop$population_historical[match(em_year$year,world_pop$year)]*1e6
-rate_years&lt;-em_year[!is.na(em_year$per_million_world),]
-last_pop_year&lt;-max(rate_years$year)
-dfo_early&lt;-dfo_year[dfo_year$year&lt;2000,]
-dfo_late&lt;-dfo_year[dfo_year$year&gt;=2000,]
-peak&lt;-dfo_year[which.max(dfo_year$n),]
-after_peak&lt;-dfo_year[dfo_year$year&gt;peak$year,]
-low_after&lt;-min(after_peak$n)
-low_after_years&lt;-after_peak$year[after_peak$n==low_after]
-low_first&lt;-dfo_year[which.min(dfo_year$n),]
-em_peak&lt;-em_year[which.max(em_year$n),]
-# what a rank test says of a trend: "no clear trend" unless the chance of the pattern without a
-# trend is under 5 in 100
-trend_text&lt;-function(x,years) {
-  p&lt;-cor.test(years,x,method="kendall",exact=FALSE)$p.value
-  if(p&gt;=0.05)
-    return("no clear trend")
-  if(cor(x,years,method="kendall")&gt;0)
-    return("a rise")
-  return("a fall")
-}
-em_dead_peak&lt;-em_year[which.max(em_year$dead),]</code></pre></div></div>
-</details>
-</div>
-<p><strong>There is no clear trend in the floods since 2000, and the older years do not compare.</strong> The count of large floods in DFO’s record went from 45 in 1987 to 297 in 2003, and down to 102 in 2013, 2014 and 2015: swings of that size over a few years say more about how floods were found and written down than about floods (from 2000 to 2023 a rank test finds no trend in this count: by chance, 12 in 100). DFO warns that the quality and the quantity of the information about a flood is “not always in proportion to its actual magnitude”, and that news from some countries arrives later and with less detail (<a href="https://web.archive.org/web/2023/https://floodobservatory.colorado.edu/Archives/ArchiveNotes.html">DFO notes on the archive</a>). EM-DAT warns of the same, the more so for the years before 2000: the rise in the number of disasters recorded from the 1960s on “largely reflects improvements in reporting, communication technology, and the growth of the database itself”, and it advises leaving the years before 2000 out of any study of trends (<a href="https://doc.emdat.be/docs/additional-resources-and-tutorials/faq/">EM-DAT FAQ</a>). So the figures for EM-DAT keep to 2000 onwards.</p>
-<p>From 2000 to 2025, EM-DAT records 124 to 224 floods a year, with 224 in 2006 and 2021, and a rank test finds no clear trend: the chance, in 100, of a pattern as strong as this one without a trend is 93. For the dead it finds no clear trend (by chance, 91 in 100); the dead range from 2,875 to 9,820 a year, most in 2013. For the dead of floods per million people in the world, from 2000 to 2023, the last year of the population data, it finds no clear trend (1.0 in 2000, 0.9 in 2023; by chance, 20 in 100). For the people affected it finds a fall (by chance, 1 in 100), but a few years dominate the total, such as 2010, with 189 million.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre><code class="language-r">panels&lt;-c(paste0("Large floods a year (DFO, from ",first_dfo_year,")"),
-          paste0("Floods a year (EM-DAT, from ",first_em_year,")"),
-          paste0("Dead and missing a year (EM-DAT, from ",first_em_year,")"))
-series&lt;-rbind(data.frame(panel=panels[1],year=dfo_year$year,value=dfo_year$n),
-              data.frame(panel=panels[2],year=em_year$year,value=em_year$n),
-              data.frame(panel=panels[3],year=em_year$year,value=em_year$dead))
-series$panel&lt;-factor(series$panel,levels=panels)
-# one panel: a series by year, and its year with the most in red, with its value
-trend_panel&lt;-function(x) {
-  top&lt;-x[x$value==max(x$value),]
-  result&lt;-plot_ly(x,x=~year,y=~value,type="scatter",mode="lines+markers",
-                  line=list(color=dark_gray,width=1),marker=list(color=dark_gray,size=5),
-                  hovertemplate="%{x}: %{y:,}&lt;extra&gt;&lt;/extra&gt;") %&gt;%
-    add_trace(data=top,x=~year,y=~value,type="scatter",mode="markers+text",
-              marker=list(color=red,size=10),text=~paste(year,"·",number(value)),
-              textposition="middle right",hoverinfo="skip",inherit=FALSE)
-  return(result)
-}
-p&lt;-subplot(lapply(split(series,series$panel),trend_panel),nrows=3,shareX=TRUE,margin=0.06)
-# the title of each panel, above it
-domains&lt;-plotly_build(p)$x$layout
-panel_titles&lt;-lapply(1:3,function(k) {
-  list(text=paste0("&lt;b&gt;",panels[k],"&lt;/b&gt;"),x=0,xref="paper",
-       y=domains[[c("yaxis","yaxis2","yaxis3")[k]]]$domain[2],yref="paper",xanchor="left",
-       yanchor="bottom",showarrow=FALSE)
-})
-values_axis&lt;-list(rangemode="tozero",tickformat=",")
-p %&gt;%
-  chart("More floods, or more reporting?",
-        paste0("DFO Global Flood Records v0.9.0; EM-DAT, CRED / UCLouvain, ",
-               "via the Humanitarian Data Exchange. Red: the year with the most."),
-        x_axis=list(range=c(first_dfo_year-1,last_dfo_year+8),tick0=1990,dtick=10),
-        y_axis=values_axis,yaxis2=values_axis,yaxis3=values_axis,annotations=panel_titles,
-        showlegend=FALSE,margin=list(t=80,b=70),note_y=-0.08)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_FLOODS.html">Interactive chart: More floods, or more reporting?</a></p>
-</div>
-</div>
-<hr>
-</section>
-<section id="so-what-does-it-mean" class="level2">
-<h2 class="anchored" data-anchor-id="so-what-does-it-mean">So, what does it mean?</h2>
-<ol type="1">
-<li><strong>Asia has the most large floods.</strong> 43% of the large floods of the record, and the countries with the most are the United States, China and India. Per square kilometre, Haiti and Sri Lanka lead.</li>
-<li><strong>A few large countries have most of the dead, and other countries have the most for each person.</strong> The ten countries with the most dead have 63% of the deaths in EM-DAT since 2000; per million people, Haiti leads, with 12.6 a year.</li>
-<li><strong>Every part of the world has its wet season.</strong> Asia floods in June to September, South America and Oceania in the first months of the year.</li>
-<li><strong>A few floods kill most of the people.</strong> The 10 deadliest floods have 60% of the dead of DFO’s floods, and 5 of them came with a cyclone.</li>
-<li><strong>The records do not show a clear rise in floods or in flood deaths since 2000.</strong> Older counts rise and fall with the way floods were recorded.</li>
-</ol>
-<p><strong>What this does not show.</strong> Neither record is a count of all floods: DFO records the large floods that the news and government reports tell of, and EM-DAT those that meet its entry criteria, so a country with little news coverage or few reports may have more floods than it shows. A flood that kills nobody, in a country that does not ask for help, may appear in neither. The counts are of floods, not of how long they lasted or how much land they covered, and the estimates of the dead, the missing and the displaced differ between sources. Nothing here says what causes floods, or whether climate change is changing them: for that, a record must be built to measure it. And the table of the worst floods leaves out the records that did not agree with the other source, which may include a true record that EM-DAT lists differently.</p>
-<p>For the overview of all the hazards, see <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_NATURAL_DISASTERS.html">Natural Disasters</a>; for another hazard of the weather, <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html">Tornadoes</a>; for the fire that follows the dry season, <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_WILDFIRES.html">Where the World Burns</a>.</p>
-<hr>
-</section>
-<section id="sources" class="level2">
-<h2 class="anchored" data-anchor-id="sources">Sources</h2>
-<ul>
-<li>DFO – Flood Observatory (University of Colorado), <a href="https://doi.org/10.5281/zenodo.19288171">Global Flood Records</a>, version 0.9.0, January 1985 to December 2023, Zenodo; <a href="https://floodobservatory.colorado.edu/wiki/FloodRecords">the page of the records</a>. Licence CC0 1.0.</li>
-<li>DFO, <a href="https://web.archive.org/web/2023/https://floodobservatory.colorado.edu/Archives/ArchiveNotes.html">Global Archive of Large Flood Events – Notes</a> (archived copy of the notes on the columns of the archive, from the Internet Archive).</li>
-<li>EM-DAT, the International Disaster Database, CRED / UCLouvain, Brussels, Belgium (<a href="https://www.emdat.be/">emdat.be</a>): <a href="https://doc.emdat.be/docs/additional-resources-and-tutorials/faq/">Frequently asked questions</a>, <a href="https://doc.emdat.be/docs/data-accessibility/">Data accessibility</a>, <a href="https://doc.emdat.be/docs/data-structure-and-content/impact-variables/human/">Human impact variables</a>; the yearly totals for each country are the <a href="https://data.humdata.org/dataset/emdat-country-profiles">EM-DAT country profiles</a> of the Humanitarian Data Exchange. EM-DAT is free for non-commercial use under its Database License Agreement and is not open data; the country profiles are published under CC BY-NC-ND 4.0, and this page shows totals and counts worked out from them, not the data.</li>
-<li>Our World in Data, <a href="https://ourworldindata.org/grapher/natural-disasters-deaths">natural disasters</a> (the definition of a flood in EM-DAT), <a href="https://ourworldindata.org/grapher/population">population</a> (HYDE, Gapminder and UN World Population Prospects 2024; CC BY 4.0 and CC BY 3.0 IGO), <a href="https://ourworldindata.org/grapher/land-area-km">land area</a> (FAO, via the World Bank; CC BY 4.0) and <a href="https://ourworldindata.org/grapher/continents-according-to-our-world-in-data">continents</a> (CC BY 4.0).</li>
-<li>NOAA National Geophysical Data Center, <a href="https://www.ngdc.noaa.gov/hazard/data/publications/2004_1226.pdf">December 26, 2004 Sumatra, Indonesia earthquake and tsunami – tenth anniversary update</a>.</li>
-<li>World Meteorological Organization, <a href="https://wmo.int/media/news/storm-daniel-leads-extreme-rain-and-floods-mediterranean-heavy-loss-of-life-libya">Storm Daniel leads to extreme rain and floods in Mediterranean, heavy loss of life in Libya</a> (2023).</li>
-</ul>
-<hr>
-<p><em>Rendered with R 4.6.2 · plotly · jsonlite · readxl</em></p>
-<!-- -->
-</section>
-<p>This post first appeared on <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_FLOODS.html">Illustrations in R</a>, with its interactive charts and the full R code.</p>]]></content:encoded>
     </item>
   </channel>
 </rss>
