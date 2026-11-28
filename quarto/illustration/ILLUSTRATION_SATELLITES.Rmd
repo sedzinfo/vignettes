@@ -1,0 +1,475 @@
+---
+title: "The Crowded Sky: Every Working Satellite Around the Earth"
+description: "Every working satellite around the Earth on a 3D globe, placed from CelesTrak's orbital data: how crowded the sky has become since Starlink, where the satellites fly, when they were launched, who owns them, and where Greece's own satellites are."
+author: ""
+---
+
+```{r setup, include=FALSE}
+directory<-""
+if(rstudioapi::isAvailable())
+  directory<-paste0(dirname(rstudioapi::getActiveDocumentContext()$path),"/")
+source(paste0(directory,"R/code_options.R"))
+```
+
+## What is this?
+
+Satellites carry telephone calls and television, watch the weather, the crops and the forests, guide ships, planes and cars, and, more and more since 2019, bring the internet to homes from low orbits. This story places every working satellite around the Earth at one moment, from the orbits that CelesTrak publishes, and asks five questions:
+
+1. **How crowded is the sky?**
+2. **Where do the satellites fly?**
+3. **When were they launched?**
+4. **Who owns them?**
+5. **Where are Greece's satellites?**
+
+The data are CelesTrak's (Kelso 2026): the orbit of every working satellite, which it updates every two hours, and its catalogue of every object put into orbit, with its owner and its launch date. They are downloaded when the page is rendered. The globes can be turned with the mouse and zoomed, and every satellite shows its name when the pointer is over it.
+
+---
+
+## Packages
+
+```{r packages}
+# install.packages(c("plotly","rnaturalearth","rnaturalearthdata","sf"))
+library(plotly)
+library(rnaturalearth)
+```
+
+## The data
+
+An orbit is given by six numbers: its size, its shape, its tilt to the equator, how it is turned around the Earth's axis and within its own plane, and where the satellite was on it at a given moment. From them, Kepler's equation tells where the satellite is at any other moment; the page also turns each orbit a little every day, as the Earth's flattened shape does (Vallado 2013). Each satellite is placed where it was when the orbits were downloaded. For most of them, whose orbits were measured a day or two before, that place is right to within some tens of kilometres: enough to see the whole sky at once, but not to find a satellite in the night sky, which takes the full model that the orbits are fitted with. The coastlines of the globes are Natural Earth's.
+
+CelesTrak counts a satellite as active, and this page as working, when it is operational, partly operational, kept as a backup or a spare, or on an extended mission.
+
+```{r data}
+# CelesTrak updates the orbits every two hours and its catalogue once or twice a day, and asks that
+# each be downloaded at most once per update: a copy is kept on this computer, and downloaded again
+# only when it is older than that
+kept<-tools::R_user_dir("illustration",which="cache")
+dir.create(kept,recursive=TRUE,showWarnings=FALSE)
+download_kept<-function(url,name,hours) {
+  file<-file.path(kept,name)
+  if(!file.exists(file)||difftime(Sys.time(),file.mtime(file),units="hours")>hours) {
+    temporary<-tempfile()
+    download.file(url,temporary,quiet=TRUE,mode="wb")
+    file.copy(temporary,file,overwrite=TRUE)
+  }
+  return(file)
+}
+orbits_file<-download_kept(paste0("https://celestrak.org/NORAD/elements/gp.php",
+                                  "?GROUP=active&FORMAT=csv"),"celestrak_active.csv",2)
+catalogue_file<-download_kept("https://celestrak.org/pub/satcat.csv","celestrak_satcat.csv",12)
+# the orbit of every working satellite, with its owner and launch date from the catalogue
+sat<-merge(read.csv(orbits_file),
+           read.csv(catalogue_file)[,c("NORAD_CAT_ID","OWNER","LAUNCH_DATE")],by="NORAD_CAT_ID")
+sat$launched<-as.Date(sat$LAUNCH_DATE)
+sat$year<-as.integer(format(sat$launched,"%Y"))
+# the moment of the page: when the orbits were downloaded, to the minute
+moment<-as.POSIXct(trunc(file.mtime(orbits_file),"mins"))
+
+mu<-398600.4418         # the Earth's gravity, km³/s²
+earth_radius<-6378.137  # at the equator, km
+j2<-1.08263e-3          # how much the Earth is flattened
+# where satellites are at a moment, from their orbits, in kilometres from the centre of the Earth
+# on axes that turn with it: x towards longitude 0, y towards 90° East, z towards the North Pole.
+# `shift` moves each satellite along its orbit by that angle, to draw the whole orbit
+place<-function(x,moment,shift=0) {
+  epoch<-as.POSIXct(x$EPOCH,format="%Y-%m-%dT%H:%M:%OS",tz="UTC")
+  seconds<-as.numeric(difftime(moment,epoch,units="secs"))
+  motion<-x$MEAN_MOTION*2*pi/86400             # radians a second
+  size<-(mu/motion^2)^(1/3)                    # half the longest width of the orbit, km
+  e<-x$ECCENTRICITY
+  tilt<-x$INCLINATION*pi/180
+  # the Earth's flattening turns the plane of each orbit, and the orbit within its plane, a little
+  # every day
+  turn<-1.5*motion*j2*(earth_radius/(size*(1-e^2)))^2
+  node<-x$RA_OF_ASC_NODE*pi/180-turn*cos(tilt)*seconds
+  perigee<-x$ARG_OF_PERICENTER*pi/180+turn/2*(5*cos(tilt)^2-1)*seconds
+  anomaly<-(x$MEAN_ANOMALY*pi/180+motion*seconds+shift)%%(2*pi)
+  # Kepler's equation, solved by Newton's method
+  eccentric<-anomaly
+  for(step in 1:20)
+    eccentric<-eccentric-(eccentric-e*sin(eccentric)-anomaly)/(1-e*cos(eccentric))
+  distance<-size*(1-e*cos(eccentric))
+  angle<-perigee+2*atan2(sqrt(1+e)*sin(eccentric/2),sqrt(1-e)*cos(eccentric/2))
+  space_x<-distance*(cos(node)*cos(angle)-sin(node)*sin(angle)*cos(tilt))
+  space_y<-distance*(sin(node)*cos(angle)+cos(node)*sin(angle)*cos(tilt))
+  # how far the Earth has turned at that moment: Greenwich sidereal time
+  days<-as.numeric(moment)/86400-10957.5
+  earth<-((280.46061837+360.98564736629*days)%%360)*pi/180
+  result<-data.frame(x=cos(earth)*space_x+sin(earth)*space_y,
+                     y=cos(earth)*space_y-sin(earth)*space_x,
+                     z=distance*sin(angle)*sin(tilt),
+                     height=distance-earth_radius,
+                     mean_height=size-earth_radius)
+  return(result)
+}
+sat<-cbind(sat,place(sat,moment))
+sat$tilt<-sat$INCLINATION
+sat$period<-1440/sat$MEAN_MOTION   # minutes to go once around the Earth
+
+# the large internet constellations, by the names of their satellites; Greece's satellites, by
+# their owner (Hellas Sat 4 is shared with Saudi Arabia); and all the others
+groups<-c(Starlink="Starlink (SpaceX)",OneWeb="OneWeb (Eutelsat)",Kuiper="Kuiper (Amazon)",
+          China="Qianfan and Guowang (China)",Other="Other satellites",
+          Greece="Greece's satellites")
+sat$group<-"Other"
+sat$group[grepl("^STARLINK",sat$OBJECT_NAME)]<-"Starlink"
+sat$group[grepl("^ONEWEB",sat$OBJECT_NAME)]<-"OneWeb"
+sat$group[grepl("^KUIPER",sat$OBJECT_NAME)]<-"Kuiper"
+sat$group[grepl("^QIANFAN|^HULIANWANG DIGUI",sat$OBJECT_NAME)]<-"China"
+sat$group[sat$OWNER%in%c("GREC","GRSA")]<-"Greece"
+sat$group<-factor(sat$group,levels=names(groups))
+count<-table(sat$group)
+
+# the owners, by CelesTrak's codes: countries, and organisations or companies of several countries
+# (the codes without a name here keep their code). TBD: not yet known
+owner_name<-c(US="United States",PRC="China",UK="United Kingdom",CIS="Russia (CIS)",JPN="Japan",
+              IT="Italy",IND="India",SKOR="South Korea",GER="Germany",FR="France",
+              ESA="European Space Agency",SPN="Spain",CA="Canada",TURK="Türkiye",
+              GREC="Greece",GRSA="Greece")
+sat$owner<-ifelse(sat$OWNER%in%names(owner_name),owner_name[sat$OWNER],sat$OWNER)
+owners<-sort(table(sat$owner[sat$OWNER!="TBD"]),decreasing=TRUE)
+```
+
+```{r chart_style}
+greek_red<-"#d62728"
+blue<-"#1f77b4"
+gray<-"#9e9e9e"
+light_gray<-"#e3e3e3"
+dark_gray<-"#6b6b6b" # also the colour of the notes and the labels
+# a colour for each group of satellites, the same on every chart; the five colours apart from gray
+# were checked for colour blindness
+group_colour<-c(Starlink=blue,OneWeb="#1b9e77",Kuiper="#c47f17",China="#e377c2",Other=gray,
+                Greece=greek_red)
+
+# the source of a chart, as a note under it, and the common layout; a globe has no x and y axes
+chart<-function(p,title,source,y_title="",x_title="",y_axis=list(),x_axis=list(),
+                annotations=list(),margin=list(t=70,b=90),note_y=-0.16,...) {
+  note<-list(text=paste("Source:",source),xref="paper",yref="paper",x=0,y=note_y,xanchor="left",
+             yanchor="top",showarrow=FALSE,font=list(size=11,color=dark_gray))
+  result<-layout(p,
+                 title=list(text=title,x=0.02,xanchor="left",y=0.97,yanchor="top"),
+                 margin=margin,
+                 annotations=c(annotations,list(note)),
+                 ...)
+  if(nchar(paste0(y_title,x_title))>0||length(c(y_axis,x_axis))>0)
+    result<-layout(result,yaxis=c(list(title=y_title),y_axis),xaxis=c(list(title=x_title),x_axis))
+  result<-config(result,displaylogo=FALSE)
+  return(result)
+}
+legend_top<-list(orientation="h",x=0,y=1.02,yanchor="bottom",itemsizing="constant")
+
+# short labels of numbers and dates, and lists of names in words
+number<-function(x) {
+  result<-format(round(x),big.mark=",",trim=TRUE,scientific=FALSE)
+  return(result)
+}
+ordinal<-function(n) {
+  suffix<-ifelse(n%%100%in%11:13,"th",c("th","st","nd","rd",rep("th",6))[n%%10+1])
+  result<-paste0(n,suffix)
+  return(result)
+}
+in_words<-function(x) {
+  result<-if(length(x)<2) x else paste(paste(x[-length(x)],collapse=", "),"and",x[length(x)])
+  return(result)
+}
+count_words<-function(n) {
+  words<-c("one","two","three","four","five","six","seven","eight","nine","ten")
+  result<-if(n<=10) words[n] else number(n)
+  return(result)
+}
+# names as they are written in a sentence: "the United States"; "Hellas Sat 4", which CelesTrak
+# writes "HELLAS-SAT 4 & SGS-1" (SGS-1 is the Saudi part of the satellite)
+with_the<-function(x) {
+  result<-ifelse(x%in%c("United States","United Kingdom"),paste("the",x),x)
+  return(result)
+}
+hellas<-function(x) {
+  result<-sub("^HELLAS-SAT ([0-9]+).*$","Hellas Sat \\1",x)
+  return(result)
+}
+date_words<-function(x) {
+  result<-paste(as.integer(format(x,"%d")),month.name[as.integer(format(x,"%m"))],format(x,"%Y"))
+  return(result)
+}
+when<-paste0(date_words(as.Date(moment)),", ",format(moment,"%H:%M",tz="UTC")," UTC")
+
+# the Earth of the globes: a pale sphere, and Natural Earth's coastlines just above it
+latitude<-seq(-90,90,by=3)*pi/180
+longitude<-seq(-180,180,by=3)*pi/180
+sphere_x<-round(earth_radius*outer(cos(longitude),cos(latitude)))
+sphere_y<-round(earth_radius*outer(sin(longitude),cos(latitude)))
+sphere_z<-round(earth_radius*outer(rep(1,length(longitude)),sin(latitude)))
+coastline<-sf::st_coordinates(ne_coastline(scale=110,returnclass="sf"))
+piece<-apply(coastline[,grep("^L",colnames(coastline)),drop=FALSE],1,paste,collapse="-")
+# the points of each piece of coast, with a gap after each piece
+points<-unlist(lapply(split(seq_along(piece),factor(piece,levels=unique(piece))),c,NA))
+coast_lon<-coastline[points,"X"]*pi/180
+coast_lat<-coastline[points,"Y"]*pi/180
+coast<-data.frame(x=round(1.003*earth_radius*cos(coast_lat)*cos(coast_lon)),
+                  y=round(1.003*earth_radius*cos(coast_lat)*sin(coast_lon)),
+                  z=round(1.003*earth_radius*sin(coast_lat)))
+globe<-function() {
+  result<-plot_ly() %>%
+    add_surface(x=sphere_x,y=sphere_y,z=sphere_z,colorscale=list(c(0,1),c("#eef2f6","#eef2f6")),
+                showscale=FALSE,hoverinfo="skip",
+                lighting=list(ambient=1,diffuse=0,specular=0,roughness=1,fresnel=0)) %>%
+    add_trace(data=coast,x=~x,y=~y,z=~z,type="scatter3d",mode="lines",hoverinfo="skip",
+              line=list(color="#9aa8b6",width=2),showlegend=FALSE)
+  return(result)
+}
+# the view of a globe: from above Greece, with the axes hidden and as long as each other, out to
+# r km from the centre of the Earth; and two buttons, to show the low orbits only or every orbit
+view_range<-function(r) {
+  result<-list("scene.xaxis.range"=c(-r,r),"scene.yaxis.range"=c(-r,r),
+               "scene.zaxis.range"=c(-r,r))
+  return(result)
+}
+above_greece<-c(x=cos(38*pi/180)*cos(23.7*pi/180),y=cos(38*pi/180)*sin(23.7*pi/180),
+                z=sin(38*pi/180))
+globe_scene<-function(r) {
+  axis<-list(range=c(-r,r),visible=FALSE)
+  result<-list(xaxis=axis,yaxis=axis,zaxis=axis,aspectmode="cube",dragmode="turntable",
+               camera=list(eye=as.list(1.2*above_greece)))
+  return(result)
+}
+low_range<-8500
+all_range<-45000
+zoom_buttons<-list(list(type="buttons",direction="right",x=0,y=0.02,xanchor="left",
+                        yanchor="bottom",
+                        buttons=list(list(label="Low orbits",method="relayout",
+                                          args=list(view_range(low_range))),
+                                     list(label="All orbits",method="relayout",
+                                          args=list(view_range(all_range))))))
+```
+
+---
+
+## 1. How crowded is the sky?
+
+```{r crowded_numbers}
+total<-nrow(sat)
+starlink_height<-median(sat$mean_height[sat$group=="Starlink"])
+# the other internet constellations, the largest first
+others<-sort(count[c("OneWeb","Kuiper","China")],decreasing=TRUE)
+other_words<-c(OneWeb="Eutelsat's OneWeb (%s)",Kuiper="Amazon's Kuiper (%s)",
+               China="China's Qianfan and Guowang (%s together)")
+low<-sat$mean_height<2000
+```
+
+**`r if(count[["Starlink"]]>total/2) "Most of them belong to one company." else "One company owns a large share of them."`** On `r when`, CelesTrak listed `r number(total)` working satellites around the Earth. `r number(count[["Starlink"]])` of them, `r round(100*count[["Starlink"]]/total)`%, were SpaceX's Starlink satellites, which bring the internet to homes, ships and planes from about `r number(round(starlink_height,-1))` km up. The next largest internet constellations had far fewer: `r in_words(sprintf(other_words[names(others)],number(others)))`.
+
+```{r crowded, fig.height = 7}
+#| fig-alt: "A 3D globe of the Earth seen from above Greece, wrapped in a dense shell of thousands of points, the working satellites, most of them Starlink's"
+p<-globe()
+for(g in names(groups)[count>0])
+  p<-add_trace(p,data=sat[sat$group==g,],x=~round(x),y=~round(y),z=~round(z),type="scatter3d",
+               mode="markers",name=paste0(groups[[g]],": ",number(count[[g]])),
+               text=~OBJECT_NAME,customdata=~round(height),
+               marker=list(color=group_colour[[g]],size=if(g=="Greece") 5 else 2,
+                           line=list(width=0)))
+p<-style(p,hovertemplate="<b>%{text}</b><br>%{customdata:,} km up<extra></extra>")
+chart(p,paste("Every working satellite,",when),
+      "CelesTrak: the orbits of the active satellites, each placed where it was at that moment",
+      scene=globe_scene(low_range),legend=legend_top,updatemenus=zoom_buttons,
+      margin=list(t=110,b=50,l=0,r=0),note_y=0)
+```
+
+At this scale most of the satellites hug the Earth: `r round(100*mean(low))`% fly less than 2,000 km up, under a third of the Earth's radius above the ground. **All orbits** shows the others, out to the geostationary ring, about 36,000 km up.
+
+---
+
+## 2. Where do the satellites fly?
+
+```{r where_numbers}
+band<-floor(sat$mean_height[low]/100)*100
+busiest_band<-as.numeric(names(which.max(table(band))))
+middle<-sat$mean_height>=2000&sat$mean_height<35000
+navigation<-grepl("NAVSTAR|GSAT0|GLONASS|BEIDOU",sat$OBJECT_NAME)
+geostationary<-abs(sat$mean_height-35786)<200&sat$tilt<20
+sun_synchronous<-low&sat$tilt>96&sat$tilt<100
+```
+
+**`r if(mean(low)>0.8) "Most of them in a thin shell close to the Earth." else "Many of them close to the Earth."`** `r number(sum(low))` satellites, `r round(100*mean(low))`%, fly less than 2,000 km up, in low orbits; `r number(max(table(band)))` of them between `r number(busiest_band)` and `r number(busiest_band+100)` km alone. There a satellite goes around the Earth in about an hour and a half: in `r round(median(sat$period[sat$group=="Starlink"]))` minutes, for a Starlink satellite. Further out, `r number(sum(middle))` fly between 2,000 and 35,000 km up, `r if(mean(navigation[middle])>0.5) "most of them" else "among them"` the navigation satellites of GPS, Galileo, GLONASS and BeiDou, about 20,000 km up. And `r number(sum(geostationary))` sit in the geostationary ring, 35,786 km above the equator, where one turn takes a day: each stays above the same place on the Earth.
+
+```{r where, fig.height = 6.5}
+#| fig-alt: "Scatter chart of every working satellite by the tilt of its orbit and its average height, on a logarithmic scale: Starlink in columns below 600 km, a column of sun-synchronous orbits at 98 degrees, navigation satellites near 20,000 km and the geostationary ring at 35,786 km with no tilt"
+p<-plot_ly()
+for(g in names(groups)[count>0])
+  p<-add_trace(p,data=sat[sat$group==g,],x=~round(tilt,2),y=~round(mean_height),
+               type="scattergl",mode="markers",name=groups[[g]],text=~OBJECT_NAME,
+               marker=list(color=group_colour[[g]],size=if(g=="Greece") 8 else 4,opacity=0.6))
+p<-style(p,hovertemplate=paste0("<b>%{text}</b><br>%{y:,} km up on average,",
+                                " orbit tilted %{x:.1f}°<extra></extra>"))
+# labels for the main kinds of orbit, at the middle of their satellites (a log axis takes the
+# logarithm of the height)
+orbit_label<-function(rows,text,ax,ay) {
+  result<-list(x=median(sat$tilt[rows]),y=log10(median(sat$mean_height[rows])),text=text,
+               showarrow=TRUE,arrowhead=0,ax=ax,ay=ay,arrowcolor=dark_gray,
+               font=list(size=12,color=dark_gray))
+  return(result)
+}
+station<-sat$OBJECT_NAME=="ISS (ZARYA)"
+labels<-list(orbit_label(geostationary,"Geostationary ring",70,-25),
+             orbit_label(navigation&middle,"Navigation satellites",80,-30),
+             orbit_label(sun_synchronous,"Sun-synchronous orbits",20,65))
+if(any(station))
+  labels<-c(labels,list(orbit_label(station,"International Space Station",40,-80)))
+heights<-c(200,500,1000,2000,5000,10000,20000,50000,100000)
+chart(p,"Every working satellite by the tilt and the height of its orbit",
+      "CelesTrak: the average height and the tilt of the orbit of each active satellite",
+      "Average height above the Earth, km","Tilt of the orbit to the equator, degrees",
+      y_axis=list(type="log",tickvals=heights,ticktext=number(heights)),
+      x_axis=list(range=c(-3,ceiling(max(sat$tilt)/10)*10)),annotations=labels,
+      legend=legend_top,margin=list(t=100,b=90),note_y=-0.13)
+```
+
+Each point is a satellite. The large constellations stand in columns, each a set of orbits of the same tilt at a few heights. The column at about 98° holds orbits that pass over every place at the same hour of the day: *sun-synchronous* orbits, which Earth-observation satellites use so that the light falls the same way in every picture (Vallado 2013). A tilt above 90° means that the satellite goes around the Earth against its turn, from east to west.
+
+---
+
+## 3. When were they launched?
+
+```{r launch_numbers}
+since_2019<-mean(sat$year>=2019)
+per_year<-table(sat$year)
+top_year<-as.integer(names(which.max(per_year)))
+top_starlink<-mean(sat$group[sat$year==top_year]=="Starlink")
+oldest<-sat[sat$launched==min(sat$launched),]
+this_year<-as.integer(format(moment,"%Y",tz="UTC"))
+```
+
+**`r if(since_2019>0.8) "Almost all of them in the last few years." else "Most of them in the last few years."`** `r round(100*since_2019)`% of the working satellites were launched in 2019 or later. More of those launched in `r top_year` are at work than of any other year: `r number(max(per_year))`, `r round(100*top_starlink)`% of them Starlink's. The oldest Starlink satellites still at work went up in `r min(sat$year[sat$group=="Starlink"])`, and the oldest of all the working satellites, `r in_words(tools::toTitleCase(tolower(sort(oldest$OBJECT_NAME))))`, in `r format(oldest$launched[1],"%Y")`.
+
+```{r launch, fig.height = 5.5}
+#| fig-alt: "Stacked bar chart of the working satellites by the year they were launched, since the 1960s: almost nothing before 2019, then thousands a year, most of them Starlink's"
+years<-min(sat$year):max(sat$year)
+p<-plot_ly()
+for(g in names(groups)[count>0]) {
+  x<-data.frame(year=years,satellites=as.vector(table(factor(sat$year[sat$group==g],
+                                                              levels=years))))
+  p<-add_trace(p,data=x,x=~year,y=~satellites,type="bar",name=groups[[g]],
+               marker=list(color=group_colour[[g]]),
+               hovertemplate=paste0(groups[[g]],", launched in %{x}: %{y:,}<extra></extra>"))
+}
+chart(p,"Working satellites by the year they were launched",
+      paste0("CelesTrak's satellite catalogue. ",this_year,": up to ",date_words(as.Date(moment))),
+      "Satellites",y_axis=list(tickformat=","),barmode="stack",bargap=0.1,
+      legend=c(legend_top,list(traceorder="normal")),margin=list(t=110,b=80),note_y=-0.12)
+```
+
+Satellites in low orbits last only some years: the thin air up there slows them down, and they fall back and burn up. So the bars of the earlier years count only the satellites that are still at work, not all those that were launched.
+
+---
+
+## 4. Who owns them?
+
+```{r owner_numbers}
+us<-owners[["United States"]]
+greek_count<-owners[["Greece"]]
+greek_rank<-sum(owners>greek_count)+1
+tied<-sum(owners==greek_count)>1
+```
+
+**`r if(us>total/2) "Mostly the United States." else "Many countries."`** `r number(us)` of the working satellites, `r round(100*us/total)`%, belong to the United States, `r if(count[["Starlink"]]>us/2) "most of them" else "many of them"` Starlink's. Then come `r with_the(names(owners)[2])`, with `r number(owners[[2]])`, and `r with_the(names(owners)[3])`, with `r number(owners[[3]])`. CelesTrak's catalogue names `r length(owners)` owners of working satellites: countries, and also organisations and companies that work across countries, such as the European Space Agency. Greece comes `r if(tied) "joint " else ""``r ordinal(greek_rank)`, with `r greek_count` satellites, counting the one it shares with Saudi Arabia.
+
+```{r owners, fig.height = 7.5}
+#| fig-alt: "Treemap of the working satellites by owner and constellation: the United States fills about three quarters of it, most of that Starlink; then China, the United Kingdom with OneWeb and Russia; Greece is a small red box"
+# the largest owners, and Greece, in boxes of their own; within an owner, a box for each
+# constellation
+shown<-unique(c(names(owners)[1:14],"Greece"))
+sat$box<-ifelse(sat$owner%in%shown&sat$OWNER!="TBD",sat$owner,"Other owners or not yet known")
+boxes<-aggregate(list(satellites=rep(1,nrow(sat))),list(owner=sat$box,group=sat$group),sum)
+owner_total<-tapply(boxes$satellites,boxes$owner,sum)
+divided<-names(which(tapply(boxes$group,boxes$owner,function(g) any(!g%in%c("Other","Greece")))))
+inside<-boxes[boxes$owner%in%divided,]
+short<-c(Starlink="Starlink",OneWeb="OneWeb",Kuiper="Kuiper",China="Qianfan and Guowang",
+         Other="Other satellites",Greece="Greece")
+owner_colour<-ifelse(names(owner_total)%in%divided,light_gray,
+                     ifelse(names(owner_total)=="Greece",greek_red,gray))
+tree<-data.frame(id=c("all",names(owner_total),paste(inside$owner,inside$group)),
+                 parent=c("",rep("all",length(owner_total)),inside$owner),
+                 label=c("All working satellites",names(owner_total),
+                         short[as.character(inside$group)]),
+                 satellites=c(total,owner_total,inside$satellites),
+                 colour=c("white",owner_colour,group_colour[as.character(inside$group)]))
+p<-plot_ly(tree,type="treemap",ids=~id,parents=~parent,labels=~label,values=~satellites,
+           branchvalues="total",marker=list(colors=~colour),texttemplate="%{label}<br>%{value:,}",
+           hovertemplate=paste0("%{label}: %{value:,} satellites,",
+                                " %{percentRoot:.1%} of all<extra></extra>"))
+# a box too small for its name at a readable size shows it only on hover
+chart(p,"Working satellites by owner",
+      "CelesTrak's satellite catalogue: the owner of each active satellite. CIS: Russia",
+      uniformtext=list(minsize=10,mode="hide"),margin=list(t=50,b=50,l=0,r=0),note_y=0)
+```
+
+Each box is as large as the number of satellites it holds; Greece's is the small red one. A click on an owner opens its box, and a box too small for its name shows it when the pointer is over it.
+
+---
+
+## 5. Where are Greece's satellites?
+
+```{r greek_numbers}
+greek<-sat[sat$group=="Greece",]
+greek<-greek[order(greek$launched,greek$OBJECT_NAME),]
+large<-greek[greek$mean_height>30000,]
+small<-greek[greek$mean_height<2000,]
+shared<-greek$OBJECT_NAME[greek$OWNER=="GRSA"]
+# where the geostationary ones stay: the longitude below them
+large$east<-round(atan2(large$y,large$x)*180/pi)
+large$where<-paste0(abs(large$east),"° ",ifelse(large$east<0,"West","East"))
+level<-large[large$tilt<1,]
+tilted<-large[large$tilt>=1,]
+```
+
+**For many years, `r count_words(nrow(large))` large satellites; since `r format(min(small$launched),"%Y")`, `r count_words(nrow(small))` small ones too.** Greece owns `r nrow(greek)-length(shared)` working satellites and shares one more with Saudi Arabia, `r hellas(shared)`. Until `r date_words(min(small$launched))`, its working satellites were the `r count_words(nrow(large))` communication satellites of Hellas Sat, launched in `r in_words(format(large$launched,"%Y"))`, in the geostationary ring. `r in_words(hellas(level$OBJECT_NAME))` `r if(nrow(level)>1&&length(unique(level$where))==1) "sit together" else "sit"` above the equator at `r in_words(unique(level$where))`.`r if(nrow(tilted)>0) paste0(" ",in_words(hellas(tilted$OBJECT_NAME))," is still listed as working, but its orbit is now tilted by ",format(round(tilted$tilt,1),nsmall=1),"°, so it swings north and south of the equator every day.") else ""`
+
+Since then, `r nrow(small)` small satellites have joined them, the last on `r date_words(max(small$launched))`. They fly between `r number(round(min(small$mean_height),-1))` and `r number(round(max(small$mean_height),-1))` km up, `r if(all(small$tilt>96&small$tilt<100)) "all of them in sun-synchronous orbits" else "most of them in sun-synchronous orbits"`, and go around the Earth in about `r round(median(small$period))` minutes. Most of them were built under the Greek National Small Satellite Programme, which Greece funds through the EU's Recovery and Resilience Facility and ESA carries out for its Ministry of Digital Governance (ESA 2026a). Among them are two ICEYE radar satellites, launched at the end of 2025, and the four FOREST satellites of the Hellenic Fire System, which OroraTech built to spot wildfires by their heat and which went up on 3 May 2026 (ESA 2026b).
+
+```{r greece, fig.height = 7}
+#| fig-alt: "A 3D globe seen from above Greece with the orbits of Greece's satellites in red: the low orbits of the small satellites pass near the poles, and the ring of Hellas Sat's geostationary satellites appears when zoomed out"
+# each orbit as a line of 121 points, with a gap after it
+steps<-seq(0,2*pi,length.out=121)
+orbit_line<-function(i) {
+  result<-rbind(place(greek[rep(i,length(steps)),],moment,steps)[,c("x","y","z")],NA)
+  return(result)
+}
+paths<-do.call(rbind,lapply(seq_len(nrow(greek)),orbit_line))
+greek$label<-paste0("<b>",greek$OBJECT_NAME,"</b><br>launched ",date_words(greek$launched),
+                    "<br>",number(greek$height)," km up")
+p<-globe() %>%
+  add_trace(data=paths,x=~round(x),y=~round(y),z=~round(z),type="scatter3d",mode="lines",
+            name="Their orbits",line=list(color="rgba(214,39,40,0.45)",width=2),
+            hoverinfo="skip") %>%
+  add_trace(data=greek,x=~round(x),y=~round(y),z=~round(z),type="scatter3d",mode="markers",
+            name="Greece's satellites",text=~label,marker=list(color=greek_red,size=5),
+            hovertemplate="%{text}<extra></extra>")
+chart(p,paste("Greece's satellites and their orbits,",when),
+      paste0("CelesTrak: the active satellites owned by Greece, and ",hellas(shared),
+             ", shared with Saudi Arabia"),
+      scene=globe_scene(low_range),legend=legend_top,updatemenus=zoom_buttons,
+      margin=list(t=100,b=50,l=0,r=0),note_y=0)
+```
+
+```{r greek_table}
+knitr::kable(data.frame(Satellite=greek$OBJECT_NAME,
+                        Launched=date_words(greek$launched),
+                        `Average height, km`=number(greek$mean_height),
+                        `Tilt, degrees`=format(round(greek$tilt,1),nsmall=1),
+                        `Minutes to go around the Earth`=number(greek$period),
+                        check.names=FALSE),
+             align="llrrr")
+```
+
+---
+
+## Sources
+
+- Kelso, T. S. (2026), CelesTrak: the [orbits of the active satellites](https://celestrak.org/NORAD/elements/) (general perturbations data, CSV), the [satellite catalogue](https://celestrak.org/satcat/search.php) (SATCAT, CSV), its [owner codes](https://celestrak.org/satcat/sources.php) and [status codes](https://celestrak.org/satcat/status.php), and the [usage policy](https://celestrak.org/usage-policy.php) on how often to download them.
+- Vallado, D. A. (2013), *Fundamentals of Astrodynamics and Applications*, 4th edition, Microcosm Press: Kepler's equation, the turning of orbits by the Earth's flattening, and sun-synchronous orbits.
+- Natural Earth, [coastlines at 1:110 million](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-coastline/), through the rnaturalearth package, version `r packageVersion("rnaturalearth")`.
+- ESA (2026a), [Greek Connectivity Programme implemented by ESA proceeds with satellite commissioning and launches](https://resilience.esa.int/archives/news/greek-connectivity-programme-implemented-by-esa-proceeds-with-satellite-commissioning-and-launches), 13 February 2026.
+- ESA (2026b), [Hellenic Fire System satellites launched for Greece](https://www.esa.int/Applications/Observing_the_Earth/Hellenic_Fire_System_satellites_launched_for_Greece), 4 May 2026.
+
+---
+
+*Rendered with R `r getRversion()` · plotly · rnaturalearth*
