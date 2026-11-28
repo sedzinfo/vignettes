@@ -45,6 +45,7 @@ charts <- list(
     ILLUSTRATION_ILLUSIONS = 1,            # the café wall
     ILLUSTRATION_NATURAL_DISASTERS = 2,    # disaster deaths by decade and kind
     ILLUSTRATION_OLIVE_OIL = 1,            # weekly prices at the markets since 2010
+    ILLUSTRATION_PISA = 1,                 # mathematics against reading, every country in 2022
     ILLUSTRATION_SEA_ICE = 1,              # September minimum since 1979
     ILLUSTRATION_SEA_ICE_TEMP = 1,         # the sea ice map (a frame of the GIF)
     ILLUSTRATION_SEA_LEVEL = 3,            # map of the tide gauges of Greece
