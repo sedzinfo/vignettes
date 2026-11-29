@@ -37,6 +37,7 @@ charts <- list(
     ILLUSTRATION_GREEK_EXCESS_DEATHS = 1,  # deaths every week against the normal range
     ILLUSTRATION_GREEK_HOUSING = 1,        # house prices and rents since 2015
     ILLUSTRATION_GREEK_INVESTMENT = 3,     # 10-year bond yields
+    ILLUSTRATION_GREEK_LEAVING_HOME = 1,   # the age of leaving home in every country
     ILLUSTRATION_GREEK_POPULATION = 1,     # population and projections
     ILLUSTRATION_GREEK_ROADS = 4,          # killed in cars and on two wheels since 1999
     ILLUSTRATION_GREEK_TOURISM = 2,        # nights by month, a heatmap
