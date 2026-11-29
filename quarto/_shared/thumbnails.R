@@ -19,6 +19,7 @@ library(magick)
 # the chart on the card of each page; a page that is not listed gets its first chart
 charts <- list(
   illustration = c(
+    ILLUSTRATION_AEGEAN_WARMING = 2,       # every day since 1982 against the normal
     ILLUSTRATION_AI_LAYOFFS = 1,           # job cuts blamed on AI, by year
     ILLUSTRATION_AIRPORT_WEATHER = 1,      # daily temperature ribbon
     ILLUSTRATION_ATHENS_HEAT = 1,          # warming stripes of the summers

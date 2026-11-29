@@ -1,0 +1,784 @@
+---
+title: "Is the Aegean Turning Tropical? The Temperature of the Sea Since 1982"
+description: "NOAA's daily temperature of the sea surface since 1982, over the whole Aegean: how much warmer the sea has become, in which months and where, how warm its summers get, and its marine heatwaves."
+author: ""
+---
+
+```{r setup, include=FALSE}
+directory<-""
+if(rstudioapi::isAvailable())
+  directory<-paste0(dirname(rstudioapi::getActiveDocumentContext()$path),"/")
+source(paste0(directory,"R/code_options.R"))
+```
+
+## What is this?
+
+Swimmers in Greece say that the sea is warmer than it used to be, and that it stays warm longer into the autumn. This data story checks that against the measurements of satellites, ships and buoys, every day since 1982 and over the whole Aegean, with five questions:
+
+1. **How is the temperature of the sea measured?**
+2. **Is the Aegean warmer than it used to be?**
+3. **In which months, and where?**
+4. **Is the Aegean turning tropical?**
+5. **Are marine heatwaves more common?**
+
+The data come from NOAA, the US agency for weather, oceans and climate: its **Daily Optimum Interpolation Sea Surface Temperature** (OISST), version 2.1, the temperature of the sea surface every day since September 1981, on a grid that covers all the oceans ([Huang et al. 2021](https://doi.org/10.1175/JCLI-D-20-0166.1)). The page downloads the part of the grid around the Aegean when it is rendered. The outline of the Aegean is the one the International Hydrographic Organization (IHO) draws, from [Marine Regions](https://www.marineregions.org/).
+
+**The words of this page:**
+
+- the **temperature of the sea** is that of the water at the surface;
+- the **normal** temperature of a day is the average of the same time of the year in 1982–2011, the first thirty years of the record;
+- a **marine heatwave** is at least five days in a row on which the sea is warmer than on nine in ten of the same days of 1982–2011, as [Hobday and others (2016)](https://doi.org/10.1016/j.pocean.2015.12.014) define it.
+
+---
+
+## Packages
+
+```{r packages}
+# install.packages(c("plotly","ncdf4","sf"))
+library(plotly)
+library(sf)
+```
+
+## The data
+
+### The temperature of the sea
+
+```{r data}
+# the downloads are kept here between renders: a finished year of OISST never changes
+kept<-tools::R_user_dir("illustration",which="cache")
+dir.create(kept,recursive=TRUE,showWarnings=FALSE)
+
+# a file from the web, tried again a few times: the servers sometimes refuse a connection or take
+# too long to answer
+download<-function(url,file,tries=4) {
+  for(k in seq_len(tries)) {
+    done<-tryCatch(download.file(url,file,mode="wb",quiet=TRUE)==0,error=function(e) FALSE)
+    if(done)
+      return(invisible(file))
+    Sys.sleep(10)
+  }
+  stop("Could not download ",url)
+}
+
+# the centres of the cells of the grid around the Aegean, every quarter of a degree
+lons<-seq(22.375,28.625,by=0.25)
+lats<-seq(34.875,41.375,by=0.25)
+
+# the last day of the final record on NOAA's ERDDAP server at CoastWatch: the days of the last two
+# weeks are still preliminary, and are left out
+erddap<-"https://coastwatch.pfeg.noaa.gov/erddap/griddap/ncdcOisst21Agg_LonPM180"
+last_file<-tempfile(fileext=".csv")
+download(paste0(erddap,".csv?time%5B(last)%5D"),last_file)
+last_day<-as.Date(substr(read.csv(last_file,skip=2,header=FALSE)[[1]],1,10))
+
+# one year of OISST from ERDDAP: the temperature of the surface (°C, NA on land) as an array of
+# longitude, latitude and day; the days the server lacks stay NA
+erddap_year<-function(year,days) {
+  query<-paste0("sst%5B(",min(days),"):1:(",max(days),")%5D%5B(0.0)%5D%5B(",min(lats),"):1:(",
+                max(lats),")%5D%5B(",min(lons),"):1:(",max(lons),")%5D")
+  file<-tempfile(fileext=".nc")
+  download(paste0(erddap,".nc?",query),file)
+  nc<-ncdf4::nc_open(file)
+  sst<-ncdf4::ncvar_get(nc,"sst",collapse_degen=FALSE)
+  served<-as.Date(as.POSIXct(ncdf4::ncvar_get(nc,"time"),origin="1970-01-01",tz="UTC"))
+  ncdf4::nc_close(nc)
+  unlink(file)
+  # the days asked for, each in its place: when the first or the last day is missing, the server
+  # sends the nearest day it has instead, which can belong to the next or the last year
+  found<-match(served,days)
+  result<-array(NA_real_,c(length(lons),length(lats),length(days)))
+  result[,,found[!is.na(found)]]<-sst[,,1,!is.na(found)]
+  return(result)
+}
+
+# some days of a year from the copy of OISST at NOAA's Physical Sciences Laboratory (PSL), which has
+# every day: it is the same record, but slower to cut, so it only fills the days that ERDDAP lacks.
+# first and last count the days of the year from 0
+psl_days<-function(year,first,last) {
+  url<-paste0("https://psl.noaa.gov/thredds/dodsC/Datasets/noaa.oisst.v2.highres/sst.day.mean.",
+              year,".nc.ascii?sst%5B",first,":",last,"%5D%5B",(min(lats)+89.875)/0.25,":",
+              (max(lats)+89.875)/0.25,"%5D%5B",(min(lons)-0.125)/0.25,":",
+              (max(lons)-0.125)/0.25,"%5D")
+  file<-tempfile(fileext=".txt")
+  download(url,file)
+  rows<-grep("^\\[",readLines(file),value=TRUE)
+  unlink(file)
+  # each row is "[day][latitude], value, value, ...", with a value for each longitude; land is a
+  # very large negative number
+  index<-matrix(as.integer(unlist(regmatches(rows,gregexpr("[0-9]+(?=\\])",rows,perl=TRUE)))),
+                ncol=2,byrow=TRUE)
+  values<-matrix(as.numeric(unlist(strsplit(sub("^[^,]*, ","",rows),", "))),ncol=length(lons),
+                 byrow=TRUE)
+  values[values< -50]<-NA
+  result<-array(NA_real_,c(length(lons),length(lats),last-first+1))
+  for(k in seq_along(rows))
+    result[,index[k,2]+1,index[k,1]+1]<-values[k,]
+  return(result)
+}
+
+# one year of OISST, kept in the cache folder; the year of the last day is downloaded again when its
+# copy is more than a day old
+oisst_year<-function(year) {
+  file<-file.path(kept,paste0("oisst_aegean_",year,".rds"))
+  current<-year==as.integer(format(last_day,"%Y"))
+  fresh<-file.exists(file)&&(!current||difftime(Sys.time(),file.mtime(file),units="hours")<24)
+  if(fresh)
+    return(readRDS(file))
+  days<-seq(as.Date(paste0(year,"-01-01")),min(last_day,as.Date(paste0(year,"-12-31"))),by="day")
+  sst<-erddap_year(year,days)
+  # the days that ERDDAP lacks (most of them in 1992-1998), in runs of consecutive days
+  lacking<-which(apply(sst,3,function(x) all(is.na(x))))
+  runs<-split(lacking,cumsum(diff(c(-1,lacking))!=1))
+  for(run in runs)
+    sst[,,run]<-psl_days(year,min(run)-1,max(run)-1)
+  result<-list(days=days,sst=sst,from_psl=length(lacking))
+  saveRDS(result,file)
+  return(result)
+}
+
+years<-1982:as.integer(format(last_day,"%Y"))
+parts<-lapply(years,oisst_year)
+dates<-do.call(c,lapply(parts,function(p) p$days))
+from_psl<-sapply(parts,function(p) p$from_psl)
+# a row for each cell of the grid (the longitude changing fastest), a column for each day
+grid<-do.call(cbind,lapply(parts,function(p) matrix(p$sst,ncol=length(p$days))))
+rm(parts)
+year<-as.integer(format(dates,"%Y"))
+month<-as.integer(format(dates,"%m"))
+# the last whole year of the record, and the years of comparison: the first and the last ten
+last_year<-max(year[month==12&as.integer(format(dates,"%d"))==31])
+first_ten<-1982:1991
+last_ten<-(last_year-9):last_year
+```
+
+### The Aegean
+
+```{r aegean}
+# the seas of the IHO around the Aegean, from Marine Regions; their outlines do not change, so they
+# are kept
+seas_file<-file.path(kept,"iho_seas_aegean.geojson")
+if(!file.exists(seas_file))
+  download(paste0("https://geo.vliz.be/geoserver/MarineRegions/wfs?service=WFS&version=1.0.0&",
+                  "request=GetFeature&typeName=MarineRegions:iho&outputFormat=application/json&",
+                  "propertyName=name,the_geom&CQL_FILTER=name%20IN%20(%27Aegean%20Sea%27,",
+                  "%27Ionian%20Sea%27,%27Sea%20of%20Marmara%27,",
+                  "%27Mediterranean%20Sea%20-%20Eastern%20Basin%27)"),seas_file)
+seas<-st_read(seas_file,quiet=TRUE)
+
+# the cells with a temperature (the others are land), each in the sea its centre lies in; a cell
+# by the coast whose centre lies on land goes to the sea nearest to it
+cells<-expand.grid(lon=lons,lat=lats)
+wet<-!is.na(grid[,1])
+centres<-st_as_sf(cells[wet,],coords=c("lon","lat"),crs=4326)
+cells$sea<-NA
+cells$sea[wet]<-seas$name[st_nearest_feature(centres,seas)]
+cells$inside<-FALSE
+cells$inside[wet]<-lengths(st_intersects(centres,seas[seas$name=="Aegean Sea",]))>0
+aegean<-which(cells$sea=="Aegean Sea")
+
+# the temperature of the Aegean's cells. A cell counts in the mean of the whole sea by its area,
+# which shrinks towards the north with the cosine of the latitude
+sea<-grid[aegean,]
+rm(grid)
+weights<-cos(cells$lat[aegean]*pi/180)
+aegean_mean<-colSums(sea*weights)/sum(weights)
+# the area of the cells, km²: a quarter of a degree of latitude is 27.8 km
+area<-sum(weights)*27.8^2
+
+# the land around the Aegean, for the maps: the countries of GISCO (NUTS 2024, 1:3 million), cut
+# to the maps' frame
+gisco<-"https://gisco-services.ec.europa.eu/distribution/v2/nuts/"
+land<-st_read(paste0(gisco,"geojson/NUTS_RG_03M_2024_4326_LEVL_0.geojson"),quiet=TRUE)
+land<-land[land$CNTR_CODE%in%c("EL","TR","BG","MK","AL"),]
+frame<-c(xmin=22,ymin=34.5,xmax=29,ymax=41.8)
+sf_use_s2(FALSE)
+land<-st_crop(st_make_valid(land),frame)
+sf_use_s2(TRUE)
+```
+
+### Normal days and marine heatwaves
+
+```{r climate}
+# the day of a year of 366 days, in which 1 March is always day 61: a day of the year then falls on
+# the same date in every year, and 29 February has a day of its own
+day_366<-function(date) {
+  year<-as.integer(format(date,"%Y"))
+  day<-as.integer(format(date,"%j"))
+  leap<-(year%%4==0&year%%100!=0)|year%%400==0
+  result<-ifelse(!leap&day>=60,day+1L,day)
+  return(result)
+}
+
+# the temperatures of the base years as an array of cells, days of the year (1-366) and years; 29
+# February of the other years is the mean of 28 February and 1 March
+base_table<-function(temperature,dates,base) {
+  result<-array(NA_real_,c(nrow(temperature),366,length(base)))
+  for(k in seq_along(base)) {
+    in_year<-format(dates,"%Y")==base[k]
+    result[,day_366(dates[in_year]),k]<-temperature[,in_year]
+    if(all(is.na(result[,60,k])))
+      result[,60,k]<-(result[,59,k]+result[,61,k])/2
+  }
+  return(result)
+}
+
+# the mean of the 31 days around each day of the year, across the turn of the year
+smooth_31<-function(x) {
+  result<-x
+  for(d in 1:366)
+    result[,d]<-rowMeans(x[,(d+(-15:15)-1)%%366+1,drop=FALSE])
+  return(result)
+}
+
+# the climate of every cell (row) on every day of the year, as Hobday and others (2016) define it:
+# the mean and the 90th percentile of the base years' temperatures within five days of that day,
+# both smoothed by the mean of the 31 days around it
+climate_of<-function(temperature,dates,base) {
+  table<-base_table(temperature,dates,base)
+  normal<-matrix(NA_real_,nrow(temperature),366)
+  threshold<-normal
+  for(d in 1:366) {
+    pooled<-matrix(table[,(d+(-5:5)-1)%%366+1,],nrow(temperature))
+    normal[,d]<-rowMeans(pooled)
+    threshold[,d]<-apply(pooled,1,quantile,probs=0.9,names=FALSE)
+  }
+  result<-list(normal=smooth_31(normal),threshold=smooth_31(threshold))
+  return(result)
+}
+
+# whether each day of a series belongs to a marine heatwave (Hobday et al. 2016): at least five days
+# in a row above the threshold; two heatwaves with no more than two days between them are one
+heatwave_days<-function(above) {
+  runs<-rle(above)
+  runs$values[runs$values&runs$lengths<5]<-FALSE
+  runs<-rle(inverse.rle(runs))
+  before<-c(FALSE,head(runs$values,-1))
+  after<-c(tail(runs$values,-1),FALSE)
+  runs$values[!runs$values&runs$lengths<=2&before&after]<-TRUE
+  result<-inverse.rle(runs)
+  return(result)
+}
+
+base<-1982:2011
+day<-day_366(dates)
+# the normal and the threshold of every cell on every day, and its heatwaves
+climate<-climate_of(sea,dates,base)
+normal<-climate$normal[,day]
+threshold<-climate$threshold[,day]
+heatwave<-t(apply(sea>threshold,1,heatwave_days))
+# how strong each day of a heatwave was (Hobday et al. 2018): how many times the distance from the
+# normal to the threshold the sea was above the normal. 1 moderate (up to twice), 2 strong (twice
+# to three times), 3 severe (three to four times), 4 extreme (four times or more); 0 no heatwave
+times<-floor((sea-normal)/(threshold-normal))
+category<-ifelse(heatwave,pmin(pmax(times,1),4),0)
+rm(normal,threshold,times)
+
+# the same for the mean of the whole Aegean
+mean_climate<-climate_of(matrix(aegean_mean,1),dates,base)
+mean_normal<-mean_climate$normal[1,day]
+mean_threshold<-mean_climate$threshold[1,day]
+anomaly<-aegean_mean-mean_normal
+mean_heatwave<-heatwave_days(aegean_mean>mean_threshold)
+```
+
+```{r chart_style}
+greek_red<-"#d62728"
+blue<-"#1f77b4"
+gray<-"#9e9e9e"
+dark_gray<-"#6b6b6b" # also the colour of the notes and the labels
+land_gray<-"#d9d9d9"
+other_sea<-"#eef2f6" # the seas around the Aegean on the maps
+# the colours of the categories of marine heatwaves, as in Hobday and others (2018)
+category_colours<-c(Moderate="#ffc866",Strong="#ff6900",Severe="#9e0000",Extreme="#2d0000")
+# blue below the normal, red above it: ColorBrewer's RdBu, from -3 °C to +3 °C
+anomaly_colours<-list(c(0,"#2166ac"),c(0.17,"#4393c3"),c(0.33,"#92c5de"),c(0.45,"#d1e5f0"),
+                      c(0.5,"#f7f7f7"),c(0.55,"#fddbc7"),c(0.67,"#f4a582"),c(0.83,"#d6604d"),
+                      c(1,"#b2182b"))
+
+# the source of a chart, as a note under it, and the common layout
+chart<-function(p,title,source,y_title="",y_axis=list(),x_axis=list(),annotations=list(),
+                margin=list(t=70,b=90),note_y=-0.16,...) {
+  note<-list(text=paste("Source:",source),xref="paper",yref="paper",x=0,y=note_y,xanchor="left",
+             yanchor="top",align="left",showarrow=FALSE,font=list(size=11,color=dark_gray))
+  result<-layout(p,
+                 title=list(text=title,x=0.02,xanchor="left",y=0.97,yanchor="top"),
+                 yaxis=c(list(title=y_title),y_axis),
+                 xaxis=c(list(title=""),x_axis),
+                 margin=margin,
+                 annotations=c(annotations,list(note)),
+                 ...) %>%
+    config(displaylogo=FALSE)
+  return(result)
+}
+legend_top<-list(orientation="h",x=0,y=1.02,yanchor="bottom")
+oisst_source<-"NOAA OISST v2.1"
+
+# the outline of polygons as one path for plotly, the rings separated by NA, to a thousandth of a
+# degree
+outline_path<-function(x) {
+  xy<-st_coordinates(st_cast(st_geometry(x),"MULTIPOLYGON"))
+  ring<-paste(xy[,"L1"],xy[,"L2"],xy[,"L3"])
+  rings<-split(as.data.frame(round(xy[,c("X","Y")],3)),factor(ring,levels=unique(ring)))
+  result<-do.call(rbind,lapply(rings,function(r) rbind(r,NA)))
+  return(result)
+}
+land_path<-outline_path(land)
+# a value for every cell of the Aegean as a table for a plotly heatmap: a row for each latitude, a
+# column for each longitude, and empty outside the Aegean
+cell_table<-function(values,empty=NA) {
+  all_cells<-rep(empty,nrow(cells))
+  all_cells[aegean]<-values
+  result<-t(matrix(all_cells,nrow=length(lons)))
+  return(result)
+}
+# a map of the Aegean's cells coloured by a value, with the land on top, drawn on the axes x and y
+sea_map<-function(p,values,hover,x="x",y="y",...) {
+  result<-p %>%
+    add_trace(x=lons,y=lats,z=cell_table(values),text=cell_table(hover,""),type="heatmap",
+              xaxis=x,yaxis=y,hoverongaps=FALSE,hovertemplate="%{text}<extra></extra>",...) %>%
+    add_trace(data=land_path,x=~X,y=~Y,type="scatter",mode="lines",fill="toself",
+              fillcolor=land_gray,line=list(color="white",width=0.6),hoverinfo="skip",
+              showlegend=FALSE,inherit=FALSE,xaxis=x,yaxis=y)
+  return(result)
+}
+# the axes of a map: a degree of longitude is cos(38°) times a degree of latitude in the middle of
+# the Aegean. domain is the part of the chart's width that the map may take; the map keeps its
+# shape and moves to the top of the space it is given
+map_axes<-function(domain=c(0,1),x="x",y="y") {
+  result<-list(x=list(range=c(22.3,28.7),domain=domain,anchor=y,constrain="domain",visible=FALSE),
+               y=list(range=c(34.85,41.35),anchor=x,scaleanchor=x,scaleratio=1/cos(38*pi/180),
+                      constrain="domain",constraintoward="top",visible=FALSE))
+  return(result)
+}
+
+# short labels of numbers and dates
+one<-function(x) {
+  result<-format(round(x,1),nsmall=1,trim=TRUE)
+  return(result)
+}
+two<-function(x) {
+  result<-format(round(x,2),nsmall=2,trim=TRUE)
+  return(result)
+}
+signed<-function(x) {
+  result<-paste0(ifelse(round(x,1)>0,"+",""),one(x))
+  return(result)
+}
+date_text<-function(d) {
+  result<-paste(as.integer(format(d,"%d")),month.name[as.integer(format(d,"%m"))],format(d,"%Y"))
+  return(result)
+}
+and_list<-function(x) {
+  result<-if(length(x)<2) paste(x) else paste(paste(x[-length(x)],collapse=", "),"and",
+                                               x[length(x)])
+  return(result)
+}
+capital<-function(x) {
+  result<-paste0(toupper(substr(x,1,1)),substring(x,2))
+  return(result)
+}
+```
+
+---
+
+## 1. How is the temperature of the sea measured?
+
+**Mostly from space, checked against the sea itself.** Since 1981, weather satellites have measured the temperature of the sea surface from the infrared light it gives off. They see only the thinnest skin of the water, and not at all through clouds. Ships, buoys and floats measure the water itself, but only where they happen to be. Every day NOAA combines the two into one map of the world's seas: it corrects the satellites to what the ships and buoys measure, and fills the gaps under the clouds from the days and the places around them ([Reynolds et al. 2007](https://doi.org/10.1175/2007JCLI1824.1)).
+
+The map is a grid of cells of a quarter of a degree: about 28 km from north to south and 22 km from east to west at the latitude of the Aegean. `r length(aegean)` cells make up the Aegean, about `r format(round(area,-3),big.mark=",")` km² with the land along its coasts: the `r sum(cells$inside[aegean])` whose centre lies in the Aegean as the IHO draws it, from the Dardanelles to Crete and Rhodes, and `r sum(!cells$inside[aegean])` along its coasts whose centre falls on land but which lie closest to it. A grid this coarse cannot see small bays and harbours; it describes the open sea. The mean of the whole Aegean, on which most of this page rests, counts each cell by its area.
+
+The record runs from 1 January 1982 to `r date_text(last_day)`. NOAA's ERDDAP server at CoastWatch, from which the page downloads it, lacks `r format(sum(from_psl),big.mark=",")` of these days, `r format(sum(from_psl[years%in%1992:1998]),big.mark=",")` of them in 1992–1998; they come from the copy at NOAA's Physical Sciences Laboratory, which gives the same temperatures for the days that both have.
+
+---
+
+## 2. Is the Aegean warmer than it used to be?
+
+```{r yearly_numbers}
+yearly<-aggregate(list(temperature=aegean_mean[year<=last_year]),list(year=year[year<=last_year]),
+                  mean)
+fit<-lm(temperature~year,yearly)
+per_decade<-10*unname(coef(fit)[2])
+first_mean<-mean(yearly$temperature[yearly$year%in%first_ten])
+last_mean<-mean(yearly$temperature[yearly$year%in%last_ten])
+ranked<-yearly[order(-yearly$temperature),]
+```
+
+**Yes: by `r one(last_mean-first_mean)` °C over the year as a whole.** In `r min(first_ten)`–`r max(first_ten)` the surface of the Aegean averaged `r one(first_mean)` °C; in `r min(last_ten)`–`r last_year`, `r one(last_mean)` °C. A straight line through the means of the years rises by `r two(per_decade)` °C a decade, `r one(per_decade*(last_year-min(years))/10)` °C from `r min(years)` to `r last_year`. The five warmest years were `r and_list(sort(ranked$year[1:5]))`, and the warmest of all, `r ranked$year[1]`, averaged `r one(ranked$temperature[1])` °C.
+
+```{r yearly}
+#| fig-alt: "Line chart of the mean temperature of the Aegean's surface in each year since 1982, rising, with a straight trend line"
+plot_ly(yearly,x=~year,y=~temperature,type="scatter",mode="lines+markers",name="Mean of the year",
+        line=list(color=gray,width=1.5),marker=list(color=gray,size=6),
+        hovertemplate="%{x}: %{y:.2f} °C<extra></extra>") %>%
+  add_trace(x=yearly$year,y=fitted(fit),type="scatter",mode="lines",
+            name=paste0("Trend: ",signed(per_decade)," °C a decade"),
+            line=list(color=greek_red,width=3),hoverinfo="skip",inherit=FALSE) %>%
+  chart("The surface of the Aegean, mean of each year, °C",
+        paste0(oisst_source,", ",min(years),"–",last_year,": the mean of the Aegean's cells, ",
+               "each by its area."),
+        "°C",legend=legend_top,margin=list(t=100,b=90))
+```
+
+---
+
+## 3. In which months, and where?
+
+### Every day since 1982
+
+```{r days_numbers}
+warmer_first<-100*mean(anomaly[year%in%first_ten]>0)
+warmer_last<-100*mean(anomaly[year%in%last_ten]>0)
+# the mean temperature of each month in the first and the last ten years
+monthly<-aggregate(list(temperature=aegean_mean),list(year=year,month=month),mean)
+monthly<-monthly[monthly$year<=last_year,]
+month_mean<-function(months,period) {
+  rows<-months$year%in%period
+  result<-tapply(months$temperature[rows],months$month[rows],mean)
+  return(result)
+}
+by_month<-data.frame(month=month.name,first=month_mean(monthly,first_ten),
+                     last=month_mean(monthly,last_ten))
+by_month$change<-by_month$last-by_month$first
+most_months<-by_month$month[order(-by_month$change)][1:2]
+least_months<-by_month$month[order(by_month$change)][1:2]
+# the seasons by the mean change of their months; the one that warmed most, and the next one too
+# when it warmed within 0.1 °C as much
+seasons<-list(winter=c(12,1,2),spring=3:5,summer=6:8,autumn=9:11)
+season_change<-sort(sapply(seasons,function(m) mean(by_month$change[m])),decreasing=TRUE)
+top_seasons<-names(season_change)[c(TRUE,season_change[2]>season_change[1]-0.1,FALSE,FALSE)]
+```
+
+**`r if(all(by_month$change>0)) "Every month" else "Most months"`, and `r and_list(paste("the",top_seasons))` most.** Each row below is a year, each column a day, coloured by how much warmer (red) or cooler (blue) the Aegean was than the normal of that day. In `r min(first_ten)`–`r max(first_ten)`, `r round(warmer_first)`% of the days were warmer than normal; in `r min(last_ten)`–`r last_year`, `r round(warmer_last)`%.
+
+```{r days, fig.height = 7.5}
+#| fig-alt: "Heatmap of every day since 1982, a row for each year and a column for each day, coloured by how much warmer or cooler than normal the Aegean was; red spreads over the later years"
+# a row for each year, a column for each day of a year of 365 days: 29 February is left out, or
+# the other years would show a gap there
+leap_day<-day==60
+anomaly_table<-matrix(NA_real_,length(years),365)
+anomaly_table[cbind(year[!leap_day]-min(years)+1,(day-(day>60))[!leap_day])]<-anomaly[!leap_day]
+common_year<-as.Date("2023-01-01")+0:364 # the dates of the columns
+month_starts<-as.Date(paste0("2023-",1:12,"-01"))
+plot_ly(x=common_year,y=years,z=anomaly_table,type="heatmap",zmin=-3,zmax=3,
+        colorscale=anomaly_colours,hoverongaps=FALSE,
+        colorbar=list(orientation="h",x=0,xanchor="left",y=-0.06,yanchor="top",len=0.6,
+                      thickness=12,ticksuffix=" °C",
+                      title=list(text="Against the normal of the day",side="top"))) %>%
+  style(hovertemplate="%{x|%e %B} %{y}: %{z:+.1f} °C<extra></extra>") %>%
+  chart("Every day since 1982: warmer or cooler than normal",
+        paste0(oisst_source,": the mean of the Aegean against the normal of the same day ",
+               "in 1982–2011; 29 February left out."),
+        x_axis=list(tickvals=month_starts+14,ticktext=month.abb,showgrid=FALSE),
+        y_axis=list(dtick=5,showgrid=FALSE),margin=list(t=60,b=150),note_y=-0.2)
+```
+
+```{r months}
+knitr::kable(data.frame(by_month$month,one(by_month$first),one(by_month$last),
+                        signed(by_month$change)),
+             col.names=c("Month",paste0(min(first_ten),"–",max(first_ten)," (°C)"),
+                         paste0(min(last_ten),"–",last_year," (°C)"),"Change (°C)"),
+             align="lrrr")
+```
+
+The mean temperature of `r if(all(by_month$change>0)) "every month rose" else paste(sum(by_month$change>0),"of the 12 months rose")`: most in `r and_list(most_months)`, by `r one(max(by_month$change))` °C, and least in `r and_list(least_months)`, by `r one(min(by_month$change))` °C. So the warm season is longer, as the next question shows.
+
+### Where it warms fastest
+
+```{r trends}
+# the trend of every cell: a straight line through the means of its years, °C a decade
+trend_years<-min(years):last_year
+cell_years<-sapply(trend_years,function(y) rowMeans(sea[,year==y]))
+cell_trend<-10*apply(cell_years,1,function(v) cov(trend_years,v)/var(trend_years))
+# where a group of cells lies, seen from the middle of the Aegean: "north-west" and so on
+direction<-function(rows) {
+  north<-mean(cells$lat[aegean][rows])-mean(cells$lat[aegean])
+  east<-(mean(cells$lon[aegean][rows])-mean(cells$lon[aegean]))*cos(38*pi/180)
+  angle<-atan2(north,east)*180/pi
+  compass<-c("east","north-east","north","north-west","west","south-west","south","south-east")
+  result<-compass[round(((angle+360)%%360)/45)%%8+1]
+  return(result)
+}
+# the tenth of the cells that warmed fastest, and the tenth that warmed slowest
+fastest<-which(cell_trend>=quantile(cell_trend,0.9))
+slowest<-which(cell_trend<=quantile(cell_trend,0.1))
+```
+
+**`r if(min(cell_trend)>0) "Everywhere" else "Almost everywhere"`, by `r two(min(cell_trend))` to `r two(max(cell_trend))` °C a decade**: fastest in the `r direction(fastest)` of the Aegean, slowest in the `r direction(slowest)`. Each cell of the grid below is coloured by a straight line through the means of its years.
+
+```{r trend_map, fig.height = 7.5}
+#| fig-alt: "Map of the Aegean, each cell of the grid coloured by how fast its surface has warmed since 1982"
+hover<-paste0(one(cells$lat[aegean]),"°N ",one(cells$lon[aegean]),"°E: ",signed(cell_trend),
+              " °C a decade")
+low<-floor(10*min(cell_trend))/10
+high<-ceiling(10*max(cell_trend))/10
+plot_ly() %>%
+  sea_map(cell_trend,hover,zmin=low,zmax=high,colorscale="YlOrRd",reversescale=TRUE,
+          colorbar=list(title=list(text="°C a<br>decade"),thickness=12,len=0.6)) %>%
+  chart(paste0("Warming of the surface, ",min(trend_years),"–",last_year),
+        paste0(oisst_source,": a straight line through the means of the years of each cell; ",
+               "land: GISCO © EuroGeographics."),
+        x_axis=map_axes()$x,y_axis=map_axes()$y,plot_bgcolor=other_sea,
+        margin=list(t=60,b=50,l=10,r=10),note_y=-0.02)
+```
+
+---
+
+## 4. Is the Aegean turning tropical?
+
+```{r tropical_numbers}
+# the temperature that, NOAA says, hurricanes need in the top 50 metres of the sea
+tropical<-26.5
+# the mean of each day of the year in the first and the last ten years, on the dates of a leap year
+calendar<-as.Date("2024-01-01")+0:365
+season_first<-tapply(aegean_mean[year%in%first_ten],day[year%in%first_ten],mean)
+season_last<-tapply(aegean_mean[year%in%last_ten],day[year%in%last_ten],mean)
+# the share of the Aegean (by area) whose surface reached 26.5 °C on at least one day of a year
+reached<-sapply(min(years):last_year,function(y) {
+  cells_reached<-apply(sea[,year==y]>=tropical,1,any)
+  return(100*sum(weights[cells_reached])/sum(weights))
+})
+names(reached)<-min(years):last_year
+# the days of each year on which the mean of the whole Aegean reached 26.5 °C
+tropical_days<-tapply(aegean_mean>=tropical,year,sum)
+tropical_first<-mean(tropical_days[as.character(first_ten)])
+tropical_last<-mean(tropical_days[as.character(last_ten)])
+warmest_day<-which.max(aegean_mean)
+# the share of the Aegean (by area) whose August averaged 26.5 °C or more
+august_first<-rowMeans(sea[,month==8&year%in%first_ten])
+august_last<-rowMeans(sea[,month==8&year%in%last_ten])
+share_first<-100*sum(weights[august_first>=tropical])/sum(weights)
+share_last<-100*sum(weights[august_last>=tropical])/sum(weights)
+coldest<-which.min(by_month$last)
+```
+
+**`r if(max(season_last)<tropical) "Not yet, but its summers are getting closer." else "In high summer it is now."`** No single temperature makes a sea tropical, but one number is often used: hurricanes need "water at least 26.5 degrees Celsius over a depth of 50 meters" ([NOAA](https://oceanservice.noaa.gov/facts/how-hurricanes-form.html)). This record sees only the surface, which in summer is warmer than the water below it, so it can only say how often the surface of the Aegean is that warm.
+
+More and more often. In an average year of `r min(first_ten)`–`r max(first_ten)`, the surface reached 26.5 °C, on at least one day, in `r round(mean(reached[as.character(first_ten)]))`% of the Aegean; in `r min(last_ten)`–`r last_year`, in `r round(mean(reached[as.character(last_ten)]))`%. The mean of the whole Aegean `r if(tropical_first==0) paste0("never reached 26.5 °C in ",min(first_ten),"–",max(first_ten)) else paste0("reached 26.5 °C on ",one(tropical_first)," days a year in ",min(first_ten),"–",max(first_ten))`; in `r min(last_ten)`–`r last_year` it did on `r one(tropical_last)` days a year. Its warmest day of all was `r date_text(dates[warmest_day])`, at `r one(aegean_mean[warmest_day])` °C.
+
+The chart shows the average of each day of the year in the two periods: `r if(max(season_last)<tropical) paste0("even the average day of ",min(last_ten),"–",last_year," peaks at ",one(max(season_last))," °C, below 26.5") else paste0("the average day of ",min(last_ten),"–",last_year," now reaches ",one(max(season_last))," °C")`.
+
+```{r season}
+#| fig-alt: "Line chart of the average temperature of the Aegean on each day of the year, in 1982-1991 and in the last ten years, with a line at 26.5 °C"
+season<-data.frame(date=calendar,first=as.numeric(season_first),last=as.numeric(season_last))
+plot_ly(season,x=~date,y=~first,type="scatter",mode="lines",
+        name=paste0(min(first_ten),"–",max(first_ten)),line=list(color=blue,width=2.5),
+        hovertemplate=paste0(min(first_ten),"–",max(first_ten),
+                             ", %{x|%e %B}: %{y:.1f} °C<extra></extra>")) %>%
+  add_trace(y=~last,name=paste0(min(last_ten),"–",last_year),line=list(color=greek_red,width=2.5),
+            hovertemplate=paste0(min(last_ten),"–",last_year,
+                                 ", %{x|%e %B}: %{y:.1f} °C<extra></extra>")) %>%
+  chart("The year of the Aegean: the average of each day, °C",
+        paste0(oisst_source,": the mean of the Aegean's cells. The dotted line: 26.5 °C."),
+        "°C",x_axis=list(tickformat="%b",dtick="M1",showgrid=FALSE),
+        y_axis=list(range=c(floor(min(season_first)),max(tropical,max(season_last))+0.7)),
+        shapes=list(list(type="line",xref="paper",x0=0,x1=1,y0=tropical,y1=tropical,
+                         line=list(color=dark_gray,width=1,dash="dot"))),
+        annotations=list(list(text="26.5 °C",xref="paper",x=0,y=tropical,xanchor="left",
+                              yanchor="bottom",showarrow=FALSE,
+                              font=list(size=11,color=dark_gray))),
+        legend=legend_top,margin=list(t=100,b=90))
+```
+
+```{r warm_season}
+# the first and the last day of the year on which the average day of a period was at least as warm
+# as a temperature, as dates of a leap year; NA if it never was
+season_span<-function(season,temperature) {
+  above<-which(season>=temperature)
+  result<-if(length(above)==0) as.Date(c(NA,NA)) else calendar[range(above)]
+  return(result)
+}
+span_text<-function(span) {
+  result<-if(is.na(span[1])) "never" else
+    paste0(trimws(format(span[1],"%e %B"))," to ",trimws(format(span[2],"%e %B"))," (",
+           as.integer(diff(span))+1," days)")
+  return(result)
+}
+warm_levels<-c(20,22,24)
+spans_first<-lapply(warm_levels,function(level) season_span(season_first,level))
+spans_last<-lapply(warm_levels,function(level) season_span(season_last,level))
+knitr::kable(data.frame(paste(warm_levels,"°C or more"),sapply(spans_first,span_text),
+                        sapply(spans_last,span_text)),
+             col.names=c("The average day",paste0(min(first_ten),"–",max(first_ten)),
+                         paste0(min(last_ten),"–",last_year)),align="lll")
+# how many days earlier the average day now reaches 22 °C, and how many days later it falls below
+earlier<-as.integer(spans_first[[2]][1]-spans_last[[2]][1])
+later<-as.integer(spans_last[[2]][2]-spans_first[[2]][2])
+```
+
+**The warm season is longer**, `r if(later>earlier) "more at its end than at its start" else if(later<earlier) "more at its start than at its end" else "as much at its start as at its end"`. In `r min(last_ten)`–`r last_year` the surface of an average day reached 22 °C on `r trimws(format(spans_last[[2]][1],"%e %B"))`, `r earlier` days earlier than in `r min(first_ten)`–`r max(first_ten)`, and stayed there until `r trimws(format(spans_last[[2]][2],"%e %B"))`, `r later` days later. 24 °C, which the average day of `r min(first_ten)`–`r max(first_ten)` `r if(is.na(spans_first[[3]][1])) "never reached" else paste("reached for",as.integer(diff(spans_first[[3]]))+1,"days")`, now lasts `r as.integer(diff(spans_last[[3]]))+1` days.
+
+The maps show where. In August of `r min(first_ten)`–`r max(first_ten)`, `r if(round(share_first)==0) "none" else paste0(round(share_first),"%")` of the Aegean averaged 26.5 °C or more; in `r min(last_ten)`–`r last_year`, `r round(share_last)`%.
+
+```{r august_maps, fig.height = 6.5}
+#| fig-alt: "Two maps of the Aegean in August, in 1982-1991 and in the last ten years, each cell coloured by its average temperature in steps of one degree"
+# steps of one degree, the same on both maps, from x.5 to x.5 °C so that 26.5 °C is a step
+low<-floor(min(august_first,august_last)-0.5)+0.5
+high<-ceiling(max(august_first,august_last)-0.5)+0.5
+steps<-colorRampPalette(c("#fff5eb","#fdd0a2","#fd8d3c","#d94801","#7f2704"))(high-low)
+step_scale<-do.call(c,lapply(seq_along(steps),function(i) list(list((i-1)/length(steps),steps[i]),
+                                                               list(i/length(steps),steps[i]))))
+hover_first<-paste0(one(cells$lat[aegean]),"°N ",one(cells$lon[aegean]),"°E: ",
+                    one(august_first)," °C")
+hover_last<-paste0(one(cells$lat[aegean]),"°N ",one(cells$lon[aegean]),"°E: ",one(august_last),
+                   " °C")
+left<-map_axes(c(0,0.49))
+right<-map_axes(c(0.51,1),"x2","y2")
+plot_ly() %>%
+  sea_map(august_first,hover_first,coloraxis="coloraxis") %>%
+  sea_map(august_last,hover_last,"x2","y2",coloraxis="coloraxis") %>%
+  chart("The Aegean in August, average of each cell",
+        paste0(oisst_source,"; land: GISCO © EuroGeographics."),
+        x_axis=left$x,y_axis=left$y,xaxis2=right$x,yaxis2=right$y,
+        coloraxis=list(colorscale=step_scale,cmin=low,cmax=high,
+                       colorbar=list(title=list(text="°C"),thickness=12,len=0.6,
+                                     tickvals=seq(low,high,by=1))),
+        annotations=list(list(text=paste0(min(first_ten),"–",max(first_ten)),x=0.245,y=1,
+                              xref="paper",yref="paper",yanchor="bottom",showarrow=FALSE),
+                         list(text=paste0(min(last_ten),"–",last_year),x=0.755,y=1,
+                              xref="paper",yref="paper",yanchor="bottom",showarrow=FALSE)),
+        plot_bgcolor=other_sea,margin=list(t=80,b=40,l=10,r=10),note_y=-0.02)
+```
+
+But the Aegean is far from tropical in winter. In `r by_month$month[coldest]`, its coldest month, it averaged `r one(by_month$last[coldest])` °C in `r min(last_ten)`–`r last_year`, `r one(by_month$change[coldest])` °C more than in `r min(first_ten)`–`r max(first_ten)`.
+
+---
+
+## 5. Are marine heatwaves more common?
+
+```{r heatwave_numbers}
+# the days of each category of heatwave in each year, in the average cell of the Aegean (by area)
+heatwave_year<-sapply(years,function(y) {
+  in_year<-category[,year==y,drop=FALSE]
+  return(sapply(1:4,function(k) sum(weights*rowSums(in_year==k))/sum(weights)))
+})
+dimnames(heatwave_year)<-list(names(category_colours),years)
+heatwave_total<-colSums(heatwave_year)
+heatwave_first<-mean(heatwave_total[as.character(first_ten)])
+heatwave_last<-mean(heatwave_total[as.character(last_ten)])
+record<-years[which.max(heatwave_total)]
+# the share of those days that were strong or worse
+stronger<-function(period) {
+  columns<-as.character(period)
+  result<-100*sum(heatwave_year[2:4,columns])/sum(heatwave_year[,columns])
+  return(result)
+}
+```
+
+**`r if(heatwave_last>2*heatwave_first) "Much more common." else if(heatwave_last>heatwave_first) "More common." else "No."`** In `r min(first_ten)`–`r max(first_ten)`, an average place in the Aegean spent `r one(heatwave_first)` days a year in a marine heatwave; in `r min(last_ten)`–`r last_year`, `r round(heatwave_last)` days. The most were in `r record`: `r round(heatwave_total[as.character(record)])` days`r if(record==max(years)&&last_day<as.Date(paste0(record,"-12-31"))) paste0(", counted up to ",date_text(last_day)) else ""`. `r round(stronger(last_ten))`% of the heatwave days of `r min(last_ten)`–`r last_year` were strong or worse, against `r round(stronger(first_ten))`% in `r min(first_ten)`–`r max(first_ten)`.
+
+```{r heatwave_chart}
+#| fig-alt: "Stacked bar chart of the days of marine heatwave in each year since 1982 in an average place of the Aegean, by category, rising steeply since the late 1990s"
+p<-plot_ly()
+for(k in 1:4) {
+  p<-p %>%
+    add_trace(x=years,y=heatwave_year[k,],type="bar",name=names(category_colours)[k],
+              marker=list(color=category_colours[k]),
+              hovertemplate=paste0("%{x}: %{y:.0f} days ",tolower(names(category_colours)[k]),
+                                   "<extra></extra>"))
+}
+p %>%
+  chart("Days of marine heatwave, by category",
+        paste0(oisst_source,": the days of each category in the cells of the Aegean, averaged by ",
+               "area.<br>",max(years)," up to ",date_text(last_day),"."),
+        "days a year",barmode="stack",bargap=0.15,legend=c(legend_top,list(traceorder="normal")),
+        margin=list(t=100,b=100))
+```
+
+```{r longest}
+# the heatwaves of the Aegean as a whole: their first and last days, length and peak
+runs<-rle(mean_heatwave)
+ends<-cumsum(runs$lengths)[runs$values]
+starts<-ends-runs$lengths[runs$values]+1
+events<-data.frame(start=dates[starts],end=dates[ends],days=ends-starts+1)
+events$peak<-sapply(seq_along(starts),function(i) max(anomaly[starts[i]:ends[i]]))
+longest<-events[order(-events$days),][1:5,]
+# whether each of them took in a winter month
+in_winter<-sapply(1:5,function(i) {
+  months<-format(seq(longest$start[i],longest$end[i],by="day"),"%m")
+  return(any(months%in%c("12","01","02")))
+})
+knitr::kable(data.frame(paste(date_text(longest$start),"–",date_text(longest$end)),longest$days,
+                        paste0("+",one(longest$peak)," °C")),
+             col.names=c("Heatwave of the whole Aegean","Days","Warmest day against the normal"),
+             align="lrr",row.names=FALSE)
+```
+
+The whole Aegean, the mean of all its cells, went through `r sum(format(events$start,"%Y")%in%first_ten)` heatwaves in `r min(first_ten)`–`r max(first_ten)` and `r sum(format(events$start,"%Y")%in%last_ten)` in `r min(last_ten)`–`r last_year`. The longest lasted `r longest$days[1]` days, from `r date_text(longest$start[1])` to `r date_text(longest$end[1])`; `r if(all(in_winter)) "all five of the longest" else paste(sum(in_winter),"of the five longest")` took in a winter`r if("winter"%in%top_seasons) ", the season that warmed most" else ""`. The year with most heatwave days, `r record`:
+
+```{r record_year}
+#| fig-alt: "Line chart of the daily mean temperature of the Aegean in the year with most marine heatwave days, against its normal and its heatwave threshold, with the heatwaves shaded"
+in_record<-year==record
+flame<-data.frame(date=dates[in_record],temperature=aegean_mean[in_record],
+                  normal=mean_normal[in_record],threshold=mean_threshold[in_record],
+                  heatwave=mean_heatwave[in_record])
+flame$top<-ifelse(flame$heatwave,pmax(flame$temperature,flame$threshold),flame$threshold)
+# the heatwaves fill the space between the threshold and the temperature; the legend lists the
+# lines first
+plot_ly(flame,x=~date) %>%
+  add_trace(y=~threshold,type="scatter",mode="lines",name="Threshold (90%)",legendrank=3,
+            line=list(color=category_colours[["Strong"]],width=1.5,dash="dot"),
+            hoverinfo="skip") %>%
+  add_trace(y=~top,type="scatter",mode="lines",fill="tonexty",fillcolor="rgba(255,105,0,0.55)",
+            line=list(width=0),name="Heatwave",legendrank=4,hoverinfo="skip") %>%
+  add_trace(y=~normal,type="scatter",mode="lines",name="Normal (1982–2011)",legendrank=2,
+            line=list(color=blue,width=1.5),hoverinfo="skip") %>%
+  add_trace(y=~temperature,type="scatter",mode="lines",name=paste("Temperature in",record),
+            legendrank=1,line=list(color="black",width=1.5),
+            hovertemplate="%{x|%e %B}: %{y:.1f} °C<extra></extra>") %>%
+  chart(paste0("The Aegean in ",record,", °C"),
+        paste0(oisst_source,": the mean of the Aegean's cells; normal and threshold of each day ",
+               "from 1982–2011."),
+        "°C",x_axis=list(tickformat="%b",dtick="M1",showgrid=FALSE),
+        legend=c(legend_top,list(traceorder="normal")),margin=list(t=100,b=90))
+```
+
+**Why against 1982–2011?** The heatwaves here are measured against a fixed past, the first thirty years of the record, so the warming itself makes the sea cross the threshold more often. A normal that moved with the sea would count fewer heatwave days in the recent years, and would pick out only the weeks that are unusual even for a warmer Aegean. The two answer different questions: the fixed past says how much more often the life of the sea meets water warmer than it used to, the moving one how often the sea surprises us now.
+
+---
+
+## So, what does it mean?
+
+**The Aegean is warmer, `r if(all(by_month$change>0)) "in every month" else "in most months"` and `r if(min(cell_trend)>0) "everywhere" else "almost everywhere"`, and most of all in `r and_list(top_seasons)`.** Comparing `r min(first_ten)`–`r max(first_ten)` with `r min(last_ten)`–`r last_year`:
+
+```{r summary_table}
+august<-which(by_month$month=="August")
+measures<-rbind(c("Mean of the year (°C)",one(first_mean),one(last_mean)),
+                c("Mean of August (°C)",one(by_month$first[august]),one(by_month$last[august])),
+                c(paste0("Mean of ",by_month$month[coldest]," (°C)"),one(by_month$first[coldest]),
+                  one(by_month$last[coldest])),
+                c("Days warmer than normal (%)",round(warmer_first),round(warmer_last)),
+                c("Days at 26.5 °C or more, a year",one(tropical_first),one(tropical_last)),
+                c("Days of marine heatwave, a year",one(heatwave_first),one(heatwave_last)))
+knitr::kable(as.data.frame(measures),
+             col.names=c("Measure",paste0(min(first_ten),"–",max(first_ten)),
+                         paste0(min(last_ten),"–",last_year)),align="lrr",row.names=FALSE)
+```
+
+1. **The sea is warmer**: `r one(last_mean-first_mean)` °C over the year, `r two(per_decade)` °C a decade.
+2. **`r capital(and_list(top_seasons))` warmed most**: `r and_list(most_months)` by `r one(max(by_month$change))` °C, `r and_list(least_months)` by `r one(min(by_month$change))` °C.
+3. **The warm season is longer**: on an average day the surface is at 22 °C or more from `r trimws(format(spans_last[[2]][1],"%e %B"))` to `r trimws(format(spans_last[[2]][2],"%e %B"))`, against `r trimws(format(spans_first[[2]][1],"%e %B"))` to `r trimws(format(spans_first[[2]][2],"%e %B"))` in `r min(first_ten)`–`r max(first_ten)`.
+4. **It warmed `r if(min(cell_trend)>0) "everywhere" else "almost everywhere"`**: `r if(min(cell_trend)>0) "every cell of the grid" else paste(sum(cell_trend>0),"of its",length(cell_trend),"cells")`, by `r two(min(cell_trend))` to `r two(max(cell_trend))` °C a decade.
+5. **Its summers come closer to the tropics, its winters do not**: the surface of `r round(mean(reached[as.character(last_ten)]))`% of the Aegean reaches 26.5 °C on at least one day a year, but `r by_month$month[coldest]` still averages `r one(by_month$last[coldest])` °C.
+6. **Marine heatwaves have become common**: `r round(heatwave_last)` days a year, `r round(100*heatwave_last/365)`% of the year, instead of `r one(heatwave_first)`.
+
+**What this does not show.** The record starts in 1981, when the satellites did, so it cannot say how warm the Aegean was before. It measures the surface only, not the water below, where most sea life lives. Its cells of a quarter of a degree cannot see small bays and harbours. And the mean of a sea hides its corners: a bay can be much warmer than the open sea around it.
+
+For the air over Athens, see [Athens Is Getting Hotter](ILLUSTRATION_ATHENS_HEAT.html); for the sea level, [Is the Sea Rising at Piraeus?](ILLUSTRATION_SEA_LEVEL.html); and for the world as a whole, the [NASA GISS Global Temperature Anomaly](ILLUSTRATION_CLIMATE_HIGHCHARTER.html).
+
+---
+
+## Sources
+
+- Huang, B., C. Liu, V. Banzon, E. Freeman, G. Graham, B. Hankins, T. Smith and H.-M. Zhang (2021), [Improvements of the Daily Optimum Interpolation Sea Surface Temperature (DOISST) Version 2.1](https://doi.org/10.1175/JCLI-D-20-0166.1), *Journal of Climate* 34, 2923–2939.
+- Huang, B., C. Liu, V.F. Banzon, E. Freeman, G. Graham, B. Hankins, T.M. Smith and H.-M. Zhang (2020), [NOAA 0.25-degree Daily Optimum Interpolation Sea Surface Temperature (OISST), Version 2.1](https://doi.org/10.25921/RE9P-PT57), NOAA National Centers for Environmental Information, accessed `r date_text(Sys.Date())`: from NOAA's [ERDDAP server at CoastWatch](https://coastwatch.pfeg.noaa.gov/erddap/griddap/ncdcOisst21Agg_LonPM180.html), and the days it lacks from the [NOAA Physical Sciences Laboratory](https://psl.noaa.gov/data/gridded/data.noaa.oisst.v2.highres.html) (NOAA OI SST V2 High Resolution Dataset data provided by the NOAA PSL, Boulder, Colorado, USA, from their website at [https://psl.noaa.gov](https://psl.noaa.gov)).
+- Reynolds, R.W., T.M. Smith, C. Liu, D.B. Chelton, K.S. Casey and M.G. Schlax (2007), [Daily high-resolution-blended analyses for sea surface temperature](https://doi.org/10.1175/2007JCLI1824.1), *Journal of Climate* 20, 5473–5496.
+- Hobday, A.J. and others (2016), [A hierarchical approach to defining marine heatwaves](https://doi.org/10.1016/j.pocean.2015.12.014), *Progress in Oceanography* 141, 227–238.
+- Hobday, A.J. and others (2018), [Categorizing and naming marine heatwaves](https://doi.org/10.5670/oceanog.2018.205), *Oceanography* 31(2), 162–173.
+- Schlegel, R.W. and A.J. Smit (2018), [heatwaveR: A central algorithm for the detection of heatwaves and cold-spells](https://doi.org/10.21105/joss.00821), *Journal of Open Source Software* 3(27), 821: the R package whose results the code of this page reproduces.
+- Flanders Marine Institute (2018), [IHO Sea Areas, version 3](https://doi.org/10.14284/323), from [Marine Regions](https://www.marineregions.org/).
+- NOAA National Ocean Service, [How do hurricanes form?](https://oceanservice.noaa.gov/facts/how-hurricanes-form.html)
+- GISCO (European Commission), [NUTS regions](https://ec.europa.eu/eurostat/web/gisco/geodata/statistical-units/territorial-units-statistics) of 2024, © EuroGeographics for the administrative boundaries.
+
+---
+
+*Rendered with R `r getRversion()` · plotly · ncdf4 · sf*
