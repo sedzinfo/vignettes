@@ -7,7 +7,402 @@
     <atom:link href="https://sedzinfo.github.io/vignettes/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Tutorials in R with the code on every page: psychometrics, adaptive testing, scale validation, statistics, machine learning and data visualisation with real data.</description>
     <language>en</language>
-    <lastBuildDate>Sun, 29 Nov 2026 10:53:46 +0200</lastBuildDate>
+    <lastBuildDate>Sun, 29 Nov 2026 11:15:56 +0200</lastBuildDate>
+    <item>
+      <title>When Do Young Greeks Leave Home? Living With Parents in Greece and Europe</title>
+      <link>https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_GREEK_LEAVING_HOME.html</link>
+      <guid isPermaLink="true">https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_GREEK_LEAVING_HOME.html</guid>
+      <pubDate>Sun, 29 Nov 2026 11:15:56 +0200</pubDate>
+      <category>R</category>
+      <category>Illustrations in R</category>
+      <description>Eurostat’s estimates of the age at which young people leave their parents’ home, by country and sex since 2000: where Greece stands in Europe, how it changed after the debt crisis, how many Greeks in their late twenties and early thirties still live with their parents, what they do, and what their housing costs.</description>
+      <content:encoded><![CDATA[<p><em>Eurostat’s estimates of the age at which young people leave their parents’ home, by country and sex since 2000: where Greece stands in Europe, how it changed after the debt crisis, how many Greeks in their late twenties and early thirties still live with their parents, what they do, and what their housing costs.</em></p>
+<p><img src="https://sedzinfo.github.io/vignettes/illustration/social-card.png" alt="Illustrations in R" width="1200" height="630"></p>
+<section id="what-is-this" class="level2">
+<h2 class="anchored" data-anchor-id="what-is-this">What is this?</h2>
+<p>Young Greeks live with their parents for a long time: longer than young people almost anywhere else in Europe. This data story puts numbers on it, with five questions:</p>
+<ol type="1">
+<li><strong>At what age do young Europeans leave home?</strong></li>
+<li><strong>Has it changed in Greece?</strong></li>
+<li><strong>How many young adults live with their parents?</strong></li>
+<li><strong>Do they stay because they have no job?</strong></li>
+<li><strong>Is housing too expensive for them?</strong></li>
+</ol>
+<p>The data come from <strong>Eurostat</strong>, the statistical office of the EU, and from two of the surveys of households that it runs with the statistical offices of the countries: the <strong>Labour Force Survey</strong>, from which Eurostat estimates the average age at which young people leave the household of their parents, and the <strong>survey on income and living conditions</strong> (EU-SILC), which says who lives with their parents, what they do, and how much of a household’s income its housing takes. They are downloaded when the page is rendered, so a new render brings in the latest year.</p>
+<hr>
+</section>
+<section id="packages" class="level2">
+<h2 class="anchored" data-anchor-id="packages">Packages</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre><code class="language-r"># install.packages(c("eurostat","plotly"))
+library(eurostat)
+library(plotly)</code></pre></div></div>
+</details>
+</div>
+</section>
+<section id="the-data" class="level2">
+<h2 class="anchored" data-anchor-id="the-data">The data</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre><code class="language-r"># a Eurostat dataset, without its missing values; the year as a number
+eurostat_values&lt;-function(id,filters) {
+  x&lt;-get_eurostat(id,filters=filters,time_format="num",cache=FALSE)
+  result&lt;-as.data.frame(x[!is.na(x$values),])
+  return(result)
+}
+# the names of the countries in English
+country_name&lt;-c(setNames(eu_countries$name,eu_countries$code),
+                setNames(efta_countries$name,efta_countries$code),
+                setNames(eu_candidate_countries$name,eu_candidate_countries$code),
+                UK="United Kingdom",EU27_2020="EU")
+# the label of the EU's row in the chart of the countries
+row_name&lt;-country_name
+row_name[["EU27_2020"]]&lt;-"EU (average)"
+eu&lt;-eu_countries$code
+# the estimated average age at which young people leave the household of their parents, by sex,
+# every year since 2000 (Labour Force Survey). The whole table, with its flags: "b" marks a break
+# in a series, where the survey changed. Flags come only without filters, and the year is then
+# called TIME_PERIOD
+leaving&lt;-as.data.frame(get_eurostat("yth_demo_030",time_format="num",keepFlags=TRUE,cache=FALSE))
+leaving&lt;-leaving[!is.na(leaving$values),]
+names(leaving)[names(leaving)=="TIME_PERIOD"]&lt;-"time"
+last&lt;-max(leaving$time)
+breaks&lt;-sort(unique(leaving$time[leaving$geo=="EL"&amp;leaving$flags%in%"b"]))
+age_of&lt;-function(geo,sex="T",year=last) {
+  result&lt;-leaving$values[leaving$geo==geo&amp;leaving$sex==sex&amp;leaving$time==year]
+  return(result)
+}
+# the countries of the last year, from the latest to leave to the earliest, with both sexes
+latest&lt;-leaving[leaving$time==last&amp;leaving$geo!="EA21",]
+countries&lt;-reshape(latest[,c("geo","sex","values")],idvar="geo",timevar="sex",direction="wide")
+names(countries)&lt;-c("geo","women","men","all")[match(names(countries),
+                                                     c("geo","values.F","values.M","values.T"))]
+countries&lt;-countries[order(countries$all),]
+countries$name&lt;-country_name[countries$geo]
+countries$row&lt;-row_name[countries$geo]
+# the place of Greece among the countries of the EU: 1 for the latest to leave; countries with
+# the same age share a place
+eu_ages&lt;-countries[countries$geo%in%eu,]
+place&lt;-function(geo,column) {
+  result&lt;-sum(eu_ages[[column]]&gt;eu_ages[[column]][eu_ages$geo==geo])+1
+  return(result)
+}
+tied&lt;-function(geo,column) {
+  result&lt;-eu_ages$name[eu_ages[[column]]==eu_ages[[column]][eu_ages$geo==geo]&amp;eu_ages$geo!=geo]
+  return(result)
+}
+# Greece and the EU over the years; the EU's series starts in 2002
+history&lt;-leaving[leaving$geo%in%c("EL","EU27_2020"),]
+greek_place&lt;-sapply(sort(unique(leaving$time)),function(year) {
+  x&lt;-leaving[leaving$time==year&amp;leaving$sex=="T"&amp;leaving$geo%in%eu,]
+  return(sum(x$values&gt;x$values[x$geo=="EL"])+1)
+})
+names(greek_place)&lt;-sort(unique(leaving$time))
+# the share of young adults living with their parents, by age and sex (EU-SILC)
+with_parents&lt;-eurostat_values("ilc_lvps08",list(geo=c("EL","EU27_2020"),
+                                                age=c("Y18-24","Y25-29","Y25-34")))
+share_of&lt;-function(geo,age="Y25-34",sex="T",year=max(with_parents$time)) {
+  result&lt;-with_parents$values[with_parents$geo==geo&amp;with_parents$age==age&amp;
+                                with_parents$sex==sex&amp;with_parents$time==year]
+  return(result)
+}
+silc_last&lt;-max(with_parents$time)
+# what the young adults who live with their parents do: the shares of those aged 25 to 34 in
+# education, in a full-time or a part-time job, unemployed, or otherwise out of work (EU-SILC)
+status&lt;-eurostat_values("ilc_lvps09",list(age="Y25-34",geo=c("EL","EU27_2020")))
+status_last&lt;-max(status$time)
+status&lt;-status[status$time==status_last,]
+doing_of&lt;-function(geo,what) {
+  result&lt;-sum(status$values[status$geo==geo&amp;status$wstatus%in%what])
+  return(result)
+}
+# the unemployment rate of the young, 15 to 24 (Labour Force Survey)
+jobless&lt;-eurostat_values("une_rt_a",list(geo=c("EL","EU27_2020"),age="Y15-24",sex="T",
+                                         unit="PC_ACT"))
+# the share of people living in a household whose housing costs more than 40% of its income,
+# by age (EU-SILC)
+burden&lt;-eurostat_values("ilc_lvho07a",list(sex="T",rskpovth="TOTAL",age=c("Y15-29","TOTAL")))
+burden_last&lt;-max(burden$time)
+burden_of&lt;-function(geo,age="Y15-29",year=burden_last) {
+  result&lt;-burden$values[burden$geo==geo&amp;burden$age==age&amp;burden$time==year]
+  return(result)
+}
+young_burden&lt;-burden[burden$age=="Y15-29"&amp;burden$time==burden_last&amp;burden$geo%in%eu,]
+young_burden&lt;-young_burden[order(-young_burden$values),]</code></pre></div></div>
+</details>
+</div>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre><code class="language-r">greek_red&lt;-"#d62728"
+blue&lt;-"#1f77b4"
+gray&lt;-"#9e9e9e"
+light_gray&lt;-"#ececec"
+dark_gray&lt;-"#6b6b6b" # also the colour of the notes and the labels
+# women and men, as on the page of fertility
+sex_colours&lt;-c(Women="#E74C3C",Men="#0082c8")
+# the source of a chart, as a note under it, and the common layout
+chart&lt;-function(p,title,source,y_title="",y_axis=list(),x_axis=list(),annotations=list(),
+                margin=list(t=70,b=90),note_y=-0.16,...) {
+  note&lt;-list(text=paste("Source:",source),xref="paper",yref="paper",x=0,y=note_y,xanchor="left",
+             yanchor="top",align="left",showarrow=FALSE,font=list(size=11,color=dark_gray))
+  result&lt;-layout(p,
+                 title=list(text=title,x=0.02,xanchor="left",y=0.97,yanchor="top"),
+                 yaxis=c(list(title=y_title),y_axis),
+                 xaxis=c(list(title=""),x_axis),
+                 margin=margin,
+                 annotations=c(annotations,list(note)),
+                 ...) %&gt;%
+    config(displaylogo=FALSE)
+  return(result)
+}
+legend_top&lt;-list(orientation="h",x=0,y=1.02,yanchor="bottom")
+# short labels of numbers, places and lists
+one&lt;-function(x) {
+  result&lt;-format(round(x,1),nsmall=1,trim=TRUE)
+  return(result)
+}
+percent&lt;-function(x) {
+  result&lt;-paste0(round(x),"%")
+  return(result)
+}
+ordinal&lt;-function(n) {
+  suffix&lt;-ifelse(n%%100%in%11:13,"th",c("th","st","nd","rd",rep("th",6))[n%%10+1])
+  result&lt;-paste0(n,suffix)
+  return(result)
+}
+and_list&lt;-function(x) {
+  result&lt;-if(length(x)&lt;2) paste(x) else paste(paste(x[-length(x)],collapse=", "),"and",
+                                               x[length(x)])
+  return(result)
+}
+# "the 2nd latest", or "joint 2nd latest" when other countries have the same age, and the names of
+# those countries
+place_text&lt;-function(geo,column) {
+  joint&lt;-length(tied(geo,column))&gt;0
+  result&lt;-paste(if(joint) "joint" else "the",ordinal(place(geo,column)),"latest")
+  return(result)
+}
+tie_text&lt;-function(geo,column) {
+  others&lt;-tied(geo,column)
+  result&lt;-if(length(others)==0) "" else paste0(", with ",and_list(others),",")
+  return(result)
+}</code></pre></div></div>
+</details>
+</div>
+<hr>
+</section>
+<section id="at-what-age-do-young-europeans-leave-home" class="level2">
+<h2 class="anchored" data-anchor-id="at-what-age-do-young-europeans-leave-home">1. At what age do young Europeans leave home?</h2>
+<p><strong>Late in the south and the east, early in the north.</strong> In 2025 the young people of the EU left the household of their parents at 26.3 on average, Eurostat estimates. Greece came joint 2nd latest of the 27 countries of the EU, with Slovakia, at <strong>30.9</strong>; the latest was Croatia, at 31.5, and the earliest Finland, at 21.3.</p>
+<p>Women leave earlier than men in every country of the EU but Malta. In Greece the gap is 2.8 years: women leave at 29.4, men at 32.2, joint 2nd latest of the EU, with Slovakia.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre><code class="language-r">countries$label&lt;-ifelse(countries$geo=="EL",paste0("&lt;b&gt;",countries$row,"&lt;/b&gt;"),countries$row)
+countries$label&lt;-factor(countries$label,levels=countries$label)
+plot_ly(countries,y=~label) %&gt;%
+  add_segments(x=~women,xend=~men,yend=~label,line=list(color=gray,width=2),hoverinfo="skip",
+               showlegend=FALSE) %&gt;%
+  add_markers(x=~women,name="Women",marker=list(color=sex_colours[["Women"]],size=9),
+              hovertemplate="%{y}, women: %{x:.1f}&lt;extra&gt;&lt;/extra&gt;") %&gt;%
+  add_markers(x=~men,name="Men",marker=list(color=sex_colours[["Men"]],size=9),
+              hovertemplate="%{y}, men: %{x:.1f}&lt;extra&gt;&lt;/extra&gt;") %&gt;%
+  chart(paste0("The age of leaving home, ",last),
+        "Eurostat, yth_demo_030 (Labour Force Survey).",
+        y_axis=list(title="",tickfont=list(size=11)),
+        shapes=list(list(type="rect",xref="paper",x0=0,x1=1,yref="y",
+                         y0=match("EL",countries$geo)-1.5,y1=match("EL",countries$geo)-0.5,
+                         fillcolor=light_gray,line=list(width=0),layer="below")),
+        legend=legend_top,margin=list(t=100,b=90,l=150),note_y=-0.08)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_GREEK_LEAVING_HOME.html">Interactive chart: The age of leaving home, 2025</a></p>
+</div>
+</div>
+<hr>
+</section>
+<section id="has-it-changed-in-greece" class="level2">
+<h2 class="anchored" data-anchor-id="has-it-changed-in-greece">2. Has it changed in Greece?</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre><code class="language-r">first&lt;-min(history$time[history$geo=="EL"])
+eu_first&lt;-min(history$time[history$geo=="EU27_2020"])
+before_crisis&lt;-mean(sapply(2005:2009,function(year) age_of("EL",year=year)))
+after_break&lt;-min(breaks[breaks&gt;=2015])
+# the break of that year is in the series of every country
+everywhere&lt;-all(unique(leaving$geo[leaving$time==after_break])%in%
+                  leaving$geo[leaving$time==after_break&amp;leaving$flags%in%"b"])
+jump&lt;-age_of("EL",year=after_break)-age_of("EL",year=after_break-1)
+eu_jump&lt;-age_of("EU27_2020",year=after_break)-age_of("EU27_2020",year=after_break-1)</code></pre></div></div>
+</details>
+</div>
+<p><strong>Yes: Greeks leave home later since the debt crisis, while the EU’s average has hardly moved.</strong> In 2005–2009 young Greeks left home at 28.4 on average, and in 2009 Greece was only the 11th latest of the EU; in 2025 they left at 30.9. The EU’s average went from 26.5 in 2002 to 26.3 in 2025.</p>
+<p>The age rose in two steps: during the crisis, to 29.4 in 2015, and in 2021, by 1.1 years in one year. In 2021 the Labour Force Survey changed its rules in every country (Eurostat marks a break in all its series that year), so part of that step may come from the survey rather than from the young; but the EU’s average moved by only 0.2 years then, and the Greek age has stayed high since.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre><code class="language-r">lines&lt;-list(list(geo="EL",sex="F",name="Greece, women",dash="solid"),
+            list(geo="EL",sex="M",name="Greece, men",dash="solid"),
+            list(geo="EU27_2020",sex="F",name="EU, women",dash="dot"),
+            list(geo="EU27_2020",sex="M",name="EU, men",dash="dot"))
+p&lt;-plot_ly()
+for(l in lines) {
+  x&lt;-history[history$geo==l$geo&amp;history$sex==l$sex,]
+  x&lt;-x[order(x$time),]
+  colour&lt;-sex_colours[[if(l$sex=="F") "Women" else "Men"]]
+  p&lt;-p %&gt;%
+    add_trace(x=x$time,y=x$values,type="scatter",mode="lines+markers",name=l$name,
+              line=list(color=colour,width=2.5,dash=l$dash),marker=list(color=colour,size=5),
+              hovertemplate=paste0(l$name,", %{x}: %{y:.1f}&lt;extra&gt;&lt;/extra&gt;"))
+}
+p %&gt;%
+  chart("The age of leaving home, Greece and the EU",
+        "Eurostat, yth_demo_030. The dotted vertical line: the survey changed its rules.",
+        "years of age",legend=legend_top,margin=list(t=110,b=90),
+        shapes=list(list(type="line",x0=after_break-0.5,x1=after_break-0.5,yref="paper",y0=0,
+                         y1=1,line=list(color=dark_gray,width=1,dash="dot"))))</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_GREEK_LEAVING_HOME.html">Interactive chart: The age of leaving home, Greece and the EU</a></p>
+</div>
+</div>
+<hr>
+</section>
+<section id="how-many-young-adults-live-with-their-parents" class="level2">
+<h2 class="anchored" data-anchor-id="how-many-young-adults-live-with-their-parents">3. How many young adults live with their parents?</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre><code class="language-r">peak&lt;-with_parents[with_parents$geo=="EL"&amp;with_parents$age=="Y25-34"&amp;with_parents$sex=="T",]
+peak&lt;-peak[which.max(peak$values),]
+silc_first&lt;-min(with_parents$time[with_parents$geo=="EL"])</code></pre></div></div>
+</details>
+</div>
+<p><strong>More than half of Greeks aged 25 to 34.</strong> In 2025, 56% of them lived with their parents, against 30% in the EU: 49% of the women and 63% of the men. In 2003 the share was 43%; it rose through the crisis to 61% in 2021.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre><code class="language-r">p&lt;-plot_ly()
+for(geo in c("EL","EU27_2020")) {
+  x&lt;-with_parents[with_parents$geo==geo&amp;with_parents$age=="Y25-34"&amp;with_parents$sex=="T",]
+  x&lt;-x[order(x$time),]
+  colour&lt;-if(geo=="EL") greek_red else blue
+  p&lt;-p %&gt;%
+    add_trace(x=x$time,y=x$values,type="scatter",mode="lines+markers",name=country_name[[geo]],
+              line=list(color=colour,width=2.5),marker=list(color=colour,size=5),
+              hovertemplate=paste0(country_name[[geo]],", %{x}: %{y:.1f}%&lt;extra&gt;&lt;/extra&gt;"))
+}
+p %&gt;%
+  chart("Aged 25 to 34 and living with their parents, %",
+        "Eurostat, ilc_lvps08 (EU-SILC). The EU's series starts in 2010.","%",
+        y_axis=list(rangemode="tozero"),legend=legend_top,margin=list(t=100,b=90))</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_GREEK_LEAVING_HOME.html">Interactive chart: Aged 25 to 34 and living with their parents, %</a></p>
+</div>
+</div>
+<hr>
+</section>
+<section id="do-they-stay-because-they-have-no-job" class="level2">
+<h2 class="anchored" data-anchor-id="do-they-stay-because-they-have-no-job">4. Do they stay because they have no job?</h2>
+<p><strong>Not most of them: most of them work.</strong> Of the Greeks aged 25 to 34 who lived with their parents in 2025, 65% had a full-time job and 6% a part-time one; 15% were unemployed, against 11% in the EU.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre><code class="language-r">activities&lt;-c(EMP_FT="Full-time job",EMP_PT="Part-time job",UNE="Unemployed",EDUC="In education",
+              INAC_OTH="Other, out of work")
+p&lt;-plot_ly()
+for(geo in c("EU27_2020","EL")) {
+  x&lt;-status[status$geo==geo,]
+  x&lt;-x[match(names(activities),x$wstatus),]
+  p&lt;-p %&gt;%
+    add_trace(y=factor(activities,levels=rev(activities)),x=x$values,type="bar",
+              orientation="h",name=country_name[[geo]],
+              marker=list(color=if(geo=="EL") greek_red else blue),
+              hovertemplate=paste0(country_name[[geo]],", %{y}: %{x:.1f}%&lt;extra&gt;&lt;/extra&gt;"))
+}
+p %&gt;%
+  chart(paste0("What they do, ",status_last,", %"),
+        "Eurostat, ilc_lvps09 (EU-SILC): those aged 25 to 34 who live with their parents.",
+        x_axis=list(ticksuffix="%"),barmode="group",
+        legend=c(legend_top,list(traceorder="reversed")),margin=list(t=100,b=80,l=130))</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_GREEK_LEAVING_HOME.html">Interactive chart: What they do, 2025, %</a></p>
+</div>
+</div>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre><code class="language-r">greek_jobless&lt;-jobless[jobless$geo=="EL",]
+worst&lt;-greek_jobless[which.max(greek_jobless$values),]
+jobless_last&lt;-max(greek_jobless$time)</code></pre></div></div>
+</details>
+</div>
+<p>Jobs came back, too. In 2013, at the worst of the crisis, 59% of the young Greeks aged 15 to 24 who worked or looked for work had no job; in 2025, 19%. Yet the age of leaving home did not fall.</p>
+<hr>
+</section>
+<section id="is-housing-too-expensive-for-them" class="level2">
+<h2 class="anchored" data-anchor-id="is-housing-too-expensive-for-them">5. Is housing too expensive for them?</h2>
+<p><strong>For many it is.</strong> A household is <em>overburdened</em> by its housing when the rent or the mortgage interest, the bills and the upkeep take more than 40% of its income. In 2025, 26% of young Greeks aged 15 to 29 lived in such a household, the highest share in the EU, against 9% in the EU as a whole.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre><code class="language-r">p&lt;-plot_ly()
+for(geo in c("EL","EU27_2020")) {
+  x&lt;-burden[burden$geo==geo&amp;burden$age=="Y15-29",]
+  x&lt;-x[order(x$time),]
+  colour&lt;-if(geo=="EL") greek_red else blue
+  p&lt;-p %&gt;%
+    add_trace(x=x$time,y=x$values,type="scatter",mode="lines+markers",name=country_name[[geo]],
+              line=list(color=colour,width=2.5),marker=list(color=colour,size=5),
+              hovertemplate=paste0(country_name[[geo]],", %{x}: %{y:.1f}%&lt;extra&gt;&lt;/extra&gt;"))
+}
+p %&gt;%
+  chart("Overburdened by housing costs, aged 15 to 29, %",
+        "Eurostat, ilc_lvho07a (EU-SILC): housing costs above 40% of the household's income.",
+        "%",y_axis=list(rangemode="tozero"),legend=legend_top,margin=list(t=100,b=90))</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_GREEK_LEAVING_HOME.html">Interactive chart: Overburdened by housing costs, aged 15 to 29, %</a></p>
+</div>
+</div>
+<p>The share has fallen since the worst years of the crisis, but it is still far above the EU’s; and since 2015 house prices in Greece have grown much faster than incomes (see the <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_GREEK_HOUSING.html">Greek Housing Race</a>).</p>
+<hr>
+</section>
+<section id="so-what-does-it-mean" class="level2">
+<h2 class="anchored" data-anchor-id="so-what-does-it-mean">So, what does it mean?</h2>
+<p><strong>Young Greeks leave home late, and later than before the crisis.</strong></p>
+<ol type="1">
+<li><strong>Among the latest in Europe</strong>: at 30.9 on average in 2025, against 26.3 in the EU; men at 32.2, women at 29.4.</li>
+<li><strong>Later than before the crisis</strong>: from 28.4 in 2005–2009.</li>
+<li><strong>More than half of those aged 25 to 34 live with their parents</strong>: 56%, against 30% in the EU.</li>
+<li><strong>Most of them work</strong>: 72% have a job.</li>
+<li><strong>Housing weighs heavily</strong>: 26% of young Greeks live in a household overburdened by its housing costs, against 9% in the EU.</li>
+</ol>
+<p><strong>What this does not show.</strong> The surveys count households, not reasons: they cannot say whether young people stay because they cannot afford to leave, or because they choose to. The average age is Eurostat’s estimate, not a count, and the Greek series has breaks where the survey changed, in 2004, 2009 and 2021.</p>
+<hr>
+</section>
+<section id="sources" class="level2">
+<h2 class="anchored" data-anchor-id="sources">Sources</h2>
+<ul>
+<li>Eurostat, <a href="https://ec.europa.eu/eurostat/databrowser/view/yth_demo_030/default/table?lang=en">Estimated average age of young people leaving the parental household by sex</a> (yth_demo_030), from the EU Labour Force Survey.</li>
+<li>Eurostat, <a href="https://ec.europa.eu/eurostat/databrowser/view/ilc_lvps08/default/table?lang=en">Share of young adults aged 18-34 living with their parents by age and sex</a> (ilc_lvps08), and <a href="https://ec.europa.eu/eurostat/databrowser/view/ilc_lvps09/default/table?lang=en">by self-defined current economic status</a> (ilc_lvps09), from EU-SILC.</li>
+<li>Eurostat, <a href="https://ec.europa.eu/eurostat/databrowser/view/ilc_lvho07a/default/table?lang=en">Housing cost overburden rate by age, sex and poverty status</a> (ilc_lvho07a), from EU-SILC.</li>
+<li>Eurostat, <a href="https://ec.europa.eu/eurostat/databrowser/view/une_rt_a/default/table?lang=en">Unemployment by sex and age, annual data</a> (une_rt_a).</li>
+<li>Eurostat (30 September 2024), <a href="https://ec.europa.eu/eurostat/web/products-eurostat-news/w/ddn-20240930-2">Age of leaving the parental home steady in 2023</a>.</li>
+</ul>
+<hr>
+<p><em>Rendered with R 4.6.2 · eurostat · plotly</em></p>
+<!-- -->
+</section>
+<p>This post first appeared on <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_GREEK_LEAVING_HOME.html">Illustrations in R</a>, with its interactive charts and the full R code.</p>]]></content:encoded>
+    </item>
     <item>
       <title>Is the Aegean Turning Tropical? The Temperature of the Sea Since 1982</title>
       <link>https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_AEGEAN_WARMING.html</link>
@@ -5351,786 +5746,6 @@ santorini_dead&lt;-with_deaths[with_deaths$name=="Santorini",]</code></pre></div
 <!-- -->
 </section>
 <p>This post first appeared on <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_VOLCANOES.html">Illustrations in R</a>, with its interactive charts and the full R code.</p>]]></content:encoded>
-    </item>
-    <item>
-      <title>Waves from the Sea: Where Tsunamis Start and Where They Strike Since 1900</title>
-      <link>https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TSUNAMIS.html</link>
-      <guid isPermaLink="true">https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TSUNAMIS.html</guid>
-      <pubDate>Thu, 26 Nov 2026 15:02:07 +0200</pubDate>
-      <category>R</category>
-      <category>Illustrations in R</category>
-      <description>Tsunamis since 1900 in NOAA’s global database: where they start, how far their waves travel, how tall they get, which were the deadliest, and whether there are more of them than there used to be.</description>
-      <content:encoded><![CDATA[<p><em>Tsunamis since 1900 in NOAA’s global database: where they start, how far their waves travel, how tall they get, which were the deadliest, and whether there are more of them than there used to be.</em></p>
-<p><img src="https://sedzinfo.github.io/vignettes/illustration/social-card.png" alt="Illustrations in R" width="1200" height="630"></p>
-<section id="what-is-this" class="level2">
-<h2 class="anchored" data-anchor-id="what-is-this">What is this?</h2>
-<p>A tsunami is a series of waves that starts when something moves a great deal of water at once, most often an earthquake under the sea. In the open ocean the waves are low and fast. Near a coast they grow, and they can flood it. This story looks at the tsunamis of the last 125 years and asks five questions:</p>
-<ol type="1">
-<li><strong>Where in the world do tsunamis start?</strong></li>
-<li><strong>Where do the waves strike, and how far do they travel?</strong></li>
-<li><strong>How big are they, and how often does one kill?</strong></li>
-<li><strong>Which were the deadliest?</strong></li>
-<li><strong>Are there more of them than there used to be?</strong></li>
-</ol>
-<p>For the earthquakes behind most tsunamis, see <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_EARTHQUAKES.html">Earthquakes</a>; for those that come from eruptions, <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_VOLCANOES.html">Volcanoes</a>; for all the hazards together, <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_NATURAL_DISASTERS.html">Natural Disasters</a>.</p>
-<p>The data come from the <strong>Global Historical Tsunami Database</strong> of the US National Oceanic and Atmospheric Administration (NOAA), kept by its National Centers for Environmental Information (NCEI) (<a href="https://www.ngdc.noaa.gov/hazard/tsu_db.shtml">database</a>). It lists tsunamis from 2000 BC to today, collected from reports, tide gauges and surveys. Its hazard-service interface gives it as two tables, downloaded here when the page is rendered, with no key:</p>
-<ul>
-<li><strong>The events</strong>: one row for each tsunami, with where its source was, what caused it, how reliable the report is, the highest water, and the deaths. We use the tsunamis since 1900, the first year of instrumentally located earthquakes (<a href="https://www.ngdc.noaa.gov/hazard/tsunami-db-intro.html">NOAA</a>).</li>
-<li><strong>The runups</strong>: one row for each place where a tsunami’s waves were measured, with the height of the water, the distance from the source and the country. A <strong>runup</strong> is the maximum height of the water above the normal sea level (<a href="https://www.ngdc.noaa.gov/hazard/tsunami-db-intro.html">NOAA</a>).</li>
-</ul>
-<p>The meaning of every code below (validity, cause, region, kind of measurement) is from the help pages of NOAA’s own search tool (<a href="https://www.ngdc.noaa.gov/hazel/view/hazards/tsunami/event-search">HazEL</a>).</p>
-<p><strong>The record is of reports, not of every wave.</strong> A tsunami enters the database when someone saw it, measured it or wrote about it. Small waves far from people are missed, and how well they are recorded has changed over the years (section 5).</p>
-<hr>
-</section>
-<section id="packages" class="level2">
-<h2 class="anchored" data-anchor-id="packages">Packages</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre><code class="language-r"># install.packages(c("curl", "plotly", "jsonlite"))
-library(curl)
-library(plotly)
-library(jsonlite)</code></pre></div></div>
-</details>
-</div>
-</section>
-<section id="the-data" class="level2">
-<h2 class="anchored" data-anchor-id="the-data">The data</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre><code class="language-r"># the items of a page of NOAA's hazard service, or nothing when the request failed
-noaa_items&lt;-function(response) {
-  if(is.null(response)||response$status_code!=200) {
-    return(NULL)
-  }
-  result&lt;-fromJSON(rawToChar(response$content))$items
-  return(result)
-}
-# one table of NOAA's hazard service: the first page says how many pages there are, and the rest
-# are asked for at the same time, five at once, because one page takes a few seconds
-noaa&lt;-function(table,filter="") {
-  base&lt;-paste0("https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/tsunamis/",table,"?",filter,
-               "&amp;page=")
-  first&lt;-fromJSON(paste0(base,1))
-  pages&lt;-list("1"=first$items)
-  todo&lt;-seq_len(first$totalPages)[-1]
-  for(attempt in 1:3) {
-    if(length(todo)==0) break
-    got&lt;-list()
-    pool&lt;-new_pool(total_con=5,host_con=5)
-    for(p in todo) {
-      local({
-        page&lt;-p
-        curl_fetch_multi(paste0(base,page),
-                         done=function(r) got[[as.character(page)]]&lt;&lt;-noaa_items(r),
-                         fail=function(e) NULL,pool=pool)
-      })
-    }
-    multi_run(pool=pool)
-    pages&lt;-c(pages,got)
-    todo&lt;-setdiff(todo,as.integer(names(got)[!sapply(got,is.null)]))
-  }
-  stopifnot(length(todo)==0)
-  # the pages in their order (they come in the order in which they are finished)
-  pages&lt;-pages[order(as.integer(names(pages)))]
-  # the pages as one table: a column that a page lacks is empty there
-  columns&lt;-unique(unlist(lapply(pages,names)))
-  result&lt;-do.call(rbind,lapply(pages,function(x) {
-    x[setdiff(columns,names(x))]&lt;-NA
-    x[columns]
-  }))
-  rownames(result)&lt;-NULL
-  return(result)
-}
-# the tsunamis since 1900
-events_all&lt;-noaa("events","minYear=1900&amp;maxYear=2026")
-# the places where waves were measured; this table cannot be cut by year, so all of it is downloaded
-runups_all&lt;-noaa("runups")</code></pre></div></div>
-</details>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre><code class="language-r"># the codes of NOAA (HazEL help pages)
-validity&lt;-c("-1"="erroneous entry","0"="only a seiche","1"="very doubtful","2"="questionable",
-            "3"="probable","4"="definite")
-# the regions of the source, in NOAA's names, and the sea or ocean that they are in
-regions&lt;-c("30"="Red Sea and Persian Gulf","40"="Black Sea and Caspian Sea",
-           "50"="Mediterranean Sea","60"="Indian Ocean","70"="Southeast Atlantic",
-           "71"="Southwest Atlantic","72"="Northwest Atlantic","73"="Northeast Atlantic",
-           "74"="Caribbean Sea","75"="East coast of USA and Canada","76"="Gulf of Mexico",
-           "77"="West coast of Africa","78"="Central Africa","80"="Hawaii",
-           "81"="Australia, New Zealand and South Pacific",
-           "82"="New Guinea, Solomon Is. and Vanuatu","83"="Indonesia (Pacific) and Malaysia",
-           "84"="China, Koreas, Philippines, Taiwan","85"="Japan",
-           "86"="Kamchatka and Kuril Islands","87"="Alaska and Aleutian Islands",
-           "88"="West coast of North and Central America","89"="West coast of South America")
-pacific_codes&lt;-80:89
-# the causes, in the groups of this page
-cause_group&lt;-function(code) {
-  result&lt;-rep("Other or unknown",length(code))
-  result[code%in%1:3]&lt;-"Earthquake"
-  result[code%in%4:7]&lt;-"Volcano"
-  result[code%in%8]&lt;-"Landslide"
-  result[code%in%9]&lt;-"Weather"
-  return(result)
-}
-# the sea or ocean of a region of the source
-ocean_of&lt;-function(code) {
-  result&lt;-rep("Black, Caspian and Red Seas, Persian Gulf",length(code))
-  result[code%in%70:78]&lt;-"Atlantic Ocean, Caribbean and Gulf"
-  result[code%in%50]&lt;-"Mediterranean Sea"
-  result[code%in%60]&lt;-"Indian Ocean"
-  result[code%in%pacific_codes]&lt;-"Pacific Ocean"
-  result[is.na(code)]&lt;-NA
-  return(result)
-}
-cause_levels&lt;-c("Earthquake","Volcano","Landslide","Weather","Other or unknown")
-events_all$status&lt;-validity[as.character(events_all$eventValidity)]
-first_year&lt;-1900
-last_year&lt;-max(events_all$year)</code></pre></div></div>
-</details>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre><code class="language-r"># the events to keep: probable or definite tsunamis
-events&lt;-events_all[which(events_all$eventValidity&gt;=3),]
-rownames(events)&lt;-NULL
-events$cause&lt;-factor(cause_group(events$causeCode),levels=cause_levels)
-events$region&lt;-regions[as.character(events$regionCode)]
-events$ocean&lt;-ocean_of(events$regionCode)
-events$deadly&lt;-events$deaths&gt;=1|events$deathsAmountOrder&gt;=1
-# the runups: the waves of the kept events, in places where the report was not doubtful
-runups_since&lt;-runups_all[which(runups_all$year&gt;=first_year),]
-runups&lt;-runups_since[which(runups_since$tsunamiEventId%in%events$id&amp;runups_since$doubtful=="n"),]
-# a country name in a sentence
-country_name&lt;-function(x) {
-  y&lt;-tools::toTitleCase(tolower(x))
-  y[x=="USA"]&lt;-"United States"
-  y[x=="USA TERRITORY"]&lt;-"US territories"
-  y[x=="RUSSIA"]&lt;-"Russia"
-  y[x=="TURKEY"]&lt;-"Turkey"
-  return(y)
-}
-# a place name in a table
-place_name&lt;-function(x) {
-  y&lt;-tools::toTitleCase(tolower(x))
-  result&lt;-gsub("\\b(Ak|Se|Nw|Ne|Sw|Bc|Hi|Wa)\\b","\\U\\1",y,perl=TRUE)
-  return(result)
-}
-full_years&lt;-first_year:(last_year-1)
-n_full&lt;-length(full_years)</code></pre></div></div>
-</details>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre><code class="language-r">red&lt;-"#d62728"
-gray&lt;-"#bdbdbd"
-dark_gray&lt;-"#6b6b6b" # also the colour of the notes
-# the causes: earthquake, volcano, landslide and weather were checked for colour blindness (all
-# pairs); the rest is grey
-cause_colors&lt;-c("Earthquake"="#2c7fb8","Volcano"="#d62728","Landslide"="#f0a000",
-                "Weather"="#6a3d9a","Other or unknown"="#9e9e9e")
-# one hue, from light to dark, for amounts: water
-blues&lt;-c("#9ecae1","#6baed6","#4292c6","#2171b5","#084594")
-# the source of a plotly chart, as a note under it, and the common layout
-chart&lt;-function(p,title,source,y_title="",y_axis=list(),x_axis=list(),annotations=list(),
-                margin=list(t=70,b=90),note_y=-0.16,...) {
-  note&lt;-list(text=paste("Source:",source),xref="paper",yref="paper",x=0,y=note_y,xanchor="left",
-             yanchor="top",showarrow=FALSE,font=list(size=11,color=dark_gray))
-  result&lt;-layout(p,title=list(text=title,x=0.02,xanchor="left",y=0.97,yanchor="top"),
-                 yaxis=c(list(title=y_title),y_axis),xaxis=c(list(title=""),x_axis),margin=margin,
-                 annotations=c(annotations,list(note)),...) %&gt;%
-    config(displaylogo=FALSE)
-  return(result)
-}
-legend_top&lt;-list(orientation="h",x=0,y=1.02,yanchor="bottom")
-# numbers in the text
-number&lt;-function(x) {
-  result&lt;-format(round(x),big.mark=",",scientific=FALSE,trim=TRUE)
-  return(result)
-}
-percent&lt;-function(x,digits=0) {
-  result&lt;-paste0(format(round(x,digits),nsmall=digits,trim=TRUE),"%")
-  return(result)
-}
-one&lt;-function(x) {
-  result&lt;-format(round(x,1),nsmall=1,trim=TRUE)
-  return(result)
-}
-two&lt;-function(x) {
-  result&lt;-format(round(x,2),nsmall=2,trim=TRUE)
-  return(result)
-}
-with_the&lt;-function(x) {
-  result&lt;-ifelse(x=="United States","the United States",x)
-  return(result)
-}
-and_list&lt;-function(x) {
-  if(length(x)&lt;2) {
-    return(paste(x))
-  }
-  result&lt;-paste(paste(head(x,-1),collapse=", "),"and",tail(x,1))
-  return(result)
-}
-# a rank test of a trend over the years: the chance, in 100, of a pattern as strong as this one
-# without a trend
-chance&lt;-function(x,years) {
-  p&lt;-cor.test(years,x,method="kendall",exact=FALSE)$p.value
-  result&lt;-if(p&lt;0.01) "less than 1" else as.character(round(100*p))
-  return(result)
-}</code></pre></div></div>
-</details>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre><code class="language-r">n_all&lt;-nrow(events_all)
-n_kept&lt;-nrow(events)
-count_status&lt;-function(codes) {
-  result&lt;-sum(events_all$eventValidity%in%codes)
-  return(result)
-}
-n_with_xy&lt;-sum(!is.na(events$latitude)&amp;!is.na(events$longitude))
-n_lake&lt;-sum(!events$oceanicTsunami)
-total_ex&lt;-events[which(!is.na(events$deaths)&amp;!is.na(events$deathsTotal)&amp;
-                       events$deaths!=events$deathsTotal),]
-haiti&lt;-events[which(events$year==2010&amp;grepl("HAITI",events$locationName)),]
-n_runups_all&lt;-nrow(runups_all)
-n_runups_since&lt;-nrow(runups_since)
-n_runups&lt;-nrow(runups)
-n_runup_events&lt;-length(unique(runups$tsunamiEventId))
-n_runups_doubtful&lt;-sum(runups_since$tsunamiEventId%in%events$id&amp;runups_since$doubtful!="n")
-n_runups_dropped_events&lt;-sum(!runups_since$tsunamiEventId%in%events$id)</code></pre></div></div>
-</details>
-</div>
-<p><strong>Only probable and definite tsunamis are kept.</strong> NOAA rates every report from -1 to 4. Since 1900 the database has 1,667 entries: 860 definite, 315 probable, 221 questionable, 188 very doubtful, 22 that only caused a seiche (a wave that sloshes in a lake or bay) and 61 erroneous. This page keeps the 1,175 definite and probable ones, 70% of the entries. The rest are too uncertain to count as tsunamis. Of those kept, 75 started in a lake, a reservoir or a river rather than the sea; they stay, and are named where they matter.</p>
-<p><strong>Deaths are those of the tsunami alone.</strong> The database gives two figures: the deaths of the tsunami, and a total for the whole event, which includes the earthquake or eruption that caused it. For the earthquake of Haiti in 2010 the total is 316,000 and the tsunami’s own figure 7. The two differ for 47 of the tsunamis that have both, so this page uses the tsunami’s own deaths, and only where a number is recorded (section 4).</p>
-<p><strong>The runups are those of the kept tsunamis, in places where the report was not doubtful.</strong> The runups table has 35,150 rows for all of history, and its filters do not cut it by year, so all of it is downloaded. 31,769 are of tsunamis since 1900. Of these, 561 belong to tsunamis that are not probable or definite, and 1,127 more are marked by NOAA as doubtful, or as waves that probably came from the weather or from an eruption’s air waves rather than from the sea. That leaves 30,081 places, for 1,027 tsunamis.</p>
-<p><strong>Places without a position are not on the map.</strong> 73 of the kept tsunamis have no latitude and longitude, so the map shows 1,102.</p>
-<p><strong>The latest year is incomplete.</strong> The database has tsunamis up to 2026, a year that is not over, so the counts over time (section 5) use the 126 full years, 1900 to 2025.</p>
-<hr>
-</section>
-<section id="where-in-the-world-do-tsunamis-start" class="level2">
-<h2 class="anchored" data-anchor-id="where-in-the-world-do-tsunamis-start">1. Where in the world do tsunamis start?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre><code class="language-r"># the rows of each value of x, as count() of dplyr: the values in order, a missing one last, and n
-count_values&lt;-function(x,name) {
-  values&lt;-sort(unique(x),method="radix",na.last=TRUE)
-  result&lt;-data.frame(values,vapply(values,function(v) sum(x%in%v),integer(1),USE.NAMES=FALSE))
-  names(result)&lt;-c(name,"n")
-  return(result)
-}
-# the same, the most first
-count_sorted&lt;-function(x,name) {
-  result&lt;-count_values(x,name)
-  result&lt;-result[order(-result$n),]
-  rownames(result)&lt;-NULL
-  return(result)
-}
-n_per_year&lt;-sum(events$year&lt;last_year)/n_full
-by_cause&lt;-count_values(events$cause,"cause")
-by_cause$share&lt;-100*by_cause$n/sum(by_cause$n)
-by_cause$deaths&lt;-tapply(events$deaths,events$cause,sum,na.rm=TRUE)[as.character(by_cause$cause)]
-cause_n&lt;-function(g,column="n") {
-  result&lt;-by_cause[[column]][by_cause$cause==g]
-  return(result)
-}
-with_region&lt;-events[!is.na(events$regionCode),]
-ocean_share&lt;-count_values(with_region$ocean,"ocean")
-ocean_share$share&lt;-100*ocean_share$n/sum(ocean_share$n)
-ocean_in&lt;-function(g) {
-  result&lt;-ocean_share$share[ocean_share$ocean==g]
-  return(result)
-}
-by_region&lt;-count_sorted(with_region$regionCode,"regionCode")
-by_region$region&lt;-regions[as.character(by_region$regionCode)]
-by_region$pacific&lt;-by_region$regionCode%in%pacific_codes
-by_country&lt;-count_sorted(events$country,"country")
-by_country$name&lt;-country_name(by_country$country)
-by_country$share&lt;-100*by_country$n/sum(by_country$n)
-top_countries&lt;-head(by_country,5)
-earthquake_with_slide&lt;-sum(events$causeCode==3)
-# the Mediterranean
-med&lt;-events[which(events$regionCode==50),]
-med_country&lt;-function(x) {
-  result&lt;-sum(med$country==x)
-  return(result)
-}
-med_deadly&lt;-med[which(med$oceanicTsunami&amp;!is.na(med$deaths)),]
-med_dead&lt;-med_deadly[which.max(med_deadly$deaths),]
-med_lakes&lt;-med[which(!med$oceanicTsunami),]
-med_height&lt;-median(med$maxWaterHeight,na.rm=TRUE)
-pacific_height&lt;-median(events$maxWaterHeight[events$regionCode%in%pacific_codes],na.rm=TRUE)</code></pre></div></div>
-</details>
-</div>
-<p><strong>The Pacific Ocean: 72% of the tsunamis.</strong> Since 1900, 1,175 probable or definite tsunamis have been recorded, 9.2 a year. Of those with a region, 72% started in a region of the Pacific, 12% in the Atlantic, the Caribbean and the Gulf of Mexico, 8% in the Mediterranean and 6% in the Indian Ocean. By country of the source, Japan (184), United States (101), Indonesia (79), Russia (76) and Papua New Guinea (53) come first.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre><code class="language-r">set.seed(2026)
-on_map&lt;-events[!is.na(events$latitude)&amp;!is.na(events$longitude),]
-# the commonest cause first, so that the rarer ones are drawn on top of it
-on_map&lt;-on_map[order(on_map$cause),]
-map&lt;-plot_ly()
-for(g in cause_levels) {
-  d&lt;-on_map[on_map$cause==g,]
-  map&lt;-add_trace(map,data=d,type="scattergeo",lon=~longitude,lat=~latitude,mode="markers",
-                 name=paste0(g," (",nrow(d),")"),
-                 marker=list(color=cause_colors[[g]],size=6,opacity=0.75,
-                             line=list(color="white",width=0.4)),
-                 text=~paste0(year," ",place_name(locationName),", ",country_name(country),"&lt;br&gt;",
-                              ifelse(is.na(eqMagnitude),"",
-                                     paste0("Earthquake magnitude ",eqMagnitude,"&lt;br&gt;")),
-                              ifelse(is.na(maxWaterHeight),"",
-                                     paste0("Highest water ",maxWaterHeight," m"))),
-                 hoverinfo="text")
-}
-map %&gt;%
-  chart(paste0("Where tsunamis started, by cause, ",first_year,"–",last_year),
-        "NOAA NCEI Global Historical Tsunami Database; probable and definite tsunamis.",
-        geo=list(showframe=FALSE,showcoastlines=FALSE,showland=TRUE,landcolor="#e8e8e8",
-                 projection=list(type="natural earth"),lataxis=list(range=c(-70,85))),
-        legend=c(legend_top,list(y=0.99,yanchor="bottom")),margin=list(t=80,b=40,l=0,r=0),
-        note_y=-0.02)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TSUNAMIS.html">Interactive chart: Where tsunamis started, by cause, 1900–2026</a></p>
-</div>
-</div>
-<p><strong>Earthquakes start 77% of them.</strong> 902 of the tsunamis were caused by an earthquake (67 of them by an earthquake and a landslide together), 113 by a landslide alone, 75 by the weather, 68 by a volcano, and 17 by something else or something unknown. On the map, most of them lie along the coasts of the Pacific, from Chile round to Japan and Indonesia. The <strong>weather</strong> tsunamis are what NOAA’s help pages call tsunami-like waves: they are produced by storms and other disturbances of the air, not by a movement of the sea floor. The table gives the toll of each cause:</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre><code class="language-r">knitr::kable(data.frame(cause=as.character(by_cause$cause),
-                        n=number(by_cause$n),
-                        share=percent(by_cause$share),
-                        deaths=number(unname(by_cause$deaths))),
-             row.names=FALSE,col.names=c("Cause","Tsunamis","Share","Deaths recorded"),align="lrrr")</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<table class="caption-top table table-sm table-striped small">
-<thead>
-<tr class="header">
-<th style="text-align: left;">Cause</th>
-<th style="text-align: right;">Tsunamis</th>
-<th style="text-align: right;">Share</th>
-<th style="text-align: right;">Deaths recorded</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: left;">Earthquake</td>
-<td style="text-align: right;">902</td>
-<td style="text-align: right;">77%</td>
-<td style="text-align: right;">291,875</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">Volcano</td>
-<td style="text-align: right;">68</td>
-<td style="text-align: right;">6%</td>
-<td style="text-align: right;">1,019</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">Landslide</td>
-<td style="text-align: right;">113</td>
-<td style="text-align: right;">10%</td>
-<td style="text-align: right;">4,151</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">Weather</td>
-<td style="text-align: right;">75</td>
-<td style="text-align: right;">6%</td>
-<td style="text-align: right;">101</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">Other or unknown</td>
-<td style="text-align: right;">17</td>
-<td style="text-align: right;">1%</td>
-<td style="text-align: right;">1</td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre><code class="language-r">top_regions&lt;-head(by_region,12)
-top_regions&lt;-top_regions[order(top_regions$n),] # the largest at the top
-top_regions$region&lt;-factor(top_regions$region,levels=top_regions$region)
-plot_ly() %&gt;%
-  add_bars(data=top_regions[top_regions$pacific,],x=~n,y=~region,orientation="h",
-           name="Regions of the Pacific",marker=list(color=red),text=~n,textposition="outside",
-           cliponaxis=FALSE,hovertemplate="%{y}: %{x} tsunamis&lt;extra&gt;&lt;/extra&gt;") %&gt;%
-  add_bars(data=top_regions[!top_regions$pacific,],x=~n,y=~region,orientation="h",
-           name="Other regions",marker=list(color=gray),text=~n,textposition="outside",
-           cliponaxis=FALSE,hovertemplate="%{y}: %{x} tsunamis&lt;extra&gt;&lt;/extra&gt;") %&gt;%
-  chart(paste0("Tsunamis by region of the source, top 12"),"NOAA NCEI tsunami database.",
-        x_axis=list(showgrid=FALSE,showticklabels=FALSE,zeroline=FALSE,
-                    range=c(0,1.12*max(top_regions$n))),
-        y_axis=list(automargin=TRUE),legend=legend_top,margin=list(l=10,t=80,b=50,r=10),
-        note_y=-0.05)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TSUNAMIS.html">Interactive chart: Tsunamis by region of the source, top 12</a></p>
-</div>
-</div>
-<p><strong>The Mediterranean has 96 tsunamis, 8% of the world’s.</strong> Greece has 41 of them, Italy 24 and Turkey 9. The median highest water of a Mediterranean tsunami is 1.2 m, against 0.4 m in the Pacific. The deadliest of the sea itself was in 1908, at Messina Strait, Ionian Sea, where 2,000 died. 3 of the Mediterranean entries are in lakes or reservoirs, such as the Vajont dam in Italy in 1963.</p>
-<hr>
-</section>
-<section id="where-do-the-waves-strike-and-how-far-do-they-travel" class="level2">
-<h2 class="anchored" data-anchor-id="where-do-the-waves-strike-and-how-far-do-they-travel">2. Where do the waves strike, and how far do they travel?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre><code class="language-r"># the farthest place that each tsunami reached
-with_distance&lt;-runups[!is.na(runups$distFromSource),]
-reach&lt;-aggregate(far~tsunamiEventId,
-                 data.frame(tsunamiEventId=with_distance$tsunamiEventId,
-                            far=with_distance$distFromSource),
-                 max)
-far_km&lt;-3000
-far_events&lt;-reach[reach$far&gt;=far_km,]
-n_far&lt;-nrow(far_events)
-far_info&lt;-events[events$id%in%far_events$tsunamiEventId,]
-far_pacific&lt;-100*mean(far_info$regionCode%in%pacific_codes,na.rm=TRUE)
-far_earthquake&lt;-100*mean(far_info$cause=="Earthquake")
-far_magnitude&lt;-median(far_info$eqMagnitude,na.rm=TRUE)
-# the countries and the US states that the far tsunamis reached, each tsunami once
-far_runups&lt;-runups[which(runups$distFromSource&gt;=far_km),]
-far_pairs&lt;-unique(far_runups[,c("tsunamiEventId","country")])
-far_by_country&lt;-count_sorted(far_pairs$country,"country")
-far_by_country$name&lt;-country_name(far_by_country$country)
-us_pairs&lt;-unique(far_runups[which(far_runups$country=="USA"),c("tsunamiEventId","area")])
-us_far&lt;-count_values(us_pairs$area,"area")
-hawaii_far&lt;-us_far$n[us_far$area=="HI"]
-farthest&lt;-runups[which.max(runups$distFromSource),]
-runups_by_country&lt;-count_sorted(runups$country,"country")
-runups_by_country$name&lt;-country_name(runups_by_country$country)
-runups_by_country$share&lt;-100*runups_by_country$n/sum(runups_by_country$n)</code></pre></div></div>
-</details>
-</div>
-<p><strong>Most tsunamis stay near home; the few that cross an ocean are earthquakes of the Pacific.</strong> Of the 1,014 tsunamis with a measured distance, 27% were measured at least 1,000 km from their source, and 180 (18%) at least 3,000 km away. 93% of those 180 began in a region of the Pacific and 98% were earthquakes, with a median magnitude of 7.8. The waves that travelled farthest were those of the earthquake of 2004, measured at Baltra Island in Ecuador, 19,266 km from the source.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre><code class="language-r">far_top&lt;-head(far_by_country,10)
-far_top&lt;-far_top[order(far_top$n),]
-far_top$name&lt;-factor(far_top$name,levels=far_top$name)
-plot_ly(far_top,x=~n,y=~name,type="bar",orientation="h",
-        marker=list(color=ifelse(far_top$country=="USA",red,gray)),text=~n,textposition="outside",
-        cliponaxis=FALSE,hovertemplate="%{y}: %{x} tsunamis&lt;extra&gt;&lt;/extra&gt;",showlegend=FALSE) %&gt;%
-  chart(paste0("Tsunamis that struck from ",number(far_km)," km or more"),
-        "NOAA NCEI tsunami database (runups); top 10.",
-        x_axis=list(showgrid=FALSE,showticklabels=FALSE,zeroline=FALSE,
-                    range=c(0,1.12*max(far_top$n))),
-        y_axis=list(automargin=TRUE),margin=list(l=10,t=70,b=50,r=10),note_y=-0.05)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TSUNAMIS.html">Interactive chart: Tsunamis that struck from 3,000 km or more</a></p>
-</div>
-</div>
-<p><strong>The United States, mostly Hawaii, is struck from afar the most.</strong> 132 tsunamis reached the United States from 3,000 km or more, and 125 of them reached Hawaii. It lies in the middle of the Pacific, so the waves of earthquakes all round the ocean can arrive there. Then come US territories (75), Japan (58) and Canada (55).</p>
-<p><strong>The number of places where waves were measured says as much about the measuring as about the waves.</strong> The runups table has 11,740 places in Japan (39% of all), 4,191 in the United States and 2,458 in Indonesia. A country with few places may have few measurements rather than few waves.</p>
-<hr>
-</section>
-<section id="how-big-are-they-and-how-often-does-one-kill" class="level2">
-<h2 class="anchored" data-anchor-id="how-big-are-they-and-how-often-does-one-kill">3. How big are they, and how often does one kill?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre><code class="language-r">with_height&lt;-events[!is.na(events$maxWaterHeight),]
-n_height&lt;-nrow(with_height)
-height_breaks&lt;-c(0,1,3,10,30,Inf)
-height_names&lt;-c("Under 1 m","1 to 3 m","3 to 10 m","10 to 30 m","30 m or more")
-with_height$class&lt;-cut(with_height$maxWaterHeight,height_breaks,right=FALSE,labels=height_names)
-height_counts&lt;-as.integer(table(with_height$class))
-height_share&lt;-function(i) {
-  result&lt;-100*height_counts[i]/n_height
-  return(result)
-}
-tall&lt;-with_height[with_height$maxWaterHeight&gt;=30,]
-tallest&lt;-with_height[which.max(with_height$maxWaterHeight),]
-tall_by_cause&lt;-table(tall$cause)
-tall_slide_codes&lt;-sum(tall$causeCode%in%c(3,5,7,8))
-tall_lake&lt;-sum(!tall$oceanicTsunami)
-tall_since_2000&lt;-sum(tall$year&gt;=2000)
-n_far_slide&lt;-sum(far_info$cause=="Landslide")
-cause_name_of&lt;-function(code) {
-  result&lt;-c("3"="an earthquake and a landslide","8"="a landslide")[as.character(code)]
-  return(result)
-}
-n_deadly&lt;-sum(events$deadly,na.rm=TRUE)
-n_counted&lt;-sum(!is.na(events$deaths))
-n_code_only&lt;-sum(is.na(events$deaths)&amp;events$deathsAmountOrder&gt;=1,na.rm=TRUE)
-n_1000&lt;-sum(events$deathsAmountOrder==4,na.rm=TRUE)
-n_100&lt;-sum(events$deathsAmountOrder&gt;=3,na.rm=TRUE)</code></pre></div></div>
-</details>
-</div>
-<p><strong>More than half of the tsunamis are under a metre, and a few are over 30.</strong> Of the 998 tsunamis with a measured height of water, 56% are under 1 m, 18% 1 to 3 m, 16% 3 to 10 m, 7% 10 to 30 m and 4% (42) 30 m or more. The height is the highest water of the event above the normal sea level: for a tide gauge it is half the height from trough to crest, and for a survey the highest point reached on land (NOAA).</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre><code class="language-r">plot_ly(x=factor(height_names,levels=height_names),y=height_counts,type="bar",
-        marker=list(color=blues),text=height_counts,textposition="outside",cliponaxis=FALSE,
-        hovertemplate="%{x}: %{y} tsunamis&lt;extra&gt;&lt;/extra&gt;",showlegend=FALSE) %&gt;%
-  chart("Highest water of each tsunami",
-        paste0("NOAA NCEI Global Historical Tsunami Database; the ",number(n_height),
-               " tsunamis with a measured height."),
-        y_title="Tsunamis",y_axis=list(range=c(0,1.15*max(height_counts))),
-        margin=list(t=60,b=80,r=10),note_y=-0.2)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TSUNAMIS.html">Interactive chart: Highest water of each tsunami</a></p>
-</div>
-</div>
-<p><strong>The tallest waves are not those of the great earthquakes.</strong> Of the 42 tsunamis of 30 m or more, 28 were caused by a landslide alone, 6 by a volcano and 8 by an earthquake; 36 involved a landslide, 20 of them in a lake, a reservoir or a river, and 20 have happened since 2000. Of the 113 tsunamis caused by a landslide alone, 0 were measured 3,000 km or more away (section 2). The tallest of all was in SE. Alaska, AK in 1958, 524.6 m, from an earthquake and a landslide, which killed 5 people.</p>
-<p><strong>Most tsunamis kill nobody on record, but a few kill thousands.</strong> 165 of the 1,175 tsunamis (14%) have at least one death recorded: 1.3 a year. NOAA records a number of deaths for 156 of them, and for 9 only a class (for example “few, 1 to 50”). 41 tsunamis killed more than 100 people and 16 more than 1,000, one every 7.9 years.</p>
-<hr>
-</section>
-<section id="which-were-the-deadliest" class="level2">
-<h2 class="anchored" data-anchor-id="which-were-the-deadliest">4. Which were the deadliest?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre><code class="language-r">dead&lt;-events[!is.na(events$deaths),]
-dead&lt;-dead[order(-dead$deaths),]
-total_dead&lt;-sum(dead$deaths)
-top10&lt;-head(dead,10)
-top2_share&lt;-100*sum(dead$deaths[1:2])/total_dead
-country_groups&lt;-split(dead,addNA(factor(dead$country),ifany=TRUE))
-by_country_dead&lt;-do.call(rbind,lapply(country_groups,function(x) {
-  data.frame(country=x$country[1],deaths=sum(x$deaths),events=nrow(x))
-}))
-by_country_dead&lt;-by_country_dead[order(-by_country_dead$deaths,by_country_dead$country,
-                                       method="radix"),]
-rownames(by_country_dead)&lt;-NULL
-by_country_dead$name&lt;-country_name(by_country_dead$country)
-by_country_dead$share&lt;-100*by_country_dead$deaths/total_dead
-cause_phrase&lt;-function(code) {
-  result&lt;-c("1"="Earthquake","2"="Questionable earthquake","3"="Earthquake and landslide",
-            "6"="Volcano","8"="Landslide")[as.character(code)]
-  return(result)
-}
-top10_lake&lt;-top10[which(!top10$oceanicTsunami),]</code></pre></div></div>
-</details>
-</div>
-<p><strong>Two tsunamis caused 83% of the deaths on record.</strong> From 1900 to 2026, 297,147 deaths are recorded, in 156 tsunamis with a number of deaths. The earthquake off Sumatra on 26 December 2004 killed 227,899 and the one off Honshu, Japan, in 2011, 18,423. Indonesia has 81% of all the recorded deaths, Japan 8%.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre><code class="language-r">dc&lt;-head(by_country_dead,8)
-dc&lt;-dc[order(dc$deaths),]
-dc$name&lt;-factor(dc$name,levels=dc$name)
-plot_ly(dc,x=~deaths,y=~name,type="bar",orientation="h",
-        marker=list(color=ifelse(dc$country=="INDONESIA",red,gray)),text=~number(deaths),
-        textposition="outside",cliponaxis=FALSE,
-        hovertemplate="%{y}: %{x:,.0f} deaths in %{customdata} tsunamis&lt;extra&gt;&lt;/extra&gt;",
-        customdata=~events,showlegend=FALSE) %&gt;%
-  chart(paste0("Recorded tsunami deaths by country, top 8"),
-        "NOAA NCEI tsunami database; country of the source.",
-        x_axis=list(showgrid=FALSE,showticklabels=FALSE,zeroline=FALSE,
-                    range=c(0,1.45*max(dc$deaths))),
-        y_axis=list(automargin=TRUE),margin=list(l=10,t=70,b=50,r=10),note_y=-0.05)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TSUNAMIS.html">Interactive chart: Recorded tsunami deaths by country, top 8</a></p>
-</div>
-</div>
-<p>The ten deadliest, with the highest water that each reached:</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre><code class="language-r">knitr::kable(data.frame(year=top10$year,
-                        place=paste0(place_name(top10$locationName),", ",
-                                     country_name(top10$country)),
-                        cause=cause_phrase(top10$causeCode),
-                        deaths=number(top10$deaths),
-                        height=ifelse(is.na(top10$maxWaterHeight),"",one(top10$maxWaterHeight))),
-             col.names=c("Year","Place","Cause","Deaths","Highest water (m)"),align="rllrr")</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<table class="caption-top table table-sm table-striped small">
-<colgroup>
-<col style="width: 5%">
-<col style="width: 38%">
-<col style="width: 27%">
-<col style="width: 8%">
-<col style="width: 19%">
-</colgroup>
-<thead>
-<tr class="header">
-<th style="text-align: right;">Year</th>
-<th style="text-align: left;">Place</th>
-<th style="text-align: left;">Cause</th>
-<th style="text-align: right;">Deaths</th>
-<th style="text-align: right;">Highest water (m)</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: right;">2004</td>
-<td style="text-align: left;">Off W. Coast of Sumatra, Indonesia</td>
-<td style="text-align: left;">Earthquake</td>
-<td style="text-align: right;">227,899</td>
-<td style="text-align: right;">50.9</td>
-</tr>
-<tr class="even">
-<td style="text-align: right;">2011</td>
-<td style="text-align: left;">Honshu Island, Japan</td>
-<td style="text-align: left;">Earthquake</td>
-<td style="text-align: right;">18,423</td>
-<td style="text-align: right;">39.3</td>
-</tr>
-<tr class="odd">
-<td style="text-align: right;">1952</td>
-<td style="text-align: left;">Kamchatka, Russia</td>
-<td style="text-align: left;">Earthquake</td>
-<td style="text-align: right;">10,000</td>
-<td style="text-align: right;">23.0</td>
-</tr>
-<tr class="even">
-<td style="text-align: right;">1976</td>
-<td style="text-align: left;">Moro Gulf, Philippines</td>
-<td style="text-align: left;">Earthquake</td>
-<td style="text-align: right;">6,800</td>
-<td style="text-align: right;">9.0</td>
-</tr>
-<tr class="odd">
-<td style="text-align: right;">2018</td>
-<td style="text-align: left;">Sulawesi, Indonesia</td>
-<td style="text-align: left;">Earthquake and landslide</td>
-<td style="text-align: right;">4,340</td>
-<td style="text-align: right;">10.7</td>
-</tr>
-<tr class="even">
-<td style="text-align: right;">1933</td>
-<td style="text-align: left;">Sanriku, Japan</td>
-<td style="text-align: left;">Earthquake</td>
-<td style="text-align: right;">3,022</td>
-<td style="text-align: right;">29.0</td>
-</tr>
-<tr class="odd">
-<td style="text-align: right;">1960</td>
-<td style="text-align: left;">Southern Chile, Chile</td>
-<td style="text-align: left;">Earthquake</td>
-<td style="text-align: right;">2,226</td>
-<td style="text-align: right;">25.0</td>
-</tr>
-<tr class="even">
-<td style="text-align: right;">1907</td>
-<td style="text-align: left;">NW. Sumatra, Indonesia</td>
-<td style="text-align: left;">Earthquake</td>
-<td style="text-align: right;">2,188</td>
-<td style="text-align: right;">15.0</td>
-</tr>
-<tr class="odd">
-<td style="text-align: right;">1908</td>
-<td style="text-align: left;">Messina Strait, Ionian Sea, Italy</td>
-<td style="text-align: left;">Earthquake and landslide</td>
-<td style="text-align: right;">2,000</td>
-<td style="text-align: right;">13.0</td>
-</tr>
-<tr class="even">
-<td style="text-align: right;">1963</td>
-<td style="text-align: left;">Vajont Dam, Vajont River, Italy</td>
-<td style="text-align: left;">Landslide</td>
-<td style="text-align: right;">2,000</td>
-<td style="text-align: right;">235.0</td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-<p>The tsunami of 1963 at Vajont Dam, Vajont River was in a reservoir, behind a dam, and not in the sea. These figures are a floor: 1,019 tsunamis have no number of deaths in the database, and the database does not say whether they had none or whether the number is unknown.</p>
-<hr>
-</section>
-<section id="are-there-more-of-them-than-there-used-to-be" class="level2">
-<h2 class="anchored" data-anchor-id="are-there-more-of-them-than-there-used-to-be">5. Are there more of them than there used to be?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre><code class="language-r"># the tsunamis of each full year, and those of earthquakes of magnitude 7.5 and above
-yearly&lt;-data.frame(year=full_years,n=as.integer(table(factor(events$year,levels=full_years))))
-big&lt;-events[which(events$causeCode%in%1:3&amp;events$eqMagnitude&gt;=7.5&amp;events$year&lt;last_year),]
-yearly_big&lt;-data.frame(year=full_years,n=as.integer(table(factor(big$year,levels=full_years))))
-span&lt;-25
-early&lt;-first_year:(first_year+span-1)
-late&lt;-(last_year-span):(last_year-1)
-mean_years&lt;-function(x,years) {
-  result&lt;-mean(x$n[x$year%in%years])
-  return(result)
-}
-decade_of&lt;-function(x) {
-  result&lt;-10*(x%/%10)
-  return(result)
-}
-# the same by decade, the last one not over yet
-big_all&lt;-events[which(events$causeCode%in%1:3&amp;events$eqMagnitude&gt;=7.5),]
-decades&lt;-sort(unique(decade_of(events$year)))
-by_decade&lt;-data.frame(decade=decades,
-                      all=as.integer(table(factor(decade_of(events$year),levels=decades))),
-                      big=as.integer(table(factor(decade_of(big_all$year),levels=decades))))
-by_decade$label&lt;-ifelse(by_decade$decade==decade_of(last_year),
-                        paste0(by_decade$decade,"–",substr(last_year,3,4)),
-                        paste0(by_decade$decade,"s"))
-# how well the tsunamis are measured, by half century
-half&lt;-cut(events$year,c(1900,1950,2000,Inf),right=FALSE,
-          labels=c("1900–1949","1950–1999",paste0("2000–",last_year)))
-measured&lt;-tapply(!is.na(events$maxWaterHeight),half,mean)*100</code></pre></div></div>
-</details>
-</div>
-<p><strong>More tsunamis are recorded than a century ago, but that does not show that more happen.</strong> From 1900 to 1924 the database has 5.2 tsunamis a year; from 2001 to 2025, 17.2. A rank test over the 126 full years puts the chance of a pattern this strong without a rise at less than 1 in 100. The same holds for the tsunamis of the great earthquakes alone (magnitude 7.5 or more, 1.4 a year at first and 3.4 lately; the chance is less than 1 in 100). But the records are not equally complete: a measured height is given for 69% of the tsunamis of 1900–1949, 88% of 1950–1999 and 93% of 2000–2026. Later tsunamis are better documented, so part of the rise may be better recording. The data cannot say how much of it is real.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre><code class="language-r">plot_ly(by_decade,x=~label) %&gt;%
-  add_bars(y=~all,name="All tsunamis",marker=list(color=gray),
-           hovertemplate="%{x}: %{y} tsunamis&lt;extra&gt;&lt;/extra&gt;") %&gt;%
-  add_bars(y=~big,name="From earthquakes of magnitude 7.5+",marker=list(color=red),
-           hovertemplate="%{x}: %{y} tsunamis&lt;extra&gt;&lt;/extra&gt;") %&gt;%
-  chart("Tsunamis in each decade",
-        paste0("NOAA NCEI Global Historical Tsunami Database. The ",
-               by_decade$label[nrow(by_decade)]," is not over."),
-        y_title="Tsunamis",legend=legend_top,barmode="group",margin=list(t=90,b=90),note_y=-0.14)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TSUNAMIS.html">Interactive chart: Tsunamis in each decade</a></p>
-</div>
-</div>
-<hr>
-</section>
-<section id="so-what-does-it-mean" class="level2">
-<h2 class="anchored" data-anchor-id="so-what-does-it-mean">So, what does it mean?</h2>
-<ol type="1">
-<li><strong>Tsunamis follow the earthquakes, and most of them are in the Pacific.</strong> 72% of the tsunamis with a region started in the Pacific; 77% of all of them were caused by an earthquake.</li>
-<li><strong>A few cross an ocean.</strong> 180 tsunamis, 18% of those measured, struck 3,000 km or more from their source, and Hawaii received 125 of them.</li>
-<li><strong>The tallest waves come from landslides, the deadliest from earthquakes.</strong> 28 of the 42 tsunamis of 30 m or more were landslides alone, and the highest water was 524.6 m.</li>
-<li><strong>Deaths are concentrated in a few events.</strong> Two tsunamis, off Sumatra in 2004 and off Japan in 2011, account for 83% of the deaths on record.</li>
-<li><strong>More are recorded now, and the data cannot say whether more happen.</strong> 5.2 a year at first and 17.2 lately, while the share with a measured height went from 69% to 93%.</li>
-</ol>
-<p><strong>What this does not show.</strong> The database lists the tsunamis that were reported, not all the waves of the sea, and it does not say how likely a tsunami is in any one place. The map shows the sources, not the coasts that are in danger. Doubtful reports are left out, and so is everything before 1900, though the database goes back to 2000 BC. Deaths are a floor, and the heights mix the tide gauge, the eyewitness and the survey. The numbers of places for each country depend on how well each country measures its tsunamis.</p>
-<p>For the earthquakes behind most tsunamis, see <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_EARTHQUAKES.html">Earthquakes</a>; for eruptions, <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_VOLCANOES.html">Volcanoes</a>; for all the hazards together, <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_NATURAL_DISASTERS.html">Natural Disasters</a>.</p>
-<hr>
-</section>
-<section id="sources" class="level2">
-<h2 class="anchored" data-anchor-id="sources">Sources</h2>
-<ul>
-<li>NOAA National Centers for Environmental Information, <a href="https://www.ngdc.noaa.gov/hazard/tsu_db.shtml">NCEI/WDS Global Historical Tsunami Database</a>, doi:<a href="https://doi.org/10.7289/V5PN93H7">10.7289/V5PN93H7</a>: the events and the runups, from the <a href="https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/tsunamis/events">hazard-service interface</a>, without a key. Access is unrestricted; NOAA gives no warranty for the data (the use constraints of the <a href="https://data.noaa.gov/metaview/page?xml=NOAA/NESDIS/NGDC/MGG/Hazards/iso/xml/G02151.xml&amp;view=getDataView">dataset record</a>).</li>
-<li>NOAA NCEI, <a href="https://www.ngdc.noaa.gov/hazard/tsunami-db-intro.html">Introduction to Global Historical Tsunami Data</a>: the definition of a runup and the notes on the data.</li>
-<li>NOAA NCEI, <a href="https://www.ngdc.noaa.gov/hazel/view/hazards/tsunami/event-search">Hazard Tsunami Search</a> (HazEL): the help pages with the codes of validity, cause, region, deaths and kind of measurement.</li>
-</ul>
-<hr>
-<p><em>Rendered with R 4.6.2 · curl · plotly · jsonlite</em></p>
-<!-- -->
-</section>
-<p>This post first appeared on <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TSUNAMIS.html">Illustrations in R</a>, with its interactive charts and the full R code.</p>]]></content:encoded>
     </item>
   </channel>
 </rss>
