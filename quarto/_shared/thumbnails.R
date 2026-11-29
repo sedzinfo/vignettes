@@ -23,6 +23,7 @@ charts <- list(
     ILLUSTRATION_AI_LAYOFFS = 1,           # job cuts blamed on AI, by year
     ILLUSTRATION_AIRPORT_WEATHER = 1,      # daily temperature ribbon
     ILLUSTRATION_ATHENS_HEAT = 1,          # warming stripes of the summers
+    ILLUSTRATION_ATHENS_WATER = 3,         # every year as a ring around the calendar
     ILLUSTRATION_CLIMATE_HIGHCHARTER = 1,  # temperature spiral
     ILLUSTRATION_COLOR_CHART = 2,          # colours sorted by hue
     ILLUSTRATION_EU_SALARY = 4,            # bar chart race (a frame of the GIF)
