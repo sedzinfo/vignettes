@@ -7,7 +7,1024 @@
     <atom:link href="https://sedzinfo.github.io/vignettes/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Tutorials in R with the code on every page: psychometrics, adaptive testing, scale validation, statistics, machine learning and data visualisation with real data.</description>
     <language>en</language>
-    <lastBuildDate>Sat, 28 Nov 2026 21:09:57 +0200</lastBuildDate>
+    <lastBuildDate>Sun, 29 Nov 2026 10:53:46 +0200</lastBuildDate>
+    <item>
+      <title>Is the Aegean Turning Tropical? The Temperature of the Sea Since 1982</title>
+      <link>https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_AEGEAN_WARMING.html</link>
+      <guid isPermaLink="true">https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_AEGEAN_WARMING.html</guid>
+      <pubDate>Sun, 29 Nov 2026 10:53:46 +0200</pubDate>
+      <category>R</category>
+      <category>Illustrations in R</category>
+      <description>NOAA’s daily temperature of the sea surface since 1982, over the whole Aegean: how much warmer the sea has become, in which months and where, how warm its summers get, and its marine heatwaves.</description>
+      <content:encoded><![CDATA[<p><em>NOAA’s daily temperature of the sea surface since 1982, over the whole Aegean: how much warmer the sea has become, in which months and where, how warm its summers get, and its marine heatwaves.</em></p>
+<p><img src="https://sedzinfo.github.io/vignettes/illustration/social-card.png" alt="Illustrations in R" width="1200" height="630"></p>
+<section id="what-is-this" class="level2">
+<h2 class="anchored" data-anchor-id="what-is-this">What is this?</h2>
+<p>Swimmers in Greece say that the sea is warmer than it used to be, and that it stays warm longer into the autumn. This data story checks that against the measurements of satellites, ships and buoys, every day since 1982 and over the whole Aegean, with five questions:</p>
+<ol type="1">
+<li><strong>How is the temperature of the sea measured?</strong></li>
+<li><strong>Is the Aegean warmer than it used to be?</strong></li>
+<li><strong>In which months, and where?</strong></li>
+<li><strong>Is the Aegean turning tropical?</strong></li>
+<li><strong>Are marine heatwaves more common?</strong></li>
+</ol>
+<p>The data come from NOAA, the US agency for weather, oceans and climate: its <strong>Daily Optimum Interpolation Sea Surface Temperature</strong> (OISST), version 2.1, the temperature of the sea surface every day since September 1981, on a grid that covers all the oceans (<a href="https://doi.org/10.1175/JCLI-D-20-0166.1">Huang et al.&nbsp;2021</a>). The page downloads the part of the grid around the Aegean when it is rendered. The outline of the Aegean is the one the International Hydrographic Organization (IHO) draws, from <a href="https://www.marineregions.org/">Marine Regions</a>.</p>
+<p><strong>The words of this page:</strong></p>
+<ul>
+<li>the <strong>temperature of the sea</strong> is that of the water at the surface;</li>
+<li>the <strong>normal</strong> temperature of a day is the average of the same time of the year in 1982–2011, the first thirty years of the record;</li>
+<li>a <strong>marine heatwave</strong> is at least five days in a row on which the sea is warmer than on nine in ten of the same days of 1982–2011, as <a href="https://doi.org/10.1016/j.pocean.2015.12.014">Hobday and others (2016)</a> define it.</li>
+</ul>
+<hr>
+</section>
+<section id="packages" class="level2">
+<h2 class="anchored" data-anchor-id="packages">Packages</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre><code class="language-r"># install.packages(c("plotly","ncdf4","sf"))
+library(plotly)
+library(sf)</code></pre></div></div>
+</details>
+</div>
+</section>
+<section id="the-data" class="level2">
+<h2 class="anchored" data-anchor-id="the-data">The data</h2>
+<section id="the-temperature-of-the-sea" class="level3">
+<h3 class="anchored" data-anchor-id="the-temperature-of-the-sea">The temperature of the sea</h3>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre><code class="language-r"># the downloads are kept here between renders: a finished year of OISST never changes
+kept&lt;-tools::R_user_dir("illustration",which="cache")
+dir.create(kept,recursive=TRUE,showWarnings=FALSE)
+# a file from the web, tried again a few times: the servers sometimes refuse a connection or take
+# too long to answer
+download&lt;-function(url,file,tries=4) {
+  for(k in seq_len(tries)) {
+    done&lt;-tryCatch(download.file(url,file,mode="wb",quiet=TRUE)==0,error=function(e) FALSE)
+    if(done)
+      return(invisible(file))
+    Sys.sleep(10)
+  }
+  stop("Could not download ",url)
+}
+# the centres of the cells of the grid around the Aegean, every quarter of a degree
+lons&lt;-seq(22.375,28.625,by=0.25)
+lats&lt;-seq(34.875,41.375,by=0.25)
+# the last day of the final record on NOAA's ERDDAP server at CoastWatch: the days of the last two
+# weeks are still preliminary, and are left out
+erddap&lt;-"https://coastwatch.pfeg.noaa.gov/erddap/griddap/ncdcOisst21Agg_LonPM180"
+last_file&lt;-tempfile(fileext=".csv")
+download(paste0(erddap,".csv?time%5B(last)%5D"),last_file)
+last_day&lt;-as.Date(substr(read.csv(last_file,skip=2,header=FALSE)[[1]],1,10))
+# one year of OISST from ERDDAP: the temperature of the surface (°C, NA on land) as an array of
+# longitude, latitude and day; the days the server lacks stay NA
+erddap_year&lt;-function(year,days) {
+  query&lt;-paste0("sst%5B(",min(days),"):1:(",max(days),")%5D%5B(0.0)%5D%5B(",min(lats),"):1:(",
+                max(lats),")%5D%5B(",min(lons),"):1:(",max(lons),")%5D")
+  file&lt;-tempfile(fileext=".nc")
+  download(paste0(erddap,".nc?",query),file)
+  nc&lt;-ncdf4::nc_open(file)
+  sst&lt;-ncdf4::ncvar_get(nc,"sst",collapse_degen=FALSE)
+  served&lt;-as.Date(as.POSIXct(ncdf4::ncvar_get(nc,"time"),origin="1970-01-01",tz="UTC"))
+  ncdf4::nc_close(nc)
+  unlink(file)
+  # the days asked for, each in its place: when the first or the last day is missing, the server
+  # sends the nearest day it has instead, which can belong to the next or the last year
+  found&lt;-match(served,days)
+  result&lt;-array(NA_real_,c(length(lons),length(lats),length(days)))
+  result[,,found[!is.na(found)]]&lt;-sst[,,1,!is.na(found)]
+  return(result)
+}
+# some days of a year from the copy of OISST at NOAA's Physical Sciences Laboratory (PSL), which has
+# every day: it is the same record, but slower to cut, so it only fills the days that ERDDAP lacks.
+# first and last count the days of the year from 0
+psl_days&lt;-function(year,first,last) {
+  url&lt;-paste0("https://psl.noaa.gov/thredds/dodsC/Datasets/noaa.oisst.v2.highres/sst.day.mean.",
+              year,".nc.ascii?sst%5B",first,":",last,"%5D%5B",(min(lats)+89.875)/0.25,":",
+              (max(lats)+89.875)/0.25,"%5D%5B",(min(lons)-0.125)/0.25,":",
+              (max(lons)-0.125)/0.25,"%5D")
+  file&lt;-tempfile(fileext=".txt")
+  download(url,file)
+  rows&lt;-grep("^\\[",readLines(file),value=TRUE)
+  unlink(file)
+  # each row is "[day][latitude], value, value, ...", with a value for each longitude; land is a
+  # very large negative number
+  index&lt;-matrix(as.integer(unlist(regmatches(rows,gregexpr("[0-9]+(?=\\])",rows,perl=TRUE)))),
+                ncol=2,byrow=TRUE)
+  values&lt;-matrix(as.numeric(unlist(strsplit(sub("^[^,]*, ","",rows),", "))),ncol=length(lons),
+                 byrow=TRUE)
+  values[values&lt; -50]&lt;-NA
+  result&lt;-array(NA_real_,c(length(lons),length(lats),last-first+1))
+  for(k in seq_along(rows))
+    result[,index[k,2]+1,index[k,1]+1]&lt;-values[k,]
+  return(result)
+}
+# one year of OISST, kept in the cache folder; the year of the last day is downloaded again when its
+# copy is more than a day old
+oisst_year&lt;-function(year) {
+  file&lt;-file.path(kept,paste0("oisst_aegean_",year,".rds"))
+  current&lt;-year==as.integer(format(last_day,"%Y"))
+  fresh&lt;-file.exists(file)&amp;&amp;(!current||difftime(Sys.time(),file.mtime(file),units="hours")&lt;24)
+  if(fresh)
+    return(readRDS(file))
+  days&lt;-seq(as.Date(paste0(year,"-01-01")),min(last_day,as.Date(paste0(year,"-12-31"))),by="day")
+  sst&lt;-erddap_year(year,days)
+  # the days that ERDDAP lacks (most of them in 1992-1998), in runs of consecutive days
+  lacking&lt;-which(apply(sst,3,function(x) all(is.na(x))))
+  runs&lt;-split(lacking,cumsum(diff(c(-1,lacking))!=1))
+  for(run in runs)
+    sst[,,run]&lt;-psl_days(year,min(run)-1,max(run)-1)
+  result&lt;-list(days=days,sst=sst,from_psl=length(lacking))
+  saveRDS(result,file)
+  return(result)
+}
+years&lt;-1982:as.integer(format(last_day,"%Y"))
+parts&lt;-lapply(years,oisst_year)
+dates&lt;-do.call(c,lapply(parts,function(p) p$days))
+from_psl&lt;-sapply(parts,function(p) p$from_psl)
+# a row for each cell of the grid (the longitude changing fastest), a column for each day
+grid&lt;-do.call(cbind,lapply(parts,function(p) matrix(p$sst,ncol=length(p$days))))
+rm(parts)
+year&lt;-as.integer(format(dates,"%Y"))
+month&lt;-as.integer(format(dates,"%m"))
+# the last whole year of the record, and the years of comparison: the first and the last ten
+last_year&lt;-max(year[month==12&amp;as.integer(format(dates,"%d"))==31])
+first_ten&lt;-1982:1991
+last_ten&lt;-(last_year-9):last_year</code></pre></div></div>
+</details>
+</div>
+</section>
+<section id="the-aegean" class="level3">
+<h3 class="anchored" data-anchor-id="the-aegean">The Aegean</h3>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre><code class="language-r"># the seas of the IHO around the Aegean, from Marine Regions; their outlines do not change, so they
+# are kept
+seas_file&lt;-file.path(kept,"iho_seas_aegean.geojson")
+if(!file.exists(seas_file))
+  download(paste0("https://geo.vliz.be/geoserver/MarineRegions/wfs?service=WFS&amp;version=1.0.0&amp;",
+                  "request=GetFeature&amp;typeName=MarineRegions:iho&amp;outputFormat=application/json&amp;",
+                  "propertyName=name,the_geom&amp;CQL_FILTER=name%20IN%20(%27Aegean%20Sea%27,",
+                  "%27Ionian%20Sea%27,%27Sea%20of%20Marmara%27,",
+                  "%27Mediterranean%20Sea%20-%20Eastern%20Basin%27)"),seas_file)
+seas&lt;-st_read(seas_file,quiet=TRUE)
+# the cells with a temperature (the others are land), each in the sea its centre lies in; a cell
+# by the coast whose centre lies on land goes to the sea nearest to it
+cells&lt;-expand.grid(lon=lons,lat=lats)
+wet&lt;-!is.na(grid[,1])
+centres&lt;-st_as_sf(cells[wet,],coords=c("lon","lat"),crs=4326)
+cells$sea&lt;-NA
+cells$sea[wet]&lt;-seas$name[st_nearest_feature(centres,seas)]
+cells$inside&lt;-FALSE
+cells$inside[wet]&lt;-lengths(st_intersects(centres,seas[seas$name=="Aegean Sea",]))&gt;0
+aegean&lt;-which(cells$sea=="Aegean Sea")
+# the temperature of the Aegean's cells. A cell counts in the mean of the whole sea by its area,
+# which shrinks towards the north with the cosine of the latitude
+sea&lt;-grid[aegean,]
+rm(grid)
+weights&lt;-cos(cells$lat[aegean]*pi/180)
+aegean_mean&lt;-colSums(sea*weights)/sum(weights)
+# the area of the cells, km²: a quarter of a degree of latitude is 27.8 km
+area&lt;-sum(weights)*27.8^2
+# the land around the Aegean, for the maps: the countries of GISCO (NUTS 2024, 1:3 million), cut
+# to the maps' frame
+gisco&lt;-"https://gisco-services.ec.europa.eu/distribution/v2/nuts/"
+land&lt;-st_read(paste0(gisco,"geojson/NUTS_RG_03M_2024_4326_LEVL_0.geojson"),quiet=TRUE)
+land&lt;-land[land$CNTR_CODE%in%c("EL","TR","BG","MK","AL"),]
+frame&lt;-c(xmin=22,ymin=34.5,xmax=29,ymax=41.8)
+sf_use_s2(FALSE)
+land&lt;-st_crop(st_make_valid(land),frame)
+sf_use_s2(TRUE)</code></pre></div></div>
+</details>
+</div>
+</section>
+<section id="normal-days-and-marine-heatwaves" class="level3">
+<h3 class="anchored" data-anchor-id="normal-days-and-marine-heatwaves">Normal days and marine heatwaves</h3>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre><code class="language-r"># the day of a year of 366 days, in which 1 March is always day 61: a day of the year then falls on
+# the same date in every year, and 29 February has a day of its own
+day_366&lt;-function(date) {
+  year&lt;-as.integer(format(date,"%Y"))
+  day&lt;-as.integer(format(date,"%j"))
+  leap&lt;-(year%%4==0&amp;year%%100!=0)|year%%400==0
+  result&lt;-ifelse(!leap&amp;day&gt;=60,day+1L,day)
+  return(result)
+}
+# the temperatures of the base years as an array of cells, days of the year (1-366) and years; 29
+# February of the other years is the mean of 28 February and 1 March
+base_table&lt;-function(temperature,dates,base) {
+  result&lt;-array(NA_real_,c(nrow(temperature),366,length(base)))
+  for(k in seq_along(base)) {
+    in_year&lt;-format(dates,"%Y")==base[k]
+    result[,day_366(dates[in_year]),k]&lt;-temperature[,in_year]
+    if(all(is.na(result[,60,k])))
+      result[,60,k]&lt;-(result[,59,k]+result[,61,k])/2
+  }
+  return(result)
+}
+# the mean of the 31 days around each day of the year, across the turn of the year
+smooth_31&lt;-function(x) {
+  result&lt;-x
+  for(d in 1:366)
+    result[,d]&lt;-rowMeans(x[,(d+(-15:15)-1)%%366+1,drop=FALSE])
+  return(result)
+}
+# the climate of every cell (row) on every day of the year, as Hobday and others (2016) define it:
+# the mean and the 90th percentile of the base years' temperatures within five days of that day,
+# both smoothed by the mean of the 31 days around it
+climate_of&lt;-function(temperature,dates,base) {
+  table&lt;-base_table(temperature,dates,base)
+  normal&lt;-matrix(NA_real_,nrow(temperature),366)
+  threshold&lt;-normal
+  for(d in 1:366) {
+    pooled&lt;-matrix(table[,(d+(-5:5)-1)%%366+1,],nrow(temperature))
+    normal[,d]&lt;-rowMeans(pooled)
+    threshold[,d]&lt;-apply(pooled,1,quantile,probs=0.9,names=FALSE)
+  }
+  result&lt;-list(normal=smooth_31(normal),threshold=smooth_31(threshold))
+  return(result)
+}
+# whether each day of a series belongs to a marine heatwave (Hobday et al. 2016): at least five days
+# in a row above the threshold; two heatwaves with no more than two days between them are one
+heatwave_days&lt;-function(above) {
+  runs&lt;-rle(above)
+  runs$values[runs$values&amp;runs$lengths&lt;5]&lt;-FALSE
+  runs&lt;-rle(inverse.rle(runs))
+  before&lt;-c(FALSE,head(runs$values,-1))
+  after&lt;-c(tail(runs$values,-1),FALSE)
+  runs$values[!runs$values&amp;runs$lengths&lt;=2&amp;before&amp;after]&lt;-TRUE
+  result&lt;-inverse.rle(runs)
+  return(result)
+}
+base&lt;-1982:2011
+day&lt;-day_366(dates)
+# the normal and the threshold of every cell on every day, and its heatwaves
+climate&lt;-climate_of(sea,dates,base)
+normal&lt;-climate$normal[,day]
+threshold&lt;-climate$threshold[,day]
+heatwave&lt;-t(apply(sea&gt;threshold,1,heatwave_days))
+# how strong each day of a heatwave was (Hobday et al. 2018): how many times the distance from the
+# normal to the threshold the sea was above the normal. 1 moderate (up to twice), 2 strong (twice
+# to three times), 3 severe (three to four times), 4 extreme (four times or more); 0 no heatwave
+times&lt;-floor((sea-normal)/(threshold-normal))
+category&lt;-ifelse(heatwave,pmin(pmax(times,1),4),0)
+rm(normal,threshold,times)
+# the same for the mean of the whole Aegean
+mean_climate&lt;-climate_of(matrix(aegean_mean,1),dates,base)
+mean_normal&lt;-mean_climate$normal[1,day]
+mean_threshold&lt;-mean_climate$threshold[1,day]
+anomaly&lt;-aegean_mean-mean_normal
+mean_heatwave&lt;-heatwave_days(aegean_mean&gt;mean_threshold)</code></pre></div></div>
+</details>
+</div>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre><code class="language-r">greek_red&lt;-"#d62728"
+blue&lt;-"#1f77b4"
+gray&lt;-"#9e9e9e"
+dark_gray&lt;-"#6b6b6b" # also the colour of the notes and the labels
+land_gray&lt;-"#d9d9d9"
+other_sea&lt;-"#eef2f6" # the seas around the Aegean on the maps
+# the colours of the categories of marine heatwaves, as in Hobday and others (2018)
+category_colours&lt;-c(Moderate="#ffc866",Strong="#ff6900",Severe="#9e0000",Extreme="#2d0000")
+# blue below the normal, red above it: ColorBrewer's RdBu, from -3 °C to +3 °C
+anomaly_colours&lt;-list(c(0,"#2166ac"),c(0.17,"#4393c3"),c(0.33,"#92c5de"),c(0.45,"#d1e5f0"),
+                      c(0.5,"#f7f7f7"),c(0.55,"#fddbc7"),c(0.67,"#f4a582"),c(0.83,"#d6604d"),
+                      c(1,"#b2182b"))
+# the source of a chart, as a note under it, and the common layout
+chart&lt;-function(p,title,source,y_title="",y_axis=list(),x_axis=list(),annotations=list(),
+                margin=list(t=70,b=90),note_y=-0.16,...) {
+  note&lt;-list(text=paste("Source:",source),xref="paper",yref="paper",x=0,y=note_y,xanchor="left",
+             yanchor="top",align="left",showarrow=FALSE,font=list(size=11,color=dark_gray))
+  result&lt;-layout(p,
+                 title=list(text=title,x=0.02,xanchor="left",y=0.97,yanchor="top"),
+                 yaxis=c(list(title=y_title),y_axis),
+                 xaxis=c(list(title=""),x_axis),
+                 margin=margin,
+                 annotations=c(annotations,list(note)),
+                 ...) %&gt;%
+    config(displaylogo=FALSE)
+  return(result)
+}
+legend_top&lt;-list(orientation="h",x=0,y=1.02,yanchor="bottom")
+oisst_source&lt;-"NOAA OISST v2.1"
+# the outline of polygons as one path for plotly, the rings separated by NA, to a thousandth of a
+# degree
+outline_path&lt;-function(x) {
+  xy&lt;-st_coordinates(st_cast(st_geometry(x),"MULTIPOLYGON"))
+  ring&lt;-paste(xy[,"L1"],xy[,"L2"],xy[,"L3"])
+  rings&lt;-split(as.data.frame(round(xy[,c("X","Y")],3)),factor(ring,levels=unique(ring)))
+  result&lt;-do.call(rbind,lapply(rings,function(r) rbind(r,NA)))
+  return(result)
+}
+land_path&lt;-outline_path(land)
+# a value for every cell of the Aegean as a table for a plotly heatmap: a row for each latitude, a
+# column for each longitude, and empty outside the Aegean
+cell_table&lt;-function(values,empty=NA) {
+  all_cells&lt;-rep(empty,nrow(cells))
+  all_cells[aegean]&lt;-values
+  result&lt;-t(matrix(all_cells,nrow=length(lons)))
+  return(result)
+}
+# a map of the Aegean's cells coloured by a value, with the land on top, drawn on the axes x and y
+sea_map&lt;-function(p,values,hover,x="x",y="y",...) {
+  result&lt;-p %&gt;%
+    add_trace(x=lons,y=lats,z=cell_table(values),text=cell_table(hover,""),type="heatmap",
+              xaxis=x,yaxis=y,hoverongaps=FALSE,hovertemplate="%{text}&lt;extra&gt;&lt;/extra&gt;",...) %&gt;%
+    add_trace(data=land_path,x=~X,y=~Y,type="scatter",mode="lines",fill="toself",
+              fillcolor=land_gray,line=list(color="white",width=0.6),hoverinfo="skip",
+              showlegend=FALSE,inherit=FALSE,xaxis=x,yaxis=y)
+  return(result)
+}
+# the axes of a map: a degree of longitude is cos(38°) times a degree of latitude in the middle of
+# the Aegean. domain is the part of the chart's width that the map may take; the map keeps its
+# shape and moves to the top of the space it is given
+map_axes&lt;-function(domain=c(0,1),x="x",y="y") {
+  result&lt;-list(x=list(range=c(22.3,28.7),domain=domain,anchor=y,constrain="domain",visible=FALSE),
+               y=list(range=c(34.85,41.35),anchor=x,scaleanchor=x,scaleratio=1/cos(38*pi/180),
+                      constrain="domain",constraintoward="top",visible=FALSE))
+  return(result)
+}
+# short labels of numbers and dates
+one&lt;-function(x) {
+  result&lt;-format(round(x,1),nsmall=1,trim=TRUE)
+  return(result)
+}
+two&lt;-function(x) {
+  result&lt;-format(round(x,2),nsmall=2,trim=TRUE)
+  return(result)
+}
+signed&lt;-function(x) {
+  result&lt;-paste0(ifelse(round(x,1)&gt;0,"+",""),one(x))
+  return(result)
+}
+date_text&lt;-function(d) {
+  result&lt;-paste(as.integer(format(d,"%d")),month.name[as.integer(format(d,"%m"))],format(d,"%Y"))
+  return(result)
+}
+and_list&lt;-function(x) {
+  result&lt;-if(length(x)&lt;2) paste(x) else paste(paste(x[-length(x)],collapse=", "),"and",
+                                               x[length(x)])
+  return(result)
+}
+capital&lt;-function(x) {
+  result&lt;-paste0(toupper(substr(x,1,1)),substring(x,2))
+  return(result)
+}</code></pre></div></div>
+</details>
+</div>
+<hr>
+</section>
+</section>
+<section id="how-is-the-temperature-of-the-sea-measured" class="level2">
+<h2 class="anchored" data-anchor-id="how-is-the-temperature-of-the-sea-measured">1. How is the temperature of the sea measured?</h2>
+<p><strong>Mostly from space, checked against the sea itself.</strong> Since 1981, weather satellites have measured the temperature of the sea surface from the infrared light it gives off. They see only the thinnest skin of the water, and not at all through clouds. Ships, buoys and floats measure the water itself, but only where they happen to be. Every day NOAA combines the two into one map of the world’s seas: it corrects the satellites to what the ships and buoys measure, and fills the gaps under the clouds from the days and the places around them (<a href="https://doi.org/10.1175/2007JCLI1824.1">Reynolds et al.&nbsp;2007</a>).</p>
+<p>The map is a grid of cells of a quarter of a degree: about 28 km from north to south and 22 km from east to west at the latitude of the Aegean. 345 cells make up the Aegean, about 210,000 km² with the land along its coasts: the 308 whose centre lies in the Aegean as the IHO draws it, from the Dardanelles to Crete and Rhodes, and 37 along its coasts whose centre falls on land but which lie closest to it. A grid this coarse cannot see small bays and harbours; it describes the open sea. The mean of the whole Aegean, on which most of this page rests, counts each cell by its area.</p>
+<p>The record runs from 1 January 1982 to 13 November 2026. NOAA’s ERDDAP server at CoastWatch, from which the page downloads it, lacks 1,196 of these days, 1,177 of them in 1992–1998; they come from the copy at NOAA’s Physical Sciences Laboratory, which gives the same temperatures for the days that both have.</p>
+<hr>
+</section>
+<section id="is-the-aegean-warmer-than-it-used-to-be" class="level2">
+<h2 class="anchored" data-anchor-id="is-the-aegean-warmer-than-it-used-to-be">2. Is the Aegean warmer than it used to be?</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre><code class="language-r">yearly&lt;-aggregate(list(temperature=aegean_mean[year&lt;=last_year]),list(year=year[year&lt;=last_year]),
+                  mean)
+fit&lt;-lm(temperature~year,yearly)
+per_decade&lt;-10*unname(coef(fit)[2])
+first_mean&lt;-mean(yearly$temperature[yearly$year%in%first_ten])
+last_mean&lt;-mean(yearly$temperature[yearly$year%in%last_ten])
+ranked&lt;-yearly[order(-yearly$temperature),]</code></pre></div></div>
+</details>
+</div>
+<p><strong>Yes: by 1.4 °C over the year as a whole.</strong> In 1982–1991 the surface of the Aegean averaged 18.7 °C; in 2016–2025, 20.1 °C. A straight line through the means of the years rises by 0.39 °C a decade, 1.7 °C from 1982 to 2025. The five warmest years were 2018, 2021, 2023, 2024 and 2025, and the warmest of all, 2024, averaged 20.6 °C.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre><code class="language-r">plot_ly(yearly,x=~year,y=~temperature,type="scatter",mode="lines+markers",name="Mean of the year",
+        line=list(color=gray,width=1.5),marker=list(color=gray,size=6),
+        hovertemplate="%{x}: %{y:.2f} °C&lt;extra&gt;&lt;/extra&gt;") %&gt;%
+  add_trace(x=yearly$year,y=fitted(fit),type="scatter",mode="lines",
+            name=paste0("Trend: ",signed(per_decade)," °C a decade"),
+            line=list(color=greek_red,width=3),hoverinfo="skip",inherit=FALSE) %&gt;%
+  chart("The surface of the Aegean, mean of each year, °C",
+        paste0(oisst_source,", ",min(years),"–",last_year,": the mean of the Aegean's cells, ",
+               "each by its area."),
+        "°C",legend=legend_top,margin=list(t=100,b=90))</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_AEGEAN_WARMING.html">Interactive chart: The surface of the Aegean, mean of each year, °C</a></p>
+</div>
+</div>
+<hr>
+</section>
+<section id="in-which-months-and-where" class="level2">
+<h2 class="anchored" data-anchor-id="in-which-months-and-where">3. In which months, and where?</h2>
+<section id="every-day-since-1982" class="level3">
+<h3 class="anchored" data-anchor-id="every-day-since-1982">Every day since 1982</h3>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre><code class="language-r">warmer_first&lt;-100*mean(anomaly[year%in%first_ten]&gt;0)
+warmer_last&lt;-100*mean(anomaly[year%in%last_ten]&gt;0)
+# the mean temperature of each month in the first and the last ten years
+monthly&lt;-aggregate(list(temperature=aegean_mean),list(year=year,month=month),mean)
+monthly&lt;-monthly[monthly$year&lt;=last_year,]
+month_mean&lt;-function(months,period) {
+  rows&lt;-months$year%in%period
+  result&lt;-tapply(months$temperature[rows],months$month[rows],mean)
+  return(result)
+}
+by_month&lt;-data.frame(month=month.name,first=month_mean(monthly,first_ten),
+                     last=month_mean(monthly,last_ten))
+by_month$change&lt;-by_month$last-by_month$first
+most_months&lt;-by_month$month[order(-by_month$change)][1:2]
+least_months&lt;-by_month$month[order(by_month$change)][1:2]
+# the seasons by the mean change of their months; the one that warmed most, and the next one too
+# when it warmed within 0.1 °C as much
+seasons&lt;-list(winter=c(12,1,2),spring=3:5,summer=6:8,autumn=9:11)
+season_change&lt;-sort(sapply(seasons,function(m) mean(by_month$change[m])),decreasing=TRUE)
+top_seasons&lt;-names(season_change)[c(TRUE,season_change[2]&gt;season_change[1]-0.1,FALSE,FALSE)]</code></pre></div></div>
+</details>
+</div>
+<p><strong>Every month, and the winter and the autumn most.</strong> Each row below is a year, each column a day, coloured by how much warmer (red) or cooler (blue) the Aegean was than the normal of that day. In 1982–1991, 29% of the days were warmer than normal; in 2016–2025, 94%.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre><code class="language-r"># a row for each year, a column for each day of a year of 365 days: 29 February is left out, or
+# the other years would show a gap there
+leap_day&lt;-day==60
+anomaly_table&lt;-matrix(NA_real_,length(years),365)
+anomaly_table[cbind(year[!leap_day]-min(years)+1,(day-(day&gt;60))[!leap_day])]&lt;-anomaly[!leap_day]
+common_year&lt;-as.Date("2023-01-01")+0:364 # the dates of the columns
+month_starts&lt;-as.Date(paste0("2023-",1:12,"-01"))
+plot_ly(x=common_year,y=years,z=anomaly_table,type="heatmap",zmin=-3,zmax=3,
+        colorscale=anomaly_colours,hoverongaps=FALSE,
+        colorbar=list(orientation="h",x=0,xanchor="left",y=-0.06,yanchor="top",len=0.6,
+                      thickness=12,ticksuffix=" °C",
+                      title=list(text="Against the normal of the day",side="top"))) %&gt;%
+  style(hovertemplate="%{x|%e %B} %{y}: %{z:+.1f} °C&lt;extra&gt;&lt;/extra&gt;") %&gt;%
+  chart("Every day since 1982: warmer or cooler than normal",
+        paste0(oisst_source,": the mean of the Aegean against the normal of the same day ",
+               "in 1982–2011; 29 February left out."),
+        x_axis=list(tickvals=month_starts+14,ticktext=month.abb,showgrid=FALSE),
+        y_axis=list(dtick=5,showgrid=FALSE),margin=list(t=60,b=150),note_y=-0.2)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_AEGEAN_WARMING.html">Interactive chart: Every day since 1982: warmer or cooler than normal</a></p>
+</div>
+</div>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre><code class="language-r">knitr::kable(data.frame(by_month$month,one(by_month$first),one(by_month$last),
+                        signed(by_month$change)),
+             col.names=c("Month",paste0(min(first_ten),"–",max(first_ten)," (°C)"),
+                         paste0(min(last_ten),"–",last_year," (°C)"),"Change (°C)"),
+             align="lrrr")</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<thead>
+<tr class="header">
+<th style="text-align: left;">Month</th>
+<th style="text-align: right;">1982–1991 (°C)</th>
+<th style="text-align: right;">2016–2025 (°C)</th>
+<th style="text-align: right;">Change (°C)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">January</td>
+<td style="text-align: right;">15.0</td>
+<td style="text-align: right;">16.5</td>
+<td style="text-align: right;">+1.5</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">February</td>
+<td style="text-align: right;">14.5</td>
+<td style="text-align: right;">15.8</td>
+<td style="text-align: right;">+1.3</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">March</td>
+<td style="text-align: right;">14.5</td>
+<td style="text-align: right;">15.8</td>
+<td style="text-align: right;">+1.3</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">April</td>
+<td style="text-align: right;">15.8</td>
+<td style="text-align: right;">16.7</td>
+<td style="text-align: right;">+0.9</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">May</td>
+<td style="text-align: right;">18.2</td>
+<td style="text-align: right;">19.0</td>
+<td style="text-align: right;">+0.8</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">June</td>
+<td style="text-align: right;">21.5</td>
+<td style="text-align: right;">22.5</td>
+<td style="text-align: right;">+1.1</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">July</td>
+<td style="text-align: right;">23.3</td>
+<td style="text-align: right;">24.8</td>
+<td style="text-align: right;">+1.4</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">August</td>
+<td style="text-align: right;">23.8</td>
+<td style="text-align: right;">25.4</td>
+<td style="text-align: right;">+1.5</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">September</td>
+<td style="text-align: right;">23.0</td>
+<td style="text-align: right;">24.4</td>
+<td style="text-align: right;">+1.4</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">October</td>
+<td style="text-align: right;">20.7</td>
+<td style="text-align: right;">22.1</td>
+<td style="text-align: right;">+1.4</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">November</td>
+<td style="text-align: right;">18.0</td>
+<td style="text-align: right;">19.8</td>
+<td style="text-align: right;">+1.9</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">December</td>
+<td style="text-align: right;">16.1</td>
+<td style="text-align: right;">17.9</td>
+<td style="text-align: right;">+1.8</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<p>The mean temperature of every month rose: most in November and December, by 1.9 °C, and least in May and April, by 0.8 °C. So the warm season is longer, as the next question shows.</p>
+</section>
+<section id="where-it-warms-fastest" class="level3">
+<h3 class="anchored" data-anchor-id="where-it-warms-fastest">Where it warms fastest</h3>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre><code class="language-r"># the trend of every cell: a straight line through the means of its years, °C a decade
+trend_years&lt;-min(years):last_year
+cell_years&lt;-sapply(trend_years,function(y) rowMeans(sea[,year==y]))
+cell_trend&lt;-10*apply(cell_years,1,function(v) cov(trend_years,v)/var(trend_years))
+# where a group of cells lies, seen from the middle of the Aegean: "north-west" and so on
+direction&lt;-function(rows) {
+  north&lt;-mean(cells$lat[aegean][rows])-mean(cells$lat[aegean])
+  east&lt;-(mean(cells$lon[aegean][rows])-mean(cells$lon[aegean]))*cos(38*pi/180)
+  angle&lt;-atan2(north,east)*180/pi
+  compass&lt;-c("east","north-east","north","north-west","west","south-west","south","south-east")
+  result&lt;-compass[round(((angle+360)%%360)/45)%%8+1]
+  return(result)
+}
+# the tenth of the cells that warmed fastest, and the tenth that warmed slowest
+fastest&lt;-which(cell_trend&gt;=quantile(cell_trend,0.9))
+slowest&lt;-which(cell_trend&lt;=quantile(cell_trend,0.1))</code></pre></div></div>
+</details>
+</div>
+<p><strong>Everywhere, by 0.27 to 0.48 °C a decade</strong>: fastest in the north-west of the Aegean, slowest in the north. Each cell of the grid below is coloured by a straight line through the means of its years.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre><code class="language-r">hover&lt;-paste0(one(cells$lat[aegean]),"°N ",one(cells$lon[aegean]),"°E: ",signed(cell_trend),
+              " °C a decade")
+low&lt;-floor(10*min(cell_trend))/10
+high&lt;-ceiling(10*max(cell_trend))/10
+plot_ly() %&gt;%
+  sea_map(cell_trend,hover,zmin=low,zmax=high,colorscale="YlOrRd",reversescale=TRUE,
+          colorbar=list(title=list(text="°C a&lt;br&gt;decade"),thickness=12,len=0.6)) %&gt;%
+  chart(paste0("Warming of the surface, ",min(trend_years),"–",last_year),
+        paste0(oisst_source,": a straight line through the means of the years of each cell; ",
+               "land: GISCO © EuroGeographics."),
+        x_axis=map_axes()$x,y_axis=map_axes()$y,plot_bgcolor=other_sea,
+        margin=list(t=60,b=50,l=10,r=10),note_y=-0.02)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_AEGEAN_WARMING.html">Interactive chart: Warming of the surface, 1982–2025</a></p>
+</div>
+</div>
+<hr>
+</section>
+</section>
+<section id="is-the-aegean-turning-tropical" class="level2">
+<h2 class="anchored" data-anchor-id="is-the-aegean-turning-tropical">4. Is the Aegean turning tropical?</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre><code class="language-r"># the temperature that, NOAA says, hurricanes need in the top 50 metres of the sea
+tropical&lt;-26.5
+# the mean of each day of the year in the first and the last ten years, on the dates of a leap year
+calendar&lt;-as.Date("2024-01-01")+0:365
+season_first&lt;-tapply(aegean_mean[year%in%first_ten],day[year%in%first_ten],mean)
+season_last&lt;-tapply(aegean_mean[year%in%last_ten],day[year%in%last_ten],mean)
+# the share of the Aegean (by area) whose surface reached 26.5 °C on at least one day of a year
+reached&lt;-sapply(min(years):last_year,function(y) {
+  cells_reached&lt;-apply(sea[,year==y]&gt;=tropical,1,any)
+  return(100*sum(weights[cells_reached])/sum(weights))
+})
+names(reached)&lt;-min(years):last_year
+# the days of each year on which the mean of the whole Aegean reached 26.5 °C
+tropical_days&lt;-tapply(aegean_mean&gt;=tropical,year,sum)
+tropical_first&lt;-mean(tropical_days[as.character(first_ten)])
+tropical_last&lt;-mean(tropical_days[as.character(last_ten)])
+warmest_day&lt;-which.max(aegean_mean)
+# the share of the Aegean (by area) whose August averaged 26.5 °C or more
+august_first&lt;-rowMeans(sea[,month==8&amp;year%in%first_ten])
+august_last&lt;-rowMeans(sea[,month==8&amp;year%in%last_ten])
+share_first&lt;-100*sum(weights[august_first&gt;=tropical])/sum(weights)
+share_last&lt;-100*sum(weights[august_last&gt;=tropical])/sum(weights)
+coldest&lt;-which.min(by_month$last)</code></pre></div></div>
+</details>
+</div>
+<p><strong>Not yet, but its summers are getting closer.</strong> No single temperature makes a sea tropical, but one number is often used: hurricanes need “water at least 26.5 degrees Celsius over a depth of 50 meters” (<a href="https://oceanservice.noaa.gov/facts/how-hurricanes-form.html">NOAA</a>). This record sees only the surface, which in summer is warmer than the water below it, so it can only say how often the surface of the Aegean is that warm.</p>
+<p>More and more often. In an average year of 1982–1991, the surface reached 26.5 °C, on at least one day, in 7% of the Aegean; in 2016–2025, in 61%. The mean of the whole Aegean never reached 26.5 °C in 1982–1991; in 2016–2025 it did on 4.3 days a year. Its warmest day of all was 16 August 2015, at 27.3 °C.</p>
+<p>The chart shows the average of each day of the year in the two periods: even the average day of 2016–2025 peaks at 25.7 °C, below 26.5.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre><code class="language-r">season&lt;-data.frame(date=calendar,first=as.numeric(season_first),last=as.numeric(season_last))
+plot_ly(season,x=~date,y=~first,type="scatter",mode="lines",
+        name=paste0(min(first_ten),"–",max(first_ten)),line=list(color=blue,width=2.5),
+        hovertemplate=paste0(min(first_ten),"–",max(first_ten),
+                             ", %{x|%e %B}: %{y:.1f} °C&lt;extra&gt;&lt;/extra&gt;")) %&gt;%
+  add_trace(y=~last,name=paste0(min(last_ten),"–",last_year),line=list(color=greek_red,width=2.5),
+            hovertemplate=paste0(min(last_ten),"–",last_year,
+                                 ", %{x|%e %B}: %{y:.1f} °C&lt;extra&gt;&lt;/extra&gt;")) %&gt;%
+  chart("The year of the Aegean: the average of each day, °C",
+        paste0(oisst_source,": the mean of the Aegean's cells. The dotted line: 26.5 °C."),
+        "°C",x_axis=list(tickformat="%b",dtick="M1",showgrid=FALSE),
+        y_axis=list(range=c(floor(min(season_first)),max(tropical,max(season_last))+0.7)),
+        shapes=list(list(type="line",xref="paper",x0=0,x1=1,y0=tropical,y1=tropical,
+                         line=list(color=dark_gray,width=1,dash="dot"))),
+        annotations=list(list(text="26.5 °C",xref="paper",x=0,y=tropical,xanchor="left",
+                              yanchor="bottom",showarrow=FALSE,
+                              font=list(size=11,color=dark_gray))),
+        legend=legend_top,margin=list(t=100,b=90))</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_AEGEAN_WARMING.html">Interactive chart: The year of the Aegean: the average of each day, °C</a></p>
+</div>
+</div>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre><code class="language-r"># the first and the last day of the year on which the average day of a period was at least as warm
+# as a temperature, as dates of a leap year; NA if it never was
+season_span&lt;-function(season,temperature) {
+  above&lt;-which(season&gt;=temperature)
+  result&lt;-if(length(above)==0) as.Date(c(NA,NA)) else calendar[range(above)]
+  return(result)
+}
+span_text&lt;-function(span) {
+  result&lt;-if(is.na(span[1])) "never" else
+    paste0(trimws(format(span[1],"%e %B"))," to ",trimws(format(span[2],"%e %B"))," (",
+           as.integer(diff(span))+1," days)")
+  return(result)
+}
+warm_levels&lt;-c(20,22,24)
+spans_first&lt;-lapply(warm_levels,function(level) season_span(season_first,level))
+spans_last&lt;-lapply(warm_levels,function(level) season_span(season_last,level))
+knitr::kable(data.frame(paste(warm_levels,"°C or more"),sapply(spans_first,span_text),
+                        sapply(spans_last,span_text)),
+             col.names=c("The average day",paste0(min(first_ten),"–",max(first_ten)),
+                         paste0(min(last_ten),"–",last_year)),align="lll")</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<colgroup>
+<col style="width: 19%">
+<col style="width: 39%">
+<col style="width: 40%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">The average day</th>
+<th style="text-align: left;">1982–1991</th>
+<th style="text-align: left;">2016–2025</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">20 °C or more</td>
+<td style="text-align: left;">4 June to 23 October (142 days)</td>
+<td style="text-align: left;">28 May to 12 November (169 days)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">22 °C or more</td>
+<td style="text-align: left;">21 June to 2 October (104 days)</td>
+<td style="text-align: left;">11 June to 16 October (128 days)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">24 °C or more</td>
+<td style="text-align: left;">13 August to 14 August (2 days)</td>
+<td style="text-align: left;">1 July to 20 September (82 days)</td>
+</tr>
+</tbody>
+</table>
+</div>
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre><code class="language-r"># how many days earlier the average day now reaches 22 °C, and how many days later it falls below
+earlier&lt;-as.integer(spans_first[[2]][1]-spans_last[[2]][1])
+later&lt;-as.integer(spans_last[[2]][2]-spans_first[[2]][2])</code></pre></div></div>
+</details>
+</div>
+<p><strong>The warm season is longer</strong>, more at its end than at its start. In 2016–2025 the surface of an average day reached 22 °C on 11 June, 10 days earlier than in 1982–1991, and stayed there until 16 October, 14 days later. 24 °C, which the average day of 1982–1991 reached for 2 days, now lasts 82 days.</p>
+<p>The maps show where. In August of 1982–1991, none of the Aegean averaged 26.5 °C or more; in 2016–2025, 14%.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre><code class="language-r"># steps of one degree, the same on both maps, from x.5 to x.5 °C so that 26.5 °C is a step
+low&lt;-floor(min(august_first,august_last)-0.5)+0.5
+high&lt;-ceiling(max(august_first,august_last)-0.5)+0.5
+steps&lt;-colorRampPalette(c("#fff5eb","#fdd0a2","#fd8d3c","#d94801","#7f2704"))(high-low)
+step_scale&lt;-do.call(c,lapply(seq_along(steps),function(i) list(list((i-1)/length(steps),steps[i]),
+                                                               list(i/length(steps),steps[i]))))
+hover_first&lt;-paste0(one(cells$lat[aegean]),"°N ",one(cells$lon[aegean]),"°E: ",
+                    one(august_first)," °C")
+hover_last&lt;-paste0(one(cells$lat[aegean]),"°N ",one(cells$lon[aegean]),"°E: ",one(august_last),
+                   " °C")
+left&lt;-map_axes(c(0,0.49))
+right&lt;-map_axes(c(0.51,1),"x2","y2")
+plot_ly() %&gt;%
+  sea_map(august_first,hover_first,coloraxis="coloraxis") %&gt;%
+  sea_map(august_last,hover_last,"x2","y2",coloraxis="coloraxis") %&gt;%
+  chart("The Aegean in August, average of each cell",
+        paste0(oisst_source,"; land: GISCO © EuroGeographics."),
+        x_axis=left$x,y_axis=left$y,xaxis2=right$x,yaxis2=right$y,
+        coloraxis=list(colorscale=step_scale,cmin=low,cmax=high,
+                       colorbar=list(title=list(text="°C"),thickness=12,len=0.6,
+                                     tickvals=seq(low,high,by=1))),
+        annotations=list(list(text=paste0(min(first_ten),"–",max(first_ten)),x=0.245,y=1,
+                              xref="paper",yref="paper",yanchor="bottom",showarrow=FALSE),
+                         list(text=paste0(min(last_ten),"–",last_year),x=0.755,y=1,
+                              xref="paper",yref="paper",yanchor="bottom",showarrow=FALSE)),
+        plot_bgcolor=other_sea,margin=list(t=80,b=40,l=10,r=10),note_y=-0.02)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_AEGEAN_WARMING.html">Interactive chart: The Aegean in August, average of each cell</a></p>
+</div>
+</div>
+<p>But the Aegean is far from tropical in winter. In March, its coldest month, it averaged 15.8 °C in 2016–2025, 1.3 °C more than in 1982–1991.</p>
+<hr>
+</section>
+<section id="are-marine-heatwaves-more-common" class="level2">
+<h2 class="anchored" data-anchor-id="are-marine-heatwaves-more-common">5. Are marine heatwaves more common?</h2>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre><code class="language-r"># the days of each category of heatwave in each year, in the average cell of the Aegean (by area)
+heatwave_year&lt;-sapply(years,function(y) {
+  in_year&lt;-category[,year==y,drop=FALSE]
+  return(sapply(1:4,function(k) sum(weights*rowSums(in_year==k))/sum(weights)))
+})
+dimnames(heatwave_year)&lt;-list(names(category_colours),years)
+heatwave_total&lt;-colSums(heatwave_year)
+heatwave_first&lt;-mean(heatwave_total[as.character(first_ten)])
+heatwave_last&lt;-mean(heatwave_total[as.character(last_ten)])
+record&lt;-years[which.max(heatwave_total)]
+# the share of those days that were strong or worse
+stronger&lt;-function(period) {
+  columns&lt;-as.character(period)
+  result&lt;-100*sum(heatwave_year[2:4,columns])/sum(heatwave_year[,columns])
+  return(result)
+}</code></pre></div></div>
+</details>
+</div>
+<p><strong>Much more common.</strong> In 1982–1991, an average place in the Aegean spent 6.6 days a year in a marine heatwave; in 2016–2025, 153 days. The most were in 2024: 269 days. 22% of the heatwave days of 2016–2025 were strong or worse, against 6% in 1982–1991.</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre><code class="language-r">p&lt;-plot_ly()
+for(k in 1:4) {
+  p&lt;-p %&gt;%
+    add_trace(x=years,y=heatwave_year[k,],type="bar",name=names(category_colours)[k],
+              marker=list(color=category_colours[k]),
+              hovertemplate=paste0("%{x}: %{y:.0f} days ",tolower(names(category_colours)[k]),
+                                   "&lt;extra&gt;&lt;/extra&gt;"))
+}
+p %&gt;%
+  chart("Days of marine heatwave, by category",
+        paste0(oisst_source,": the days of each category in the cells of the Aegean, averaged by ",
+               "area.&lt;br&gt;",max(years)," up to ",date_text(last_day),"."),
+        "days a year",barmode="stack",bargap=0.15,legend=c(legend_top,list(traceorder="normal")),
+        margin=list(t=100,b=100))</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_AEGEAN_WARMING.html">Interactive chart: Days of marine heatwave, by category</a></p>
+</div>
+</div>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb20"><pre><code class="language-r"># the heatwaves of the Aegean as a whole: their first and last days, length and peak
+runs&lt;-rle(mean_heatwave)
+ends&lt;-cumsum(runs$lengths)[runs$values]
+starts&lt;-ends-runs$lengths[runs$values]+1
+events&lt;-data.frame(start=dates[starts],end=dates[ends],days=ends-starts+1)
+events$peak&lt;-sapply(seq_along(starts),function(i) max(anomaly[starts[i]:ends[i]]))
+longest&lt;-events[order(-events$days),][1:5,]
+# whether each of them took in a winter month
+in_winter&lt;-sapply(1:5,function(i) {
+  months&lt;-format(seq(longest$start[i],longest$end[i],by="day"),"%m")
+  return(any(months%in%c("12","01","02")))
+})
+knitr::kable(data.frame(paste(date_text(longest$start),"–",date_text(longest$end)),longest$days,
+                        paste0("+",one(longest$peak)," °C")),
+             col.names=c("Heatwave of the whole Aegean","Days","Warmest day against the normal"),
+             align="lrr",row.names=FALSE)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<colgroup>
+<col style="width: 47%">
+<col style="width: 7%">
+<col style="width: 44%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Heatwave of the whole Aegean</th>
+<th style="text-align: right;">Days</th>
+<th style="text-align: right;">Warmest day against the normal</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">28 August 2020 – 13 April 2021</td>
+<td style="text-align: right;">229</td>
+<td style="text-align: right;">+2.5 °C</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6 October 2023 – 30 April 2024</td>
+<td style="text-align: right;">208</td>
+<td style="text-align: right;">+2.9 °C</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">23 October 2025 – 12 April 2026</td>
+<td style="text-align: right;">172</td>
+<td style="text-align: right;">+2.4 °C</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">13 November 2024 – 7 April 2025</td>
+<td style="text-align: right;">146</td>
+<td style="text-align: right;">+1.8 °C</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">10 December 2022 – 13 April 2023</td>
+<td style="text-align: right;">125</td>
+<td style="text-align: right;">+2.0 °C</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<p>The whole Aegean, the mean of all its cells, went through 5 heatwaves in 1982–1991 and 53 in 2016–2025. The longest lasted 229 days, from 28 August 2020 to 13 April 2021; all five of the longest took in a winter, the season that warmed most. The year with most heatwave days, 2024:</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb21"><pre><code class="language-r">in_record&lt;-year==record
+flame&lt;-data.frame(date=dates[in_record],temperature=aegean_mean[in_record],
+                  normal=mean_normal[in_record],threshold=mean_threshold[in_record],
+                  heatwave=mean_heatwave[in_record])
+flame$top&lt;-ifelse(flame$heatwave,pmax(flame$temperature,flame$threshold),flame$threshold)
+# the heatwaves fill the space between the threshold and the temperature; the legend lists the
+# lines first
+plot_ly(flame,x=~date) %&gt;%
+  add_trace(y=~threshold,type="scatter",mode="lines",name="Threshold (90%)",legendrank=3,
+            line=list(color=category_colours[["Strong"]],width=1.5,dash="dot"),
+            hoverinfo="skip") %&gt;%
+  add_trace(y=~top,type="scatter",mode="lines",fill="tonexty",fillcolor="rgba(255,105,0,0.55)",
+            line=list(width=0),name="Heatwave",legendrank=4,hoverinfo="skip") %&gt;%
+  add_trace(y=~normal,type="scatter",mode="lines",name="Normal (1982–2011)",legendrank=2,
+            line=list(color=blue,width=1.5),hoverinfo="skip") %&gt;%
+  add_trace(y=~temperature,type="scatter",mode="lines",name=paste("Temperature in",record),
+            legendrank=1,line=list(color="black",width=1.5),
+            hovertemplate="%{x|%e %B}: %{y:.1f} °C&lt;extra&gt;&lt;/extra&gt;") %&gt;%
+  chart(paste0("The Aegean in ",record,", °C"),
+        paste0(oisst_source,": the mean of the Aegean's cells; normal and threshold of each day ",
+               "from 1982–2011."),
+        "°C",x_axis=list(tickformat="%b",dtick="M1",showgrid=FALSE),
+        legend=c(legend_top,list(traceorder="normal")),margin=list(t=100,b=90))</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_AEGEAN_WARMING.html">Interactive chart: The Aegean in 2024, °C</a></p>
+</div>
+</div>
+<p><strong>Why against 1982–2011?</strong> The heatwaves here are measured against a fixed past, the first thirty years of the record, so the warming itself makes the sea cross the threshold more often. A normal that moved with the sea would count fewer heatwave days in the recent years, and would pick out only the weeks that are unusual even for a warmer Aegean. The two answer different questions: the fixed past says how much more often the life of the sea meets water warmer than it used to, the moving one how often the sea surprises us now.</p>
+<hr>
+</section>
+<section id="so-what-does-it-mean" class="level2">
+<h2 class="anchored" data-anchor-id="so-what-does-it-mean">So, what does it mean?</h2>
+<p><strong>The Aegean is warmer, in every month and everywhere, and most of all in winter and autumn.</strong> Comparing 1982–1991 with 2016–2025:</p>
+<div class="cell">
+<details open="" class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb22"><pre><code class="language-r">august&lt;-which(by_month$month=="August")
+measures&lt;-rbind(c("Mean of the year (°C)",one(first_mean),one(last_mean)),
+                c("Mean of August (°C)",one(by_month$first[august]),one(by_month$last[august])),
+                c(paste0("Mean of ",by_month$month[coldest]," (°C)"),one(by_month$first[coldest]),
+                  one(by_month$last[coldest])),
+                c("Days warmer than normal (%)",round(warmer_first),round(warmer_last)),
+                c("Days at 26.5 °C or more, a year",one(tropical_first),one(tropical_last)),
+                c("Days of marine heatwave, a year",one(heatwave_first),one(heatwave_last)))
+knitr::kable(as.data.frame(measures),
+             col.names=c("Measure",paste0(min(first_ten),"–",max(first_ten)),
+                         paste0(min(last_ten),"–",last_year)),align="lrr",row.names=FALSE)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<thead>
+<tr class="header">
+<th style="text-align: left;">Measure</th>
+<th style="text-align: right;">1982–1991</th>
+<th style="text-align: right;">2016–2025</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Mean of the year (°C)</td>
+<td style="text-align: right;">18.7</td>
+<td style="text-align: right;">20.1</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Mean of August (°C)</td>
+<td style="text-align: right;">23.8</td>
+<td style="text-align: right;">25.4</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Mean of March (°C)</td>
+<td style="text-align: right;">14.5</td>
+<td style="text-align: right;">15.8</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Days warmer than normal (%)</td>
+<td style="text-align: right;">29</td>
+<td style="text-align: right;">94</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Days at 26.5 °C or more, a year</td>
+<td style="text-align: right;">0.0</td>
+<td style="text-align: right;">4.3</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Days of marine heatwave, a year</td>
+<td style="text-align: right;">6.6</td>
+<td style="text-align: right;">153.3</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<ol type="1">
+<li><strong>The sea is warmer</strong>: 1.4 °C over the year, 0.39 °C a decade.</li>
+<li><strong>Winter and autumn warmed most</strong>: November and December by 1.9 °C, May and April by 0.8 °C.</li>
+<li><strong>The warm season is longer</strong>: on an average day the surface is at 22 °C or more from 11 June to 16 October, against 21 June to 2 October in 1982–1991.</li>
+<li><strong>It warmed everywhere</strong>: every cell of the grid, by 0.27 to 0.48 °C a decade.</li>
+<li><strong>Its summers come closer to the tropics, its winters do not</strong>: the surface of 61% of the Aegean reaches 26.5 °C on at least one day a year, but March still averages 15.8 °C.</li>
+<li><strong>Marine heatwaves have become common</strong>: 153 days a year, 42% of the year, instead of 6.6.</li>
+</ol>
+<p><strong>What this does not show.</strong> The record starts in 1981, when the satellites did, so it cannot say how warm the Aegean was before. It measures the surface only, not the water below, where most sea life lives. Its cells of a quarter of a degree cannot see small bays and harbours. And the mean of a sea hides its corners: a bay can be much warmer than the open sea around it.</p>
+<p>For the air over Athens, see <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_ATHENS_HEAT.html">Athens Is Getting Hotter</a>; for the sea level, <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SEA_LEVEL.html">Is the Sea Rising at Piraeus?</a>; and for the world as a whole, the <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_CLIMATE_HIGHCHARTER.html">NASA GISS Global Temperature Anomaly</a>.</p>
+<hr>
+</section>
+<section id="sources" class="level2">
+<h2 class="anchored" data-anchor-id="sources">Sources</h2>
+<ul>
+<li>Huang, B., C. Liu, V. Banzon, E. Freeman, G. Graham, B. Hankins, T. Smith and H.-M. Zhang (2021), <a href="https://doi.org/10.1175/JCLI-D-20-0166.1">Improvements of the Daily Optimum Interpolation Sea Surface Temperature (DOISST) Version 2.1</a>, <em>Journal of Climate</em> 34, 2923–2939.</li>
+<li>Huang, B., C. Liu, V.F. Banzon, E. Freeman, G. Graham, B. Hankins, T.M. Smith and H.-M. Zhang (2020), <a href="https://doi.org/10.25921/RE9P-PT57">NOAA 0.25-degree Daily Optimum Interpolation Sea Surface Temperature (OISST), Version 2.1</a>, NOAA National Centers for Environmental Information, accessed 29 November 2026: from NOAA’s <a href="https://coastwatch.pfeg.noaa.gov/erddap/griddap/ncdcOisst21Agg_LonPM180.html">ERDDAP server at CoastWatch</a>, and the days it lacks from the <a href="https://psl.noaa.gov/data/gridded/data.noaa.oisst.v2.highres.html">NOAA Physical Sciences Laboratory</a> (NOAA OI SST V2 High Resolution Dataset data provided by the NOAA PSL, Boulder, Colorado, USA, from their website at <a href="https://psl.noaa.gov">https://psl.noaa.gov</a>).</li>
+<li>Reynolds, R.W., T.M. Smith, C. Liu, D.B. Chelton, K.S. Casey and M.G. Schlax (2007), <a href="https://doi.org/10.1175/2007JCLI1824.1">Daily high-resolution-blended analyses for sea surface temperature</a>, <em>Journal of Climate</em> 20, 5473–5496.</li>
+<li>Hobday, A.J. and others (2016), <a href="https://doi.org/10.1016/j.pocean.2015.12.014">A hierarchical approach to defining marine heatwaves</a>, <em>Progress in Oceanography</em> 141, 227–238.</li>
+<li>Hobday, A.J. and others (2018), <a href="https://doi.org/10.5670/oceanog.2018.205">Categorizing and naming marine heatwaves</a>, <em>Oceanography</em> 31(2), 162–173.</li>
+<li>Schlegel, R.W. and A.J. Smit (2018), <a href="https://doi.org/10.21105/joss.00821">heatwaveR: A central algorithm for the detection of heatwaves and cold-spells</a>, <em>Journal of Open Source Software</em> 3(27), 821: the R package whose results the code of this page reproduces.</li>
+<li>Flanders Marine Institute (2018), <a href="https://doi.org/10.14284/323">IHO Sea Areas, version 3</a>, from <a href="https://www.marineregions.org/">Marine Regions</a>.</li>
+<li>NOAA National Ocean Service, <a href="https://oceanservice.noaa.gov/facts/how-hurricanes-form.html">How do hurricanes form?</a></li>
+<li>GISCO (European Commission), <a href="https://ec.europa.eu/eurostat/web/gisco/geodata/statistical-units/territorial-units-statistics">NUTS regions</a> of 2024, © EuroGeographics for the administrative boundaries.</li>
+</ul>
+<hr>
+<p><em>Rendered with R 4.6.2 · plotly · ncdf4 · sf</em></p>
+<!-- -->
+</section>
+<p>This post first appeared on <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_AEGEAN_WARMING.html">Illustrations in R</a>, with its interactive charts and the full R code.</p>]]></content:encoded>
+    </item>
     <item>
       <title>The Crowded Sky: Every Working Satellite Around the Earth</title>
       <link>https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SATELLITES.html</link>
@@ -5114,1028 +6131,6 @@ measured&lt;-tapply(!is.na(events$maxWaterHeight),half,mean)*100</code></pre></d
 <!-- -->
 </section>
 <p>This post first appeared on <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TSUNAMIS.html">Illustrations in R</a>, with its interactive charts and the full R code.</p>]]></content:encoded>
-    </item>
-    <item>
-      <title>Where Tornadoes Strike: The United States, Canada and What Cannot Be Compared</title>
-      <link>https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html</link>
-      <guid isPermaLink="true">https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html</guid>
-      <pubDate>Thu, 26 Nov 2026 15:02:07 +0200</pubDate>
-      <category>R</category>
-      <category>Illustrations in R</category>
-      <description>Where tornadoes happen: the United States state by state since 1950, how Canada’s count compares, when they strike, how strong and how deadly they are, the worst events, and whether there are more of them.</description>
-      <content:encoded><![CDATA[<p><em>Where tornadoes happen: the United States state by state since 1950, how Canada’s count compares, when they strike, how strong and how deadly they are, the worst events, and whether there are more of them.</em></p>
-<p><img src="https://sedzinfo.github.io/vignettes/illustration/social-card.png" alt="Illustrations in R" width="1200" height="630"></p>
-<section id="what-is-this" class="level2">
-<h2 class="anchored" data-anchor-id="what-is-this">What is this?</h2>
-<p>A tornado is a narrow, violently rotating column of air that reaches from a storm cloud to the ground. People think of the American Plains, and the United States does report more tornadoes than any other country we can count. But there is no single open database of the world’s tornadoes, so this story does what the data allow: it counts the United States closely, sets Canada beside it, and says plainly what cannot be compared. It asks five questions:</p>
-<ol type="1">
-<li><strong>Where do tornadoes happen?</strong></li>
-<li><strong>When do they strike?</strong></li>
-<li><strong>How strong and how deadly are they?</strong></li>
-<li><strong>Which were the worst?</strong></li>
-<li><strong>Are there more of them than there used to be?</strong></li>
-</ol>
-<p>This is one of a series on natural disasters: see the <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_NATURAL_DISASTERS.html">overview</a> and <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_FLOODS.html">Floods</a>.</p>
-<p>The data come from two places, downloaded when the page is rendered:</p>
-<ul>
-<li><strong>The United States</strong>: the tornado database of the National Oceanic and Atmospheric Administration’s <strong>Storm Prediction Center</strong> (SPC), one row for each tornado since 1950, with its date and time, the state, the start and end points, the length and width of its path, the rating, and the people injured and killed (<a href="https://www.spc.noaa.gov/wcm/#data">SPC severe weather database</a>). It is made of the reports that the National Weather Service’s offices send in (<a href="https://www.spc.noaa.gov/wcm/data/SPC_severe_database_description.pdf">format description</a>). The file used here is the one with single tracks: a tornado that crosses a state line is one row, in the state where it touched down.</li>
-<li><strong>Canada</strong>: the event summaries of the <strong>Northern Tornadoes Project</strong>, founded at Western University in 2017, which investigates tornadoes by ground, drone, aerial and satellite surveys (<a href="https://www.uwo.ca/ntp/">Northern Tornadoes Project</a>).</li>
-</ul>
-<p><strong>The rating of a tornado</strong> is not a measurement of its wind. Since February 2007 the National Weather Service rates a tornado on the <strong>Enhanced Fujita scale</strong>, from EF0 to EF5, from the damage that it leaves: an EF0 is estimated at 65 to 85 miles per hour (the gust of three seconds), an EF1 at 86 to 110, an EF2 at 111 to 135, an EF3 at 136 to 165, an EF4 at 166 to 200 and an EF5 at more than 200 (<a href="https://www.weather.gov/oun/efscale">National Weather Service</a>). Before 2007 the original <strong>Fujita scale</strong> (F0 to F5) was used, in the same way. This page writes EF0 to EF5 for both. A tornado is rated by what it destroys, so one that crosses empty land can get a low rating whatever its wind.</p>
-<p><strong>Europe is missing, on purpose.</strong> The European Severe Weather Database, kept by the European Severe Storms Laboratory, lets a guest browse only recent events; the full data need a request for restricted access (<a href="https://eswd.eu/">ESWD</a>). A study of its reports from 1950 to 2015 finds that tornadoes do occur in Europe, with injuries, deaths and damage, “although their reported frequencies and intensities are lower compared with the United States” (<a href="https://doi.org/10.1175/bams-d-16-0171.1">Antonescu et al.&nbsp;2017</a>). That is all this page can say about Europe from what it has read.</p>
-<hr>
-</section>
-<section id="packages" class="level2">
-<h2 class="anchored" data-anchor-id="packages">Packages</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre><code class="language-r"># install.packages(c("plotly", "jsonlite"))
-library(plotly)</code></pre></div></div>
-</details>
-</div>
-</section>
-<section id="the-data" class="level2">
-<h2 class="anchored" data-anchor-id="the-data">The data</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre><code class="language-r"># the SPC file of single tornado tracks since 1950, named after the last year it holds: try the
-# latest years first
-this_year&lt;-as.integer(format(Sys.Date(),"%Y"))
-tor&lt;-NULL
-for(y in this_year:2020) {
-  tor&lt;-tryCatch(read.csv(paste0("https://www.spc.noaa.gov/wcm/data/1950-",y,
-                                "_actual_tornadoes.csv")),
-                error=function(e) NULL)
-  if(!is.null(tor))
-    break
-}
-# the Northern Tornadoes Project's event summaries (Canada), a thousand rows at a time
-ntp_url&lt;-paste0("https://services.arcgis.com/rGKxabTU9mcXMw7k/arcgis/rest/services/",
-                "NTP_Event_Summaries_stakeholder/FeatureServer/0/query")
-ntp&lt;-do.call(rbind,lapply(seq(0,9000,by=1000),function(offset) {
-  r&lt;-jsonlite::fromJSON(paste0(ntp_url,"?where=1%3D1&amp;outFields=Year,event_type,province",
-                               "&amp;returnGeometry=false&amp;resultOffset=",offset,
-                               "&amp;resultRecordCount=1000&amp;f=json"))
-  if(length(r$features)==0) NULL else r$features$attributes
-}))</code></pre></div></div>
-</details>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre><code class="language-r">first_year&lt;-min(tor$yr)
-last_year&lt;-max(tor$yr)
-first_ten&lt;-first_year:(first_year+9)
-last_ten&lt;-(last_year-9):last_year
-# the rating: -9 means that the tornado has no rating
-ratings&lt;-c("EF0","EF1","EF2","EF3","EF4","EF5")
-tor$rating&lt;-factor(ifelse(tor$mag&lt;0,"Unrated",ratings[pmax(tor$mag,0)+1]),
-                   levels=c("Unrated",ratings))
-n_unrated&lt;-sum(tor$mag&lt;0)
-state_name&lt;-function(s) {
-  result&lt;-ifelse(s%in%state.abb,state.name[match(s,state.abb)],s)
-  return(result)
-}
-# the states: 50 states, with their area (the R datasets) and the census division they are in
-areas&lt;-data.frame(st=state.abb,
-                  state=state.name,
-                  km2=state.area*2.589988,
-                  division=as.character(state.division))
-tor_states&lt;-tor[tor$st%in%areas$st,]
-# the time of day: the SPC puts all times, but a few, on central standard time (3 in the column tz);
-# the sun's time at the place is the clock in Greenwich (central standard time plus six hours) plus
-# one hour for every 15 degrees of longitude
-hms&lt;-do.call(rbind,strsplit(tor$time,":"))
-tor$clock&lt;-as.numeric(hms[,1])+as.numeric(hms[,2])/60
-tor$sun_hour&lt;-floor((tor$clock+6+tor$slon/15)%%24)
-timed&lt;-tor[tor$tz==3&amp;tor$slon!=0,]
-n_other_clock&lt;-sum(tor$tz!=3)</code></pre></div></div>
-</details>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre><code class="language-r">red&lt;-"#d62728"
-gray&lt;-"#bdbdbd"
-dark_gray&lt;-"#6b6b6b" # also the colour of the notes
-blue&lt;-"#2171b5"
-# one hue, from light to dark, for amounts: the maps and the calendar
-blues&lt;-c("#eff3ff","#c6dbef","#9ecae1","#6baed6","#4292c6","#2171b5","#084594")
-# one hue for the ratings, from EF0 to EF5; the unrated are grey
-rating_colors&lt;-c(Unrated="#d9d9d9",EF0="#c6dbef",EF1="#9ecae1",EF2="#6baed6",EF3="#4292c6",
-                 EF4="#2171b5",EF5="#084594")
-# the source of a plotly chart, as a note under it, and the common layout
-chart&lt;-function(p,title,source,y_title="",y_axis=list(),x_axis=list(),annotations=list(),
-                margin=list(t=70,b=90),note_y=-0.16,...) {
-  note&lt;-list(text=paste("Source:",source),xref="paper",yref="paper",x=0,y=note_y,xanchor="left",
-             yanchor="top",showarrow=FALSE,font=list(size=11,color=dark_gray))
-  result&lt;-layout(p,title=list(text=title,x=0.02,xanchor="left",y=0.97,yanchor="top"),
-                 yaxis=c(list(title=y_title),y_axis),xaxis=c(list(title=""),x_axis),margin=margin,
-                 annotations=c(annotations,list(note)),...) %&gt;%
-    config(displaylogo=FALSE)
-  return(result)
-}
-legend_top&lt;-list(orientation="h",x=0,y=1.02,yanchor="bottom")
-# a colour scale of steps for classes numbered 1, 2, ... (with zmin = 0.5): one colour for each
-# class
-color_steps&lt;-function(colors) {
-  n&lt;-length(colors)
-  result&lt;-do.call(c,
-                  lapply(seq_len(n),function(i) list(list((i-1)/n,colors[i]),list(i/n,colors[i]))))
-  return(result)
-}
-# numbers in the text
-number&lt;-function(x) {
-  result&lt;-format(round(x),big.mark=",",scientific=FALSE,trim=TRUE)
-  return(result)
-}
-percent&lt;-function(x,digits=0) {
-  result&lt;-paste0(format(round(x,digits),nsmall=digits,trim=TRUE),"%")
-  return(result)
-}
-one&lt;-function(x) {
-  result&lt;-format(round(x,1),nsmall=1,trim=TRUE)
-  return(result)
-}
-two&lt;-function(x) {
-  result&lt;-format(round(x,2),nsmall=2,trim=TRUE)
-  return(result)
-}
-# a change in per cent, with its sign
-change_text&lt;-function(x) {
-  result&lt;-paste0(ifelse(x&gt;=0,"+","−"),round(abs(x)),"%")
-  return(result)
-}
-and_list&lt;-function(x) {
-  if(length(x)&lt;2) {
-    return(paste(x))
-  }
-  result&lt;-paste(paste(head(x,-1),collapse=", "),"and",tail(x,1))
-  return(result)
-}
-# a rank test of a trend over the years: the chance, in 100, of a pattern as strong as this one
-# without a trend
-chance&lt;-function(x,years) {
-  p&lt;-cor.test(years,x,method="kendall",exact=FALSE)$p.value
-  result&lt;-if(p&lt;0.01) "less than 1" else as.character(round(100*p))
-  return(result)
-}
-# a date as "27 April 2011"
-long_date&lt;-function(x) {
-  result&lt;-trimws(format(as.Date(x),"%e %B %Y"))
-  return(result)
-}</code></pre></div></div>
-</details>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre><code class="language-r"># the unrated tornadoes in the years of the Enhanced Fujita scale, and the tornadoes that the SPC
-# rated afterwards from the damage (fc = 1, from 1953 to 1982)
-n_all&lt;-nrow(tor)
-unrated_years&lt;-aggregate(cbind(share=mag&lt;0)~yr,data=tor[tor$yr&gt;=2007,],FUN=mean)
-unrated_years$share&lt;-100*unrated_years$share
-first_unrated&lt;-min(tor$yr[tor$mag&lt;0&amp;tor$yr&gt;=2007])
-rated_early&lt;-tor[tor$fc==1,]</code></pre></div></div>
-</details>
-</div>
-<p><strong>Some tornadoes have no rating.</strong> 1,546 of the 73,458 tornadoes (2.1%) are coded -9, “unknown”. For 1953 to 1982 the SPC has filled in an estimated rating, from the property loss and the length of the path, for 1,863 tornadoes that had none; the file marks them. The 1,546 that remain unrated come from 2007 on, and from 2019 on they are 10% to 20% of the tornadoes of a year. The documentation does not say why. This page counts them in the totals, shows them apart in the tables, and, where a trend depends on the ratings, tests what happens if all of them were strong (section 5).</p>
-<p><strong>Times are those of the sun.</strong> The SPC converts the time of a tornado to central standard time, whatever the state (37 tornadoes are on another clock). A tornado in Georgia at 17:00 central standard time struck at six in the evening by the clock there. To compare places, section 2 turns each time into <strong>the sun’s time at the place where the tornado began</strong>, from its longitude: an hour for every 15 degrees.</p>
-<hr>
-</section>
-<section id="where-do-tornadoes-happen" class="level2">
-<h2 class="anchored" data-anchor-id="where-do-tornadoes-happen">1. Where do tornadoes happen?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre><code class="language-r">last_eight&lt;-(last_year-7):last_year
-us_a_year&lt;-sum(tor$yr%in%last_eight)/length(last_eight)
-ntp$Year&lt;-as.integer(ntp$Year)
-canada_tornadoes&lt;-ntp[ntp$event_type%in%c("tornado_over_land","tornado_over_water")&amp;
-                      ntp$Year%in%last_eight,]
-canada_a_year&lt;-nrow(canada_tornadoes)/length(last_eight)
-canada_water&lt;-100*mean(canada_tornadoes$event_type=="tornado_over_water")
-# the states since 2006, the years of the Enhanced Fujita scale: the tornadoes, those of EF2 and
-# above and those of EF3 and above
-since&lt;-2006
-years_since&lt;-last_year-since+1
-by_state&lt;-aggregate(cbind(all=1,ef2=mag&gt;=2,ef3=mag&gt;=3)~st,data=tor_states[tor_states$yr&gt;=since,],
-                    FUN=sum)
-by_state&lt;-merge(by_state,areas,by="st",all.x=TRUE)
-by_state$per_10k&lt;-by_state$all/years_since/by_state$km2*1e4
-by_state$ef2_per_10k&lt;-by_state$ef2/years_since/by_state$km2*1e4
-by_state$a_year&lt;-by_state$all/years_since
-by_count&lt;-by_state[order(-by_state$all),]
-by_density&lt;-by_state[order(-by_state$per_10k),]
-by_strong&lt;-by_state[order(-by_state$ef2_per_10k),]
-top_density&lt;-by_density$state[1:3]
-# the state with the most tornadoes, and its density
-texas&lt;-by_state[by_state$st=="TX",]
-rank_texas_density&lt;-which(by_density$st=="TX")
-n_states&lt;-nrow(by_state)</code></pre></div></div>
-</details>
-</div>
-<p><strong>The United States reports about 1,346 tornadoes a year; Canada’s project finds about 112, and for Europe there is no open count.</strong> From 2018 to 2025 the United States had 1,346 a year on average and Canada 112 (15% of them over water, which the Canadian figures count). The two numbers are <strong>not</strong> a fair comparison. They come from different ways of finding tornadoes, and a tornado that nobody reports or surveys is not counted anywhere.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre><code class="language-r">knitr::kable(data.frame(place=c("United States","Canada","Europe"),
-                        a_year=c(number(us_a_year),number(canada_a_year),"no open count"),
-                        source=c(paste0("SPC database: reports sent in by National Weather ",
-                                        "Service offices"),
-                                 paste0("Northern Tornadoes Project: surveys on the ground, ",
-                                        "by drone, from the air and from satellites"),
-                                 paste0("European Severe Weather Database: browsing is limited to ",
-                                        "recent events; the study of Antonescu et al. ",
-                                        "finds fewer reports than in the United States"))),
-             col.names=c("",paste0("Tornadoes a year, ",min(last_eight),"–",max(last_eight)),
-                         "Where it comes from"),align="lrl")</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<table class="caption-top table table-sm table-striped small">
-<colgroup>
-<col style="width: 7%">
-<col style="width: 14%">
-<col style="width: 77%">
-</colgroup>
-<thead>
-<tr class="header">
-<th style="text-align: left;"></th>
-<th style="text-align: right;">Tornadoes a year, 2018–2025</th>
-<th style="text-align: left;">Where it comes from</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: left;">United States</td>
-<td style="text-align: right;">1,346</td>
-<td style="text-align: left;">SPC database: reports sent in by National Weather Service offices</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">Canada</td>
-<td style="text-align: right;">112</td>
-<td style="text-align: left;">Northern Tornadoes Project: surveys on the ground, by drone, from the air and from satellites</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">Europe</td>
-<td style="text-align: right;">no open count</td>
-<td style="text-align: left;">European Severe Weather Database: browsing is limited to recent events; the study of Antonescu et al.&nbsp;finds fewer reports than in the United States</td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-<p><strong>In the United States, Texas has the most tornadoes, but the most for their size are in Mississippi.</strong> Texas had the most tornadoes from 2006 to 2025, 119 a year, but it is large. Per area, Mississippi, Alabama and Illinois come first, with 5.40, 4.92 and 4.51 tornadoes a year for every 10,000 square kilometres; Texas is only 24th of the 50 states, with 1.72. For the strong tornadoes (EF2 and above) the order is Mississippi, Alabama and Kentucky: 0.90, 0.81 and 0.54. Hover over a state to see its numbers.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre><code class="language-r">classes&lt;-c(0,0.1,0.5,1,2,3,4,Inf)
-class_names&lt;-c("Under 0.1","0.1–0.5","0.5–1","1–2","2–3","3–4","4 or more")
-by_state$class&lt;-as.integer(cut(by_state$per_10k,classes,right=FALSE))
-plot_ly(by_state,type="choropleth",locationmode="USA-states",locations=~st,z=~class,zmin=0.5,
-        zmax=7.5,colorscale=color_steps(blues),marker=list(line=list(color="white",width=0.6)),
-        text=~paste0(state,": ",two(per_10k)," a year per 10,000 km²&lt;br&gt;",one(a_year),
-                     " tornadoes a year, ",one(ef2/years_since)," of them EF2 or above"),
-        hoverinfo="text",
-        colorbar=list(title=list(text="Tornadoes&lt;br&gt;a year per&lt;br&gt;10,000 km²"),tickvals=1:7,
-                      ticktext=class_names,len=0.8,thickness=14)) %&gt;%
-  chart(paste0("Tornadoes a year per 10,000 km², ",since,"–",last_year),
-        "NOAA Storm Prediction Center; areas: R datasets (state.area). 50 states.",
-        geo=list(scope="usa",projection=list(type="albers usa"),showlakes=FALSE),
-        margin=list(t=50,b=40,l=0,r=0),note_y=-0.02)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html">Interactive chart: Tornadoes a year per 10,000 km², 2006–2025</a></p>
-</div>
-</div>
-<p>The strongest tornadoes show where the damage is. The map shows where the most violent ones began, every EF3, EF4 and EF5 tornado from 1950 to 2025:</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre><code class="language-r">strong&lt;-tor[tor$mag&gt;=3&amp;tor$slon!=0&amp;tor$slat!=0,]
-strong_dots&lt;-function(p,x,color,name) {
-  result&lt;-add_trace(p,data=x,type="scattergeo",mode="markers",lon=~round(slon,2),lat=~round(slat,2),
-                    name=name,marker=list(color=color,size=4,opacity=0.55),hoverinfo="skip")
-  return(result)
-}
-plot_ly() %&gt;%
-  strong_dots(strong[strong$mag==3,],blue,"EF3") %&gt;%
-  strong_dots(strong[strong$mag&gt;=4,],red,"EF4 and EF5") %&gt;%
-  chart(paste0("Where EF3 or stronger tornadoes began, ",first_year,"–",last_year),
-        "NOAA Storm Prediction Center. A dot is the start of a tornado.",
-        geo=list(scope="usa",projection=list(type="albers usa"),showlakes=FALSE),
-        legend=c(legend_top,list(y=1.0)),margin=list(t=70,b=40,l=0,r=0),note_y=-0.02)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html">Interactive chart: Where EF3 or stronger tornadoes began, 1950–2025</a></p>
-</div>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre><code class="language-r">violent&lt;-tor_states[tor_states$mag&gt;=4,]
-division_of&lt;-function(s) {
-  result&lt;-areas$division[match(s,areas$st)]
-  return(result)
-}
-violent_by_division&lt;-sort(table(division_of(violent$st)),decreasing=TRUE)
-violent_share&lt;-100*violent_by_division/sum(violent_by_division)
-divisions_names&lt;-function(d) {
-  result&lt;-and_list(areas$state[areas$division==d])
-  return(result)
-}</code></pre></div></div>
-</details>
-</div>
-<p>Most of the violent ones, the EF4 and EF5, began in two census divisions: the West North Central division (Iowa, Kansas, Minnesota, Missouri, Nebraska, North Dakota and South Dakota) had 32% of them and the West South Central division (Arkansas, Louisiana, Oklahoma and Texas) 24%.</p>
-<hr>
-</section>
-<section id="when-do-they-strike" class="level2">
-<h2 class="anchored" data-anchor-id="when-do-they-strike">2. When do they strike?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre><code class="language-r">month_share&lt;-function(x) {
-  result&lt;-100*tabulate(x$mo,12)/nrow(x)
-  return(result)
-}
-all_months&lt;-month_share(tor)
-strong_months&lt;-month_share(tor[tor$mag&gt;=3,])
-peak_month&lt;-which.max(all_months)
-three_months&lt;-function(s) {
-  result&lt;-sapply(1:12,function(m) sum(s[(m-1+0:2)%%12+1]))
-  return(result)
-}
-best_three&lt;-which.max(three_months(all_months))
-best_three_share&lt;-max(three_months(all_months))
-winter_share&lt;-sum(all_months[c(12,1,2)])
-strong_winter&lt;-sum(strong_months[c(12,1,2)])
-hour_share&lt;-100*tabulate(timed$sun_hour+1,24)/nrow(timed)
-peak_hour&lt;-which.max(hour_share)-1
-afternoon&lt;-sum(hour_share[(15:19)+1]) # 15:00 to 19:59
-night&lt;-timed$sun_hour&lt;=5
-night_tornadoes&lt;-100*mean(night)
-night_deaths&lt;-100*sum(timed$fat[night])/sum(timed$fat)
-night_strong&lt;-100*mean(night[timed$mag&gt;=3]) # the share of the EF3 and above that began at night
-hour_label&lt;-function(h) {
-  result&lt;-paste0(sprintf("%02d",h),":00")
-  return(result)
-}</code></pre></div></div>
-</details>
-</div>
-<p><strong>May is the peak month, and each part of the country peaks at its own time.</strong> 22% of all tornadoes since 1950 began in May, and 54% in the three months of April to June. The strong ones (EF3 and above) are more spread out over the year than the weak ones: 11% of them came in December, January and February, against 8% of all tornadoes.</p>
-<p>The calendar shows, for each census division, the share of its tornadoes that came in each month. The divisions are ordered from the one with the most tornadoes.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre><code class="language-r"># the tornadoes of each division in each month, and their share of the division's tornadoes
-division_months&lt;-data.frame(division=division_of(tor_states$st),mo=tor_states$mo)
-by_division&lt;-aggregate(cbind(n=mo)~division+mo,data=division_months,FUN=length)
-by_division$share&lt;-100*by_division$n/ave(by_division$n,by_division$division,FUN=sum)
-by_division&lt;-by_division[order(by_division$division,by_division$mo),]
-# the divisions, from the one with the most tornadoes
-counts&lt;-table(division_months$division)
-division_order&lt;-names(counts)[order(-counts)]
-by_division$class&lt;-as.integer(cut(by_division$share,c(-Inf,2,5,10,15,20,Inf)))
-division_classes&lt;-c("Under 2%","2–5%","5–10%","10–15%","15–20%","20% or more")
-plot_ly(by_division,x=~mo,y=~division,z=~class,type="heatmap",zmin=0.5,zmax=6.5,
-        colorscale=color_steps(blues[2:7]),xgap=2,ygap=2,
-        text=~paste0(division,", ",month.abb[mo],": ",one(share),"% of its tornadoes"),
-        hoverinfo="text",
-        colorbar=list(title=list(text="Share of a division's tornadoes in the month",side="top"),
-                      orientation="h",x=0,xanchor="left",y=-0.1,yanchor="top",tickvals=1:6,
-                      ticktext=division_classes,len=0.9,thickness=12,tickfont=list(size=10))) %&gt;%
-  chart("When each part of the country has its tornadoes",
-        paste0("NOAA Storm Prediction Center, ",first_year,"–",last_year,
-               ". Census divisions of the 50 states."),
-        x_axis=list(tickvals=1:12,ticktext=month.abb,showgrid=FALSE,zeroline=FALSE),
-        y_axis=list(categoryorder="array",categoryarray=rev(division_order),showgrid=FALSE),
-        margin=list(l=150,t=60,b=120,r=10),note_y=-0.36)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html">Interactive chart: When each part of the country has its tornadoes</a></p>
-</div>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre><code class="language-r"># the busiest month of each division (the first one, if two are equal)
-division_peak&lt;-do.call(rbind,
-                       lapply(split(by_division,by_division$division),
-                              function(x) x[which.max(x$share),]))
-peak_of&lt;-function(d) {
-  result&lt;-month.name[division_peak$mo[division_peak$division==d]]
-  return(result)
-}
-peak_share_of&lt;-function(d) {
-  result&lt;-percent(division_peak$share[division_peak$division==d])
-  return(result)
-}
-south_east&lt;-"East South Central"
-plains&lt;-"West North Central"</code></pre></div></div>
-</details>
-</div>
-<p>In the East South Central division (Alabama, Kentucky, Mississippi and Tennessee) the busiest month is April (22% of its tornadoes); in the West North Central division (Iowa, Kansas, Minnesota, Missouri, Nebraska, North Dakota and South Dakota) it is June (27%). The chart shows the seasons of each division; it does not say why they differ.</p>
-<p><strong>Late afternoon and evening.</strong> By the sun’s time at the place where they began, the busiest hour of the day is 16:00 to 17:00, and 52% of all tornadoes began between 15:00 and 20:00.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre><code class="language-r">hours&lt;-data.frame(hour=0:23,share=hour_share)
-plot_ly(hours,x=~hour,y=~share,type="bar",marker=list(color=ifelse(hours$hour==peak_hour,red,gray)),
-        customdata=~hour_label(hour),
-        hovertemplate="%{customdata}: %{y:.1f}% of the tornadoes&lt;extra&gt;&lt;/extra&gt;",
-        showlegend=FALSE) %&gt;%
-  chart("What time of day tornadoes begin",
-        paste0("NOAA Storm Prediction Center. Share of tornadoes that began in each hour, ",
-               "by the sun's time, ",first_year,"–",last_year,". Red: the busiest hour."),
-        x_axis=list(tickvals=seq(0,21,3),ticktext=hour_label(seq(0,21,3)),showgrid=FALSE),
-        y_axis=list(ticksuffix="%",rangemode="tozero"),bargap=0.15,margin=list(t=60,b=70),
-        note_y=-0.14)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html">Interactive chart: What time of day tornadoes begin</a></p>
-</div>
-</div>
-<p><strong>Few begin at night, and they are somewhat deadlier.</strong> Between midnight and 06:00 began 7% of the tornadoes, and 9% of the deaths were from them. Among the EF3 and stronger tornadoes, 8% began at night.</p>
-<hr>
-</section>
-<section id="how-strong-and-how-deadly-are-they" class="level2">
-<h2 class="anchored" data-anchor-id="how-strong-and-how-deadly-are-they">3. How strong and how deadly are they?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre><code class="language-r"># each rating: the tornadoes, the deaths and the injured, and their shares
-by_rating&lt;-aggregate(cbind(n=1,deaths=fat,injured=inj)~rating,data=tor,FUN=sum)
-by_rating$share&lt;-100*by_rating$n/sum(by_rating$n)
-by_rating$death_share&lt;-100*by_rating$deaths/sum(by_rating$deaths)
-by_rating$per_thousand&lt;-1000*by_rating$deaths/by_rating$n
-of_rating&lt;-function(r,column) {
-  result&lt;-by_rating[[column]][by_rating$rating==r]
-  return(result)
-}
-rated_n&lt;-sum(by_rating$n[by_rating$rating!="Unrated"])
-weak_share&lt;-100*sum(by_rating$n[by_rating$rating%in%c("EF0","EF1")])/rated_n
-violent_n&lt;-sum(by_rating$n[by_rating$rating%in%c("EF4","EF5")])
-violent_tor_share&lt;-100*violent_n/sum(by_rating$n)
-violent_death_share&lt;-sum(by_rating$death_share[by_rating$rating%in%c("EF4","EF5")])
-total_deaths&lt;-sum(tor$fat)
-total_injured&lt;-sum(tor$inj)
-deaths_ef0&lt;-of_rating("EF0","deaths")</code></pre></div></div>
-</details>
-</div>
-<p><strong>Most tornadoes are weak; most of the deaths come from the strongest.</strong> Of the tornadoes that have a rating, 81% were EF0 or EF1. The 656 EF4 and EF5 tornadoes were 0.9% of all of them, and 61% of the 6,341 people killed from 1950 to 2025 died in them. An EF5 killed on average 22 people, an EF0 one in 1,389 (the chart and the table count the unrated too).</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre><code class="language-r">bars&lt;-by_rating
-bars$rating&lt;-factor(bars$rating,levels=rev(levels(bars$rating)))
-colors&lt;-rating_colors[as.character(bars$rating)]
-left&lt;-plot_ly(bars,x=~share,y=~rating,type="bar",orientation="h",marker=list(color=colors),
-              text=~percent(share,1),textposition="outside",cliponaxis=FALSE,
-              hovertemplate="%{y}: %{x:.1f}% of the tornadoes (%{customdata:,})&lt;extra&gt;&lt;/extra&gt;",
-              customdata=~n,showlegend=FALSE)
-right&lt;-plot_ly(bars,x=~death_share,y=~rating,type="bar",orientation="h",marker=list(color=colors),
-               text=~percent(death_share,1),textposition="outside",cliponaxis=FALSE,
-               hovertemplate="%{y}: %{x:.1f}% of the deaths (%{customdata:,})&lt;extra&gt;&lt;/extra&gt;",
-               customdata=~deaths,showlegend=FALSE)
-hidden_axis&lt;-list(title="",showticklabels=FALSE,showgrid=FALSE,zeroline=FALSE)
-panel_title&lt;-function(text,axis) {
-  result&lt;-list(text=text,xref=paste(axis,"domain"),yref="paper",x=0,y=1,xanchor="left",
-               yanchor="bottom",showarrow=FALSE,font=list(size=13))
-  return(result)
-}
-subplot(left,right,shareY=TRUE,margin=0.04,widths=c(0.5,0.5)) %&gt;%
-  chart(paste0("Tornadoes and deaths by rating, ",first_year,"–",last_year),
-        paste0("NOAA Storm Prediction Center. Share of all tornadoes and of ",
-               "all deaths; the table has the numbers."),
-        x_axis=c(hidden_axis,list(range=c(0,1.7*max(bars$share)))),
-        xaxis2=c(hidden_axis,list(range=c(0,1.7*max(bars$death_share)))),
-        annotations=list(panel_title("Tornadoes","x"),panel_title("Deaths","x2")),
-        margin=list(l=70,t=90,b=50,r=10),note_y=-0.06)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html">Interactive chart: Tornadoes and deaths by rating, 1950–2025</a></p>
-</div>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre><code class="language-r">knitr::kable(data.frame(rating=as.character(by_rating$rating),
-                        n=number(by_rating$n),
-                        share=percent(by_rating$share,1),
-                        deaths=number(by_rating$deaths),
-                        injured=number(by_rating$injured),
-                        per=ifelse(by_rating$n&gt;0,one(by_rating$per_thousand),"")),
-             col.names=c("Rating","Tornadoes","Share","Deaths","Injured",
-                         "Deaths per 1,000 tornadoes"),align="lrrrrr")</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<table class="caption-top table table-sm table-striped small">
-<colgroup>
-<col style="width: 12%">
-<col style="width: 15%">
-<col style="width: 9%">
-<col style="width: 10%">
-<col style="width: 12%">
-<col style="width: 40%">
-</colgroup>
-<thead>
-<tr class="header">
-<th style="text-align: left;">Rating</th>
-<th style="text-align: right;">Tornadoes</th>
-<th style="text-align: right;">Share</th>
-<th style="text-align: right;">Deaths</th>
-<th style="text-align: right;">Injured</th>
-<th style="text-align: right;">Deaths per 1,000 tornadoes</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: left;">Unrated</td>
-<td style="text-align: right;">1,546</td>
-<td style="text-align: right;">2.1%</td>
-<td style="text-align: right;">2</td>
-<td style="text-align: right;">41</td>
-<td style="text-align: right;">1.3</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">EF0</td>
-<td style="text-align: right;">33,329</td>
-<td style="text-align: right;">45.4%</td>
-<td style="text-align: right;">24</td>
-<td style="text-align: right;">888</td>
-<td style="text-align: right;">0.7</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">EF1</td>
-<td style="text-align: right;">25,179</td>
-<td style="text-align: right;">34.3%</td>
-<td style="text-align: right;">254</td>
-<td style="text-align: right;">7,405</td>
-<td style="text-align: right;">10.1</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">EF2</td>
-<td style="text-align: right;">10,079</td>
-<td style="text-align: right;">13.7%</td>
-<td style="text-align: right;">671</td>
-<td style="text-align: right;">16,803</td>
-<td style="text-align: right;">66.6</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">EF3</td>
-<td style="text-align: right;">2,669</td>
-<td style="text-align: right;">3.6%</td>
-<td style="text-align: right;">1,498</td>
-<td style="text-align: right;">25,251</td>
-<td style="text-align: right;">561.3</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">EF4</td>
-<td style="text-align: right;">596</td>
-<td style="text-align: right;">0.8%</td>
-<td style="text-align: right;">2,542</td>
-<td style="text-align: right;">35,967</td>
-<td style="text-align: right;">4265.1</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">EF5</td>
-<td style="text-align: right;">60</td>
-<td style="text-align: right;">0.1%</td>
-<td style="text-align: right;">1,350</td>
-<td style="text-align: right;">12,956</td>
-<td style="text-align: right;">22500.0</td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-<p><strong>A rating describes damage, not size.</strong> The tornadoes with no rating killed 2 people. A violent tornado over open fields leaves little to damage and can be rated low, so the weak tornadoes are not all harmless and the rating cannot be the whole story of a tornado: the length and width of the path, and what lies on it, matter too.</p>
-<hr>
-</section>
-<section id="which-were-the-worst" class="level2">
-<h2 class="anchored" data-anchor-id="which-were-the-worst">4. Which were the worst?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre><code class="language-r">deadliest&lt;-head(tor[order(-tor$fat,-tor$inj),],8)
-# each year: the tornadoes, the deaths, the tornadoes of each rating and above, and the unrated
-by_year&lt;-aggregate(cbind(n=1,deaths=fat,ef1=mag&gt;=1,ef2=mag&gt;=2,ef3=mag&gt;=3,unrated=mag&lt;0)~yr,data=tor,
-                   FUN=sum)
-worst_years&lt;-by_year[order(-by_year$deaths),]
-# each day: the tornadoes, those of EF3 and above and the deaths, from the day with the most
-by_day&lt;-aggregate(cbind(n=1,ef3=mag&gt;=3,deaths=fat)~date,data=tor,FUN=sum)
-by_day&lt;-by_day[order(-by_day$n),]
-top_days&lt;-head(by_day,5)
-day_of&lt;-function(d) {
-  result&lt;-by_day[by_day$date==d,]
-  return(result)
-}
-record_day&lt;-by_day[1,]
-n_100&lt;-sum(tor$fat&gt;=100)
-fat_50&lt;-tor[tor$fat&gt;=50,]</code></pre></div></div>
-</details>
-</div>
-<p><strong>The deadliest tornado in the data killed 158 people, in Missouri on 22 May 2011.</strong> The table has the eight deadliest. The path length is in miles and the width in yards, as in the documentation. The data start in 1950, so tornadoes before that are not in them.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre><code class="language-r">knitr::kable(data.frame(date=long_date(deadliest$date),
-                        state=deadliest$st,
-                        rating=as.character(deadliest$rating),
-                        deaths=number(deadliest$fat),
-                        injured=number(deadliest$inj),
-                        len=one(deadliest$len),
-                        wid=number(deadliest$wid)),
-             col.names=c("Date","State where it began","Rating","Deaths","Injured","Path, miles",
-                         "Width, yards"),align="llrrrrr")</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<table class="caption-top table table-sm table-striped small">
-<colgroup>
-<col style="width: 20%">
-<col style="width: 24%">
-<col style="width: 8%">
-<col style="width: 8%">
-<col style="width: 9%">
-<col style="width: 14%">
-<col style="width: 15%">
-</colgroup>
-<thead>
-<tr class="header">
-<th style="text-align: left;">Date</th>
-<th style="text-align: left;">State where it began</th>
-<th style="text-align: right;">Rating</th>
-<th style="text-align: right;">Deaths</th>
-<th style="text-align: right;">Injured</th>
-<th style="text-align: right;">Path, miles</th>
-<th style="text-align: right;">Width, yards</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: left;">22 May 2011</td>
-<td style="text-align: left;">MO</td>
-<td style="text-align: right;">EF5</td>
-<td style="text-align: right;">158</td>
-<td style="text-align: right;">1,150</td>
-<td style="text-align: right;">21.6</td>
-<td style="text-align: right;">1,600</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">8 June 1953</td>
-<td style="text-align: left;">MI</td>
-<td style="text-align: right;">EF5</td>
-<td style="text-align: right;">116</td>
-<td style="text-align: right;">844</td>
-<td style="text-align: right;">18.9</td>
-<td style="text-align: right;">833</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">11 May 1953</td>
-<td style="text-align: left;">TX</td>
-<td style="text-align: right;">EF5</td>
-<td style="text-align: right;">114</td>
-<td style="text-align: right;">597</td>
-<td style="text-align: right;">20.9</td>
-<td style="text-align: right;">583</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">9 June 1953</td>
-<td style="text-align: left;">MA</td>
-<td style="text-align: right;">EF4</td>
-<td style="text-align: right;">94</td>
-<td style="text-align: right;">1,228</td>
-<td style="text-align: right;">34.9</td>
-<td style="text-align: right;">900</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">25 May 1955</td>
-<td style="text-align: left;">OK</td>
-<td style="text-align: right;">EF5</td>
-<td style="text-align: right;">80</td>
-<td style="text-align: right;">273</td>
-<td style="text-align: right;">56.4</td>
-<td style="text-align: right;">1,320</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">27 April 2011</td>
-<td style="text-align: left;">AL</td>
-<td style="text-align: right;">EF5</td>
-<td style="text-align: right;">72</td>
-<td style="text-align: right;">145</td>
-<td style="text-align: right;">132.0</td>
-<td style="text-align: right;">2,200</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">27 April 2011</td>
-<td style="text-align: left;">AL</td>
-<td style="text-align: right;">EF4</td>
-<td style="text-align: right;">64</td>
-<td style="text-align: right;">1,500</td>
-<td style="text-align: right;">80.7</td>
-<td style="text-align: right;">2,600</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">21 February 1971</td>
-<td style="text-align: left;">MS</td>
-<td style="text-align: right;">EF4</td>
-<td style="text-align: right;">58</td>
-<td style="text-align: right;">795</td>
-<td style="text-align: right;">202.1</td>
-<td style="text-align: right;">100</td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-<p>11 tornadoes killed 50 people or more, 3 of them 100 or more. <strong>A single day can bring the most tornadoes of all.</strong> 27 April 2011 had 210 tornadoes, 35 of them EF3 or stronger, and 319 deaths. The five days with the most tornadoes:</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb20"><pre><code class="language-r">knitr::kable(data.frame(date=long_date(top_days$date),
-                        n=number(top_days$n),
-                        ef3=number(top_days$ef3),
-                        deaths=number(top_days$deaths)),
-             col.names=c("Date","Tornadoes","EF3 or above","Deaths"),align="lrrr")</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<table class="caption-top table table-sm table-striped small">
-<thead>
-<tr class="header">
-<th style="text-align: left;">Date</th>
-<th style="text-align: right;">Tornadoes</th>
-<th style="text-align: right;">EF3 or above</th>
-<th style="text-align: right;">Deaths</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: left;">27 April 2011</td>
-<td style="text-align: right;">210</td>
-<td style="text-align: right;">35</td>
-<td style="text-align: right;">319</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">3 April 1974</td>
-<td style="text-align: right;">128</td>
-<td style="text-align: right;">60</td>
-<td style="text-align: right;">308</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">31 March 2023</td>
-<td style="text-align: right;">127</td>
-<td style="text-align: right;">10</td>
-<td style="text-align: right;">23</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">15 December 2021</td>
-<td style="text-align: right;">125</td>
-<td style="text-align: right;">0</td>
-<td style="text-align: right;">0</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">5 May 2007</td>
-<td style="text-align: right;">97</td>
-<td style="text-align: right;">3</td>
-<td style="text-align: right;">1</td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb21"><pre><code class="language-r">worst_three&lt;-worst_years$yr[1:3]
-worst_bars&lt;-by_year[by_year$yr%in%worst_three,]
-plot_ly(by_year,x=~yr,y=~deaths,type="bar",
-        marker=list(color=ifelse(by_year$yr%in%worst_three,red,gray)),
-        hovertemplate="%{x}: %{y:,} people killed&lt;extra&gt;&lt;/extra&gt;",showlegend=FALSE) %&gt;%
-  add_text(data=worst_bars,x=~yr,y=~deaths,text=~paste0(yr,": ",number(deaths)),
-           textposition="top center",textfont=list(size=12,color="#333333"),hoverinfo="skip",
-           inherit=FALSE) %&gt;%
-  chart("People killed by tornadoes each year",
-        "NOAA Storm Prediction Center, United States. Red: the three worst years.",
-        x_axis=list(tick0=1950,dtick=10,showgrid=FALSE),
-        y_axis=list(range=c(0,1.12*max(by_year$deaths))),bargap=0.15,margin=list(t=60,b=70),
-        note_y=-0.14)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html">Interactive chart: People killed by tornadoes each year</a></p>
-</div>
-</div>
-<p><strong>The worst years were 2011, 1953 and 1974</strong>, with 553, 523 and 366 deaths. The data say how many died, not how many tornadoes struck places where people live: that is a question of where tornadoes land, and of warnings and shelter, which this page does not follow.</p>
-<hr>
-</section>
-<section id="are-there-more-of-them-than-there-used-to-be" class="level2">
-<h2 class="anchored" data-anchor-id="are-there-more-of-them-than-there-used-to-be">5. Are there more of them than there used to be?</h2>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb22"><pre><code class="language-r">count_after&lt;-function(x,years) {
-  result&lt;-mean(x[by_year$yr%in%years])
-  return(result)
-}
-trend_row&lt;-function(name,x) {
-  result&lt;-data.frame(name=name,
-                     start=count_after(x,first_ten),
-                     end=count_after(x,last_ten),
-                     chance=chance(x,by_year$yr),
-                     stringsAsFactors=FALSE)
-  return(result)
-}
-# the days of the year with at least one tornado of rating EF1 or above, and the days with ten or
-# more
-per_day&lt;-aggregate(cbind(n=mag)~yr+date,data=tor[tor$mag&gt;=1,],FUN=length)
-ef1_days&lt;-aggregate(cbind(days=1,big_days=n&gt;=10)~yr,data=per_day,FUN=sum)
-ef1_days&lt;-merge(data.frame(yr=by_year$yr),ef1_days,all.x=TRUE)
-ef1_days[is.na(ef1_days)]&lt;-0
-changes&lt;-rbind(trend_row("All tornadoes",by_year$n),trend_row("EF1 or above",by_year$ef1),
-               trend_row("EF2 or above",by_year$ef2),trend_row("EF3 or above",by_year$ef3),
-               trend_row("People killed",by_year$deaths),
-               trend_row("Days with an EF1 or above",ef1_days$days),
-               trend_row("Days with ten or more EF1 or above",ef1_days$big_days))
-changes$change&lt;-100*(changes$end/changes$start-1)
-of_change&lt;-function(name,column) {
-  result&lt;-changes[[column]][changes$name==name]
-  return(result)
-}
-# what if every unrated tornado were EF1 or above?
-chance_if_strong&lt;-chance(by_year$ef1+by_year$unrated,by_year$yr)
-before_2007&lt;-by_year$yr&lt;2007
-chance_before&lt;-chance(by_year$ef1[before_2007],by_year$yr[before_2007])
-chance_after&lt;-chance(by_year$ef1[!before_2007],by_year$yr[!before_2007])
-ef2_peak&lt;-by_year$yr[which.max(by_year$ef2)]
-ef0&lt;-by_year$n-by_year$ef1-by_year$unrated
-ef0_start&lt;-count_after(ef0,first_ten)
-ef0_end&lt;-count_after(ef0,last_ten)</code></pre></div></div>
-</details>
-</div>
-<p><strong>More are reported, but the rise is mostly in the weak tornadoes.</strong> In 1950–1959 the SPC database had 479 tornadoes a year, in 2016–2025 1,318: 175% more, and a rank test of all the years finds the rise (the chance of a pattern as strong as this one without a trend is less than 1 in 100). Much of the rise is in the weakest tornadoes: EF0 tornadoes went from 105 a year to 534. A study of the database found that the doubling of the count from the 1950s to the 2000s “is likely not related to meteorological causes alone”, and that the count of F1 and stronger tornadoes was steadier than that of F2 and stronger (<a href="https://doi.org/10.1175/waf910.1">Verbout et al.&nbsp;2006</a>); another says that changes in how tornadoes are reported “have made it difficult” to read the trend, and leaves out the weakest (<a href="https://doi.org/10.1126/science.1257460">Brooks et al.&nbsp;2014</a>). Counting from EF1 up, the rise is smaller: 374 a year at the start and 632 at the end (+69%), and the test does not clearly find a trend (6 in 100).</p>
-<p>The table compares the first and the last ten years. The last column is the chance, in 100, of a pattern as strong as that of all the years without a trend.</p>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb23"><pre><code class="language-r">knitr::kable(data.frame(name=changes$name,
-                        start=number(changes$start),
-                        end=number(changes$end),
-                        change=change_text(changes$change),
-                        chance=changes$chance),
-             col.names=c("",paste0(min(first_ten),"–",max(first_ten)),
-                         paste0(min(last_ten),"–",max(last_ten)),"Change","By chance, in 100"),
-             align="lrrrr")</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<table class="caption-top table table-sm table-striped small">
-<colgroup>
-<col style="width: 43%">
-<col style="width: 12%">
-<col style="width: 12%">
-<col style="width: 8%">
-<col style="width: 22%">
-</colgroup>
-<thead>
-<tr class="header">
-<th style="text-align: left;"></th>
-<th style="text-align: right;">1950–1959</th>
-<th style="text-align: right;">2016–2025</th>
-<th style="text-align: right;">Change</th>
-<th style="text-align: right;">By chance, in 100</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: left;">All tornadoes</td>
-<td style="text-align: right;">479</td>
-<td style="text-align: right;">1,318</td>
-<td style="text-align: right;">+175%</td>
-<td style="text-align: right;">less than 1</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">EF1 or above</td>
-<td style="text-align: right;">374</td>
-<td style="text-align: right;">632</td>
-<td style="text-align: right;">+69%</td>
-<td style="text-align: right;">6</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">EF2 or above</td>
-<td style="text-align: right;">189</td>
-<td style="text-align: right;">142</td>
-<td style="text-align: right;">−25%</td>
-<td style="text-align: right;">less than 1</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">EF3 or above</td>
-<td style="text-align: right;">50</td>
-<td style="text-align: right;">28</td>
-<td style="text-align: right;">−43%</td>
-<td style="text-align: right;">less than 1</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">People killed</td>
-<td style="text-align: right;">142</td>
-<td style="text-align: right;">51</td>
-<td style="text-align: right;">−64%</td>
-<td style="text-align: right;">4</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">Days with an EF1 or above</td>
-<td style="text-align: right;">120</td>
-<td style="text-align: right;">110</td>
-<td style="text-align: right;">−9%</td>
-<td style="text-align: right;">less than 1</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">Days with ten or more EF1 or above</td>
-<td style="text-align: right;">7</td>
-<td style="text-align: right;">18</td>
-<td style="text-align: right;">+167%</td>
-<td style="text-align: right;">less than 1</td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-<div class="cell">
-<details open="" class="code-fold">
-<summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb24"><pre><code class="language-r">panels&lt;-c("All tornadoes","EF1 or above","EF2 or above","EF3 or above")
-series&lt;-list(by_year$n,by_year$ef1,by_year$ef2,by_year$ef3)
-ten_year&lt;-changes[match(panels,changes$name),]
-# one panel: the tornadoes of each year, and the averages of the first (blue) and the last ten years
-# (red)
-trend_panel&lt;-function(k) {
-  result&lt;-plot_ly(x=by_year$yr,y=series[[k]],type="scatter",mode="lines+markers",
-                  line=list(color=dark_gray,width=1),marker=list(color=dark_gray,size=4),
-                  hovertemplate=paste0(panels[k],", %{x}: %{y:,}&lt;extra&gt;&lt;/extra&gt;")) %&gt;%
-    add_segments(x=min(first_ten)-0.4,xend=max(first_ten)+0.4,y=ten_year$start[k],
-                 yend=ten_year$start[k],line=list(color=blue,width=3),
-                 hovertemplate=paste0("Average of ",min(first_ten),"–",max(first_ten),
-                                      ": %{y:,.0f}&lt;extra&gt;&lt;/extra&gt;"),inherit=FALSE) %&gt;%
-    add_segments(x=min(last_ten)-0.4,xend=max(last_ten)+0.4,y=ten_year$end[k],yend=ten_year$end[k],
-                 line=list(color=red,width=3),
-                 hovertemplate=paste0("Average of ",min(last_ten),"–",max(last_ten),
-                                      ": %{y:,.0f}&lt;extra&gt;&lt;/extra&gt;"),inherit=FALSE) %&gt;%
-    layout(xaxis=list(tick0=1950,dtick=20),yaxis=list(rangemode="tozero",tickformat=","))
-  return(result)
-}
-p&lt;-subplot(lapply(1:4,trend_panel),nrows=2,shareX=TRUE,margin=c(0.03,0.03,0.08,0.08))
-# the title of each panel, above it
-domains&lt;-plotly_build(p)$x$layout
-panel_titles&lt;-lapply(1:4,function(k) {
-  x_axis&lt;-c("xaxis","xaxis2")[(k-1)%%2+1]
-  y_axis&lt;-c("yaxis","yaxis2","yaxis3","yaxis4")[k]
-  list(text=paste0("&lt;b&gt;",panels[k],"&lt;/b&gt;"),x=domains[[x_axis]]$domain[1],xref="paper",
-       y=domains[[y_axis]]$domain[2],yref="paper",xanchor="left",yanchor="bottom",showarrow=FALSE)
-})
-p %&gt;%
-  chart("More tornadoes, or only more found?",
-        paste0("NOAA Storm Prediction Center. Blue: the average of ",min(first_ten),"–",
-               max(first_ten),"; red: of ",min(last_ten),"–",max(last_ten),
-               ". Unrated tornadoes are in the first panel only."),
-        annotations=panel_titles,showlegend=FALSE,margin=list(t=90,b=70),note_y=-0.1)</code></pre></div></div>
-</details>
-<div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html">Interactive chart: More tornadoes, or only more found?</a></p>
-</div>
-</div>
-<p><strong>The strongest tornadoes are fewer, but be careful with that.</strong> The EF2 and stronger tornadoes fell from 189 a year to 142 (by chance less than 1 in 100), the EF3 and stronger from 50 to 28 (less than 1 in 100). Their peak year was 1973. But ratings are judgements of damage, they changed from one scale to the other in 2007, and from 2007 the unrated tornadoes grew in number, so this page does not conclude that the strong tornadoes have become rarer. The unrated tornadoes matter for the count of EF1 and above: if every one of them is counted in it, the chance of a pattern as strong as this one without a trend becomes 1 in 100, against 6. For the years before 2007 alone it is 95 in 100, and for 2007 on 3 in 100. People killed fell from 142 a year to 51 (4 in 100); these data do not say why.</p>
-<p><strong>What changed more is how the tornadoes come.</strong> The days with at least one tornado of EF1 or above fell from 120.4 a year to 110.0, while the days with ten or more of them rose from 6.7 to 17.9 (the chances of the two patterns, less than 1 and less than 1 in 100). That is what a study of the database found, after setting aside the weakest tornadoes: the mean annual number “has remained relatively constant”, but the variability has increased since the 1970s, with fewer days with tornadoes and more days with many (<a href="https://doi.org/10.1126/science.1257460">Brooks et al.&nbsp;2014</a>).</p>
-<hr>
-</section>
-<section id="so-what-does-it-mean" class="level2">
-<h2 class="anchored" data-anchor-id="so-what-does-it-mean">So, what does it mean?</h2>
-<ol type="1">
-<li><strong>A few states have the most tornadoes for their size, and they are not the largest.</strong> Mississippi, Alabama and Illinois had the most per area from 2006 to 2025, and Texas, the state with the most tornadoes, only 24th. Canada’s project finds about 112 a year, against 1,346 in the United States, but the two are not counted the same way.</li>
-<li><strong>They come in the afternoon and evening, mostly in spring.</strong> 22% of them began in May, and each part of the country has its own busiest month.</li>
-<li><strong>Most are weak and most deaths come from the strongest.</strong> EF4 and EF5 tornadoes were 0.9% of the tornadoes and 61% of the deaths.</li>
-<li><strong>The worst years and days are far from the average.</strong> 27 April 2011 had 210 tornadoes in one day, and 2011 killed 553 people.</li>
-<li><strong>More are counted, but that is not the same as more.</strong> The tornadoes of EF2 and above did not rise; what has changed is that the tornadoes of EF1 and above come on fewer days and in bigger groups.</li>
-</ol>
-<p><strong>What this does not show.</strong> There is no worldwide count: the data cover the United States and, in outline, Canada, and say nothing of the many countries where tornadoes are not systematically recorded, so this page cannot say that the United States has the most tornadoes in the world, only the most that are counted. Reports depend on who is there to see a tornado, and the ratings on what it destroyed. Averages by state hide the differences inside a state, and a rank test says whether a pattern is likely to be chance, not what causes it. And the counts say nothing of the people who live where tornadoes land.</p>
-<p>For floods, see <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_FLOODS.html">Floods</a>; for all the hazards together, the <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_NATURAL_DISASTERS.html">overview</a>.</p>
-<hr>
-</section>
-<section id="sources" class="level2">
-<h2 class="anchored" data-anchor-id="sources">Sources</h2>
-<ul>
-<li>NOAA National Weather Service Storm Prediction Center, <a href="https://www.spc.noaa.gov/wcm/#data">Severe weather database files (1950–2025)</a>, file <em>1950-2025_actual_tornadoes.csv</em>, and its <a href="https://www.spc.noaa.gov/wcm/data/SPC_severe_database_description.pdf">format description</a>. The information on National Weather Service web pages is in the public domain (<a href="https://www.weather.gov/disclaimer">NWS disclaimer</a>).</li>
-<li>National Weather Service, <a href="https://www.weather.gov/oun/efscale">The Enhanced Fujita Scale (EF Scale)</a>.</li>
-<li>Northern Tornadoes Project, Western University: <a href="https://ntpdata-uwo.hub.arcgis.com/">Open Data</a>, the layer <em>NTP Event Summaries</em> (non-commercial use is permitted, per <a href="https://www.uwo.ca/ntp/">the project’s page</a>).</li>
-<li>European Severe Storms Laboratory, <a href="https://eswd.eu/">European Severe Weather Database</a> (not used: access beyond recent events is by request).</li>
-<li>Antonescu, B., Schultz, D. M., Holzer, A. and Groenemeijer, P. (2017), <a href="https://doi.org/10.1175/bams-d-16-0171.1">Tornadoes in Europe: An underestimated threat</a>, <em>Bulletin of the American Meteorological Society</em> 98, 713–728.</li>
-<li>Brooks, H. E., Carbin, G. W. and Marsh, P. T. (2014), <a href="https://doi.org/10.1126/science.1257460">Increased variability of tornado occurrence in the United States</a>, <em>Science</em> 346, 349–352.</li>
-<li>Verbout, S. M., Brooks, H. E., Leslie, L. M. and Schultz, D. M. (2006), <a href="https://doi.org/10.1175/waf910.1">Evolution of the U.S. tornado database: 1954–2003</a>, <em>Weather and Forecasting</em> 21, 86–93.</li>
-<li>R Core Team, the <em>datasets</em> package: <code>state.area</code>, <code>state.name</code>, <code>state.division</code>.</li>
-</ul>
-<hr>
-<p><em>Rendered with R 4.6.2 · plotly · jsonlite</em></p>
-<!-- -->
-</section>
-<p>This post first appeared on <a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_WORLD_TORNADOES.html">Illustrations in R</a>, with its interactive charts and the full R code.</p>]]></content:encoded>
     </item>
   </channel>
 </rss>
