@@ -26,6 +26,7 @@ charts <- list(
     ILLUSTRATION_ATHENS_WATER = 3,         # every year as a ring around the calendar
     ILLUSTRATION_BRAIN = 1,                # the cortex in 3D, coloured by lobe
     ILLUSTRATION_BRAIN_NETWORKS = 1,       # the cortex in 3D, coloured by network
+    ILLUSTRATION_BRAIN_SECTIONS = 1,       # the three planes through one point
     ILLUSTRATION_CLIMATE_HIGHCHARTER = 1,  # temperature spiral
     ILLUSTRATION_COLOR_CHART = 2,          # colours sorted by hue
     ILLUSTRATION_EU_SALARY = 4,            # bar chart race (a frame of the GIF)
