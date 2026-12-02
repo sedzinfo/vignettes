@@ -283,53 +283,86 @@ au<-function(x) {
   result<-round(100*x)
   return(result)
 }
+eye<-c(x=0.45,y=-1.05,z=0.75)
 space_scene<-function(r) {
   axis<-list(range=c(-100*r,100*r),visible=FALSE)
   result<-list(xaxis=axis,yaxis=axis,zaxis=axis,aspectmode="cube",dragmode="turntable",
-               camera=list(eye=list(x=0.45,y=-1.05,z=0.75)))
+               camera=list(eye=as.list(eye)))
   return(result)
 }
-# buttons that zoom a 3D chart: a label and a distance from the Sun, in AU, for each
-zoom_menu<-function(zooms) {
-  buttons<-lapply(names(zooms),function(z) {
-    range<-c(-100*zooms[[z]],100*zooms[[z]])
-    list(label=z,method="relayout",args=list(list("scene.xaxis.range"=range,
-                                                  "scene.yaxis.range"=range,
-                                                  "scene.zaxis.range"=range)))
-  })
-  result<-list(list(type="buttons",direction="right",x=0,y=0,xanchor="left",yanchor="top",
-                    showactive=FALSE,buttons=buttons))
+# the directions to the right and upwards on the screen, as the charts are first seen from the eye
+forward<-(-eye)/sqrt(sum(eye^2))
+screen_right<-c(forward[["y"]],-forward[["x"]],0)/sqrt(forward[["x"]]^2+forward[["y"]]^2)
+screen_up<-c(screen_right[2]*forward[["z"]],-screen_right[1]*forward[["z"]],
+             screen_right[1]*forward[["y"]]-screen_right[2]*forward[["x"]])
+# the side of each body on which its name is written: away from the Sun as the chart is first
+# seen, and, for two bodies close together on the screen, one to the left and one to the right.
+# view: the distance from the Sun in view, in AU
+label_sides<-function(b,view) {
+  position<-as.matrix(b[,c("x","y","z")])/view
+  across<-as.vector(position%*%screen_right)
+  up<-as.vector(position%*%screen_up)
+  vertical<-ifelse(abs(up)<0.4*abs(across),"middle",ifelse(up>=0,"top","bottom"))
+  side<-ifelse(across>=0,"right","left")
+  for(i in seq_along(side))
+    for(j in seq_along(side))
+      if(i<j&&vertical[i]==vertical[j]&&side[i]==side[j]&&
+         sqrt((across[i]-across[j])^2+(up[i]-up[j])^2)<0.1)
+        side[c(i,j)]<-if(across[i]<across[j]) c("left","right") else c("right","left")
+  result<-paste(vertical,side)
   return(result)
 }
-# the orbits of several bodies as one gray line, with a gap after each orbit
+# the orbits of several bodies as one line, with a gap after each orbit
 orbit_lines<-function(b,reach=Inf) {
   lines<-lapply(seq_len(nrow(b)),function(k) rbind(orbit_line(b[k,],reach),NA))
   result<-do.call(rbind,lines)
   result<-data.frame(x=au(result$x),y=au(result$y),z=au(result$z))
   return(result)
 }
-# the Sun, and bodies as points with their names next to them
-add_sun<-function(p) {
-  result<-add_trace(p,x=0,y=0,z=0,type="scatter3d",mode="markers",name="Sun",
+# the Sun, and bodies as points with their names next to them; view: as in label_sides, and
+# group: the legend entry of their orbits, which then turn on and off with them
+add_sun<-function(p,legend=TRUE) {
+  result<-add_trace(p,x=0,y=0,z=0,type="scatter3d",mode="markers",name="Sun",showlegend=legend,
                     marker=list(color=sun_yellow,size=8,line=list(color=ink,width=1)),
                     hovertemplate="<b>Sun</b><extra></extra>",inherit=FALSE)
   return(result)
 }
-add_bodies<-function(p,b,name,colour=ink,size=4,textposition="top center") {
+add_bodies<-function(p,b,name,view,colour=ink,size=4,group=NULL) {
   result<-add_trace(p,data=data.frame(x=au(b$x),y=au(b$y),z=au(b$z),label=b$name,
                                       hover=paste0("<b>",b$name,"</b><br>",one(b$r),
                                                    " AU from the Sun")),
                     x=~x,y=~y,z=~z,type="scatter3d",mode="markers+text",name=name,text=~label,
-                    textposition=textposition,textfont=list(size=11,color=ink),
+                    textposition=label_sides(b,view),textfont=list(size=11,color=ink),
                     customdata=~hover,hovertemplate="%{customdata}<extra></extra>",
                     marker=list(color=colour,size=size,line=list(color="#ffffff",width=1)),
-                    inherit=FALSE)
+                    legendgroup=group,inherit=FALSE)
   return(result)
 }
-# a 3D chart is built once and its second copy of every number ("attrs") dropped
-finish_3d<-function(p) {
+# a 3D chart is built once and its second copy of every number ("attrs") dropped. zooms: buttons
+# that zoom in and out, a label and a distance from the Sun in AU for each. At every zoom a name
+# is written only next to a body more than 6% of that distance from the Sun, so that the names of
+# the bodies close to the Sun do not pile up on it; the chart opens at the zoom of its scene
+finish_3d<-function(p,zooms=NULL) {
   result<-plotly_build(p)
   result$x$attrs<-NULL
+  if(is.null(zooms))
+    return(result)
+  named<-which(vapply(result$x$data,function(t) grepl("text",paste(t$mode,collapse="")),TRUE))
+  labels<-lapply(result$x$data[named],function(t) t$text)
+  far<-lapply(result$x$data[named],function(t) sqrt(t$x^2+t$y^2+t$z^2)/100)
+  zooms<-c(open=result$x$layout$scene$xaxis$range[2]/100,zooms)
+  shown<-lapply(zooms,function(view) Map(function(l,r) ifelse(r>0.06*view,l,""),labels,far))
+  for(k in seq_along(named))
+    result$x$data[[named[k]]]$text<-shown$open[[k]]
+  buttons<-lapply(names(zooms)[-1],function(z) {
+    range<-c(-100,100)*zooms[[z]]
+    list(label=z,method="update",
+         args=list(list(text=unname(shown[[z]])),
+                   list(scene.xaxis.range=range,scene.yaxis.range=range,scene.zaxis.range=range),
+                   as.list(named-1)))
+  })
+  result$x$layout$updatemenus<-list(list(type="buttons",direction="right",x=0,y=0,xanchor="left",
+                                         yanchor="top",showactive=FALSE,buttons=buttons))
   return(result)
 }
 planets<-bodies[bodies$kind=="planet",]
@@ -373,12 +406,11 @@ for(g in list(list(data=main_belt,colour=blue,name="Main belt"),
 }
 p %>%
   add_sun() %>%
-  add_bodies(planets,"Planets") %>%
+  add_bodies(planets,"Planets",6) %>%
   chart(paste("The solar system on",when),paste(horizons_source,sbdb_source),
         margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
-        scene=space_scene(6),
-        updatemenus=zoom_menu(c(`Inner planets`=1.8,`Out to Jupiter`=6,`Out to Neptune`=32))) %>%
-  finish_3d()
+        scene=space_scene(6)) %>%
+  finish_3d(c(`Inner planets`=1.8,`Out to Jupiter`=6,`Out to Neptune`=32))
 ```
 
 Each gray ring is the orbit of a planet, and each planet stands where it is today. **Inner planets** zooms in on Mercury, Venus, the Earth and Mars; **Out to Neptune** shows the four giants, and how far apart they are: the main belt and everything inside it shrink to a small disc around the Sun. Seen from this side, they all go round the Sun anticlockwise: the Earth in a year, Jupiter in `r one(planets["Jupiter","years"])` years and Neptune in `r number(planets["Neptune","years"])`.
@@ -485,12 +517,11 @@ plot_ly() %>%
             marker=list(color=green,size=1.6,line=list(width=0)),inherit=FALSE) %>%
   add_sun() %>%
   add_bodies(bodies[c("Jupiter","Saturn","Uranus","Neptune",dwarfs$name),],
-             "Planets and dwarf planets") %>%
+             "Planets and dwarf planets",55) %>%
   chart(paste("Beyond Neptune on",when),paste(horizons_source,sbdb_source),
         margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
-        scene=space_scene(55),
-        updatemenus=zoom_menu(c(`The Kuiper belt`=55,`Out to Eris`=100))) %>%
-  finish_3d()
+        scene=space_scene(55)) %>%
+  finish_3d(c(`The Kuiper belt`=55,`Out to Eris`=100))
 ```
 
 ```{r resonance, fig.height = 4.8}
@@ -547,28 +578,29 @@ p<-plot_ly() %>%
   add_trace(data=orbit_lines(outer),x=~x,y=~y,z=~z,type="scatter3d",mode="lines",
             name="Orbits of Jupiter to Neptune",line=list(color=orbit_gray,width=2),
             hoverinfo="skip")
+# where each spacecraft is today, with its name on the side away from the Sun
+ends<-do.call(rbind,lapply(probes$name,function(k) cbind(name=k,paths[[k]][nrow(paths[[k]]),])))
+ends$side<-label_sides(ends,180)
 for(k in probes$name) {
   path<-paths[[k]]
   line<-data.frame(x=au(path$x),y=au(path$y),z=au(path$z),
                    hover=paste0("<b>",k,"</b><br>",date_words(path$date),": ",one(path$r),
                                 " AU from the Sun"))
-  p<-add_trace(p,data=line,x=~x,y=~y,z=~z,type="scatter3d",mode="lines",name=k,
+  p<-add_trace(p,data=line,x=~x,y=~y,z=~z,type="scatter3d",mode="lines",name=k,legendgroup=k,
                line=list(color=probe_colour[[k]],width=4),customdata=~hover,
                hovertemplate="%{customdata}<extra></extra>",inherit=FALSE)
-  end<-line[nrow(line),]
-  p<-add_trace(p,data=end,x=~x,y=~y,z=~z,type="scatter3d",mode="markers+text",text=k,
-               textposition="top center",textfont=list(size=11,color=ink),showlegend=FALSE,
-               marker=list(color=probe_colour[[k]],size=5),customdata=~hover,
-               hovertemplate="%{customdata}<extra></extra>",inherit=FALSE)
+  p<-add_trace(p,data=line[nrow(line),],x=~x,y=~y,z=~z,type="scatter3d",mode="markers+text",
+               text=k,textposition=ends$side[ends$name==k],textfont=list(size=11,color=ink),
+               legendgroup=k,showlegend=FALSE,marker=list(color=probe_colour[[k]],size=5),
+               customdata=~hover,hovertemplate="%{customdata}<extra></extra>",inherit=FALSE)
 }
 p %>%
-  add_sun() %>%
+  add_sun(legend=FALSE) %>%
   chart(paste("Five spacecraft leaving the solar system, from launch to",when),
         "NASA JPL Horizons: the path of each spacecraft, Sun-centred, on the ecliptic.",
         margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
-        scene=space_scene(180),
-        updatemenus=zoom_menu(c(`Today`=180,`The planets`=35))) %>%
-  finish_3d()
+        scene=space_scene(180)) %>%
+  finish_3d(c(`Today`=180,`The planets`=35))
 ```
 
 ```{r distance, fig.height = 5}
@@ -644,19 +676,20 @@ p<-plot_ly() %>%
   add_trace(data=orbit_lines(planets),x=~x,y=~y,z=~z,type="scatter3d",mode="lines",
             name="Orbits of the planets",line=list(color=orbit_gray,width=2),hoverinfo="skip") %>%
   add_trace(data=orbit_lines(comets,reach),x=~x,y=~y,z=~z,type="scatter3d",mode="lines",
-            name="Comets of the Sun",line=list(color=blue,width=3),hoverinfo="skip") %>%
+            name="Comets of the Sun",legendgroup="comets",showlegend=FALSE,
+            line=list(color=blue,width=3),hoverinfo="skip") %>%
   add_trace(data=orbit_lines(visitors,reach),x=~x,y=~y,z=~z,type="scatter3d",mode="lines",
-            name="Visitors from other stars",line=list(color=orange,width=3),hoverinfo="skip")
+            name="Visitors from other stars",legendgroup="visitors",showlegend=FALSE,
+            line=list(color=orange,width=3),hoverinfo="skip")
 p %>%
-  add_sun() %>%
-  add_bodies(comets,"Comets today",colour=blue) %>%
-  add_bodies(visitors,"Visitors today",colour=orange) %>%
+  add_sun(legend=FALSE) %>%
+  add_bodies(comets,"Comets of the Sun",reach,colour=blue,group="comets") %>%
+  add_bodies(visitors,"Visitors from other stars",reach,colour=orange,group="visitors") %>%
   chart(paste("Comets and visitors from other stars on",when),
         paste(horizons_source,"Orbits drawn out to",reach,"AU from the Sun."),
         margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
-        scene=space_scene(reach),
-        updatemenus=zoom_menu(c(`Out to Jupiter`=6,`Out to Neptune`=32,`Out to 60 AU`=reach))) %>%
-  finish_3d()
+        scene=space_scene(reach)) %>%
+  finish_3d(c(`Out to Jupiter`=6,`Out to Neptune`=32,`Out to 60 AU`=reach))
 ```
 
 The orbits are drawn out to `r reach` AU: Hale–Bopp's goes on to about `r number(hale_bopp$QR*(1+hale_bopp$EC)/(1-hale_bopp$EC))` AU, and the visitors' paths go on for ever. A comet on a closed orbit comes back; a visitor passes once, and leaves.
