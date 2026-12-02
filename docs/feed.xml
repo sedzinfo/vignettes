@@ -129,6 +129,8 @@ sbdb&lt;-function(class,condition=NULL) {
   for(v in c("a","e","i","om","w","ma","epoch","H"))
     result[[v]]&lt;-as.numeric(result[[v]])
   result$name&lt;-trimws(result$full_name)
+  # a body whose orbit is too poorly known to place it on it (no mean anomaly) is left out
+  result&lt;-result[complete.cases(result[,c("a","e","i","om","w","ma","epoch")]),]
   return(result)
 }</code></pre></div></div>
 </details>
@@ -292,53 +294,95 @@ au&lt;-function(x) {
   result&lt;-round(100*x)
   return(result)
 }
+eye&lt;-c(x=0.45,y=-1.05,z=0.75)
 space_scene&lt;-function(r) {
   axis&lt;-list(range=c(-100*r,100*r),visible=FALSE)
   result&lt;-list(xaxis=axis,yaxis=axis,zaxis=axis,aspectmode="cube",dragmode="turntable",
-               camera=list(eye=list(x=0.45,y=-1.05,z=0.75)))
+               camera=list(eye=as.list(eye)))
   return(result)
 }
-# buttons that zoom a 3D chart: a label and a distance from the Sun, in AU, for each
-zoom_menu&lt;-function(zooms) {
-  buttons&lt;-lapply(names(zooms),function(z) {
-    range&lt;-c(-100*zooms[[z]],100*zooms[[z]])
-    list(label=z,method="relayout",args=list(list("scene.xaxis.range"=range,
-                                                  "scene.yaxis.range"=range,
-                                                  "scene.zaxis.range"=range)))
-  })
-  result&lt;-list(list(type="buttons",direction="right",x=0,y=0,xanchor="left",yanchor="top",
-                    showactive=FALSE,buttons=buttons))
+# the directions to the right and upwards on the screen, as the charts are first seen from the eye
+forward&lt;-(-eye)/sqrt(sum(eye^2))
+screen_right&lt;-c(forward[["y"]],-forward[["x"]],0)/sqrt(forward[["x"]]^2+forward[["y"]]^2)
+screen_up&lt;-c(screen_right[2]*forward[["z"]],-screen_right[1]*forward[["z"]],
+             screen_right[1]*forward[["y"]]-screen_right[2]*forward[["x"]])
+# the side of each body on which its name is written: away from the Sun as the chart is first
+# seen; and two bodies close together on the screen (less than a quarter of the view apart) with
+# their names on the same side get one name to the left and one to the right, the closest pairs
+# first, each body once. view: the distance from the Sun in view, in AU
+label_sides&lt;-function(b,view) {
+  position&lt;-as.matrix(b[,c("x","y","z")])/view
+  across&lt;-as.vector(position%*%screen_right)
+  up&lt;-as.vector(position%*%screen_up)
+  vertical&lt;-ifelse(abs(up)&lt;0.4*abs(across),"middle",ifelse(up&gt;=0,"top","bottom"))
+  side&lt;-ifelse(across&gt;=0,"right","left")
+  pairs&lt;-which(upper.tri(diag(length(side))),arr.ind=TRUE)
+  apart&lt;-sqrt((across[pairs[,1]]-across[pairs[,2]])^2+(up[pairs[,1]]-up[pairs[,2]])^2)
+  moved&lt;-rep(FALSE,length(side))
+  for(k in order(apart)) {
+    i&lt;-pairs[k,1]
+    j&lt;-pairs[k,2]
+    if(apart[k]&lt;0.25&amp;&amp;!moved[i]&amp;&amp;!moved[j]&amp;&amp;vertical[i]==vertical[j]&amp;&amp;side[i]==side[j]) {
+      side[c(i,j)]&lt;-if(across[i]&lt;across[j]) c("left","right") else c("right","left")
+      moved[c(i,j)]&lt;-TRUE
+    }
+  }
+  result&lt;-paste(vertical,side)
   return(result)
 }
-# the orbits of several bodies as one gray line, with a gap after each orbit
+# the orbits of several bodies as one line, with a gap after each orbit
 orbit_lines&lt;-function(b,reach=Inf) {
   lines&lt;-lapply(seq_len(nrow(b)),function(k) rbind(orbit_line(b[k,],reach),NA))
   result&lt;-do.call(rbind,lines)
   result&lt;-data.frame(x=au(result$x),y=au(result$y),z=au(result$z))
   return(result)
 }
-# the Sun, and bodies as points with their names next to them
-add_sun&lt;-function(p) {
-  result&lt;-add_trace(p,x=0,y=0,z=0,type="scatter3d",mode="markers",name="Sun",
+# the Sun, and bodies as points with their names next to them; view: as in label_sides, others:
+# bodies of the same chart added apart, whose names they must not cover, and group: the legend
+# entry of their orbits, which then turn on and off with them
+add_sun&lt;-function(p,legend=TRUE) {
+  result&lt;-add_trace(p,x=0,y=0,z=0,type="scatter3d",mode="markers",name="Sun",showlegend=legend,
                     marker=list(color=sun_yellow,size=8,line=list(color=ink,width=1)),
                     hovertemplate="&lt;b&gt;Sun&lt;/b&gt;&lt;extra&gt;&lt;/extra&gt;",inherit=FALSE)
   return(result)
 }
-add_bodies&lt;-function(p,b,name,colour=ink,size=4,textposition="top center") {
+add_bodies&lt;-function(p,b,name,view,colour=ink,size=4,others=NULL,group=NULL) {
+  sides&lt;-label_sides(rbind(b[,c("x","y","z")],others[,c("x","y","z")]),view)[seq_len(nrow(b))]
   result&lt;-add_trace(p,data=data.frame(x=au(b$x),y=au(b$y),z=au(b$z),label=b$name,
                                       hover=paste0("&lt;b&gt;",b$name,"&lt;/b&gt;&lt;br&gt;",one(b$r),
                                                    " AU from the Sun")),
                     x=~x,y=~y,z=~z,type="scatter3d",mode="markers+text",name=name,text=~label,
-                    textposition=textposition,textfont=list(size=11,color=ink),
+                    textposition=sides,textfont=list(size=11,color=ink),
                     customdata=~hover,hovertemplate="%{customdata}&lt;extra&gt;&lt;/extra&gt;",
                     marker=list(color=colour,size=size,line=list(color="#ffffff",width=1)),
-                    inherit=FALSE)
+                    legendgroup=group,inherit=FALSE)
   return(result)
 }
-# a 3D chart is built once and its second copy of every number ("attrs") dropped
-finish_3d&lt;-function(p) {
+# a 3D chart is built once and its second copy of every number ("attrs") dropped. zooms: buttons
+# that zoom in and out, a label and a distance from the Sun in AU for each. At every zoom a name
+# is written only next to a body more than 6% of that distance from the Sun, so that the names of
+# the bodies close to the Sun do not pile up on it; the chart opens at the zoom of its scene
+finish_3d&lt;-function(p,zooms=NULL) {
   result&lt;-plotly_build(p)
   result$x$attrs&lt;-NULL
+  if(is.null(zooms))
+    return(result)
+  named&lt;-which(vapply(result$x$data,function(t) grepl("text",paste(t$mode,collapse="")),TRUE))
+  labels&lt;-lapply(result$x$data[named],function(t) t$text)
+  far&lt;-lapply(result$x$data[named],function(t) sqrt(t$x^2+t$y^2+t$z^2)/100)
+  zooms&lt;-c(open=result$x$layout$scene$xaxis$range[2]/100,zooms)
+  shown&lt;-lapply(zooms,function(view) Map(function(l,r) ifelse(r&gt;0.06*view,l,""),labels,far))
+  for(k in seq_along(named))
+    result$x$data[[named[k]]]$text&lt;-shown$open[[k]]
+  buttons&lt;-lapply(names(zooms)[-1],function(z) {
+    range&lt;-c(-100,100)*zooms[[z]]
+    list(label=z,method="update",
+         args=list(list(text=unname(shown[[z]])),
+                   list(scene.xaxis.range=range,scene.yaxis.range=range,scene.zaxis.range=range),
+                   as.list(named-1)))
+  })
+  result$x$layout$updatemenus&lt;-list(list(type="buttons",direction="right",x=0,y=0,xanchor="left",
+                                         yanchor="top",showactive=FALSE,buttons=buttons))
   return(result)
 }
 planets&lt;-bodies[bodies$kind=="planet",]</code></pre></div></div>
@@ -361,8 +405,9 @@ longitude&lt;-function(x,y) {
 trojans$ahead&lt;-((longitude(trojans$x,trojans$y)-longitude(jupiter$x,jupiter$y)+180)%%360)-180
 leading&lt;-trojans$ahead&gt;0
 belt_range&lt;-quantile(main_belt$a,c(0.05,0.95))
-planets_beyond_sun&lt;-planets$name[planets$name!="Earth"&amp;
-                                   (planets$x*earth$x+planets$y*earth$y)&lt;0]</code></pre></div></div>
+# the time that each planet takes to go round the Sun, in years: by Kepler's third law, the size
+# of its orbit (half its longest width, in AU) to the power 1.5
+planets$years&lt;-planets$A^1.5</code></pre></div></div>
 </details>
 </div>
 <p><strong>Eight planets in nearly one plane, and two crowds of asteroids.</strong> On 2 December 2026, the Earth was 0.986 AU from the Sun. Between Mars and Jupiter, the 2,016 brightest asteroids of the main belt orbit between 2.4 and 3.2 AU from the Sun (nine out of ten of them). Further out, Jupiter’s 1,558 brightest Trojans travel along its orbit in two crowds: 927 about 61° ahead of the planet, and 631 about 62° behind it, at the two points where the pulls of the Sun and of Jupiter hold them.</p>
@@ -383,18 +428,17 @@ for(g in list(list(data=main_belt,colour=blue,name="Main belt"),
 }
 p %&gt;%
   add_sun() %&gt;%
-  add_bodies(planets,"Planets") %&gt;%
+  add_bodies(planets,"Planets",6) %&gt;%
   chart(paste("The solar system on",when),paste(horizons_source,sbdb_source),
         margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
-        scene=space_scene(6),
-        updatemenus=zoom_menu(c(`Inner planets`=1.8,`Out to Jupiter`=6,`Out to Neptune`=32))) %&gt;%
-  finish_3d()</code></pre></div></div>
+        scene=space_scene(6)) %&gt;%
+  finish_3d(c(`Inner planets`=1.8,`Out to Jupiter`=6,`Out to Neptune`=32))</code></pre></div></div>
 </details>
 <div class="cell-output-display">
 <p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SOLAR_SYSTEM.html">Interactive chart: The solar system on 2 December 2026</a></p>
 </div>
 </div>
-<p>Each gray ring is the orbit of a planet, and each planet stands where it is today. <strong>Inner planets</strong> zooms in on Mercury, Venus, the Earth and Mars; <strong>Out to Neptune</strong> shows the four giants, and how far apart they are: the main belt and everything inside it shrink to a small disc around the Sun. Today Mercury is on the far side of the Sun from the Earth.</p>
+<p>Each gray ring is the orbit of a planet, and each planet stands where it is today. <strong>Inner planets</strong> zooms in on Mercury, Venus, the Earth and Mars; <strong>Out to Neptune</strong> shows the four giants, and how far apart they are: the main belt and everything inside it shrink to a small disc around the Sun. Seen from this side, they all go round the Sun anticlockwise: the Earth in a year, Jupiter in 11.9 years and Neptune in 165.</p>
 <hr>
 </section>
 <section id="how-far-is-far" class="level2">
@@ -422,11 +466,11 @@ voyager1_earth&lt;-sqrt((voyager1$x-earth$x)^2+(voyager1$y-earth$y)^2+(voyager1$
 light_day_words&lt;-paste0("one light-day (",one(light_day)," AU)")
 voyager_day&lt;-paste(if(today&lt;first_day) "It will be" else "It was",light_day_words,
                    "away from the Earth for the first time on",date_words(first_day))
-if(for_good&gt;first_day)
-  voyager_day&lt;-paste0(voyager_day,", and as the Earth goes round the Sun, now towards it and now ",
-                      "away, ",if(today&lt;for_good) "it will come" else "it came",
-                      " back within a light-day until ",date_words(for_good-1))
-voyager_day&lt;-paste0(voyager_day,".")
+voyager_day&lt;-if(for_good&gt;first_day)
+  paste0(voyager_day,", and as the Earth goes round the Sun, now towards it and now away, ",
+         if(today&lt;for_good) "it will come" else "it came"," back within a light-day until ",
+         date_words(for_good-1),".") else
+  paste0(voyager_day,", and it will never again be closer.")
 # light time from the Sun, in hours, to the planets, Pluto, Eris and the spacecraft
 chosen&lt;-bodies[bodies$kind=="planet"|bodies$name%in%c("Pluto","Eris"),]
 far&lt;-rbind(data.frame(name=chosen$name,r=chosen$r,colour=planet_gray),
@@ -440,7 +484,7 @@ light_words&lt;-function(hours) {
 proxima&lt;-4.24*365.25*24   # light-hours to the nearest star, Proxima Centauri, 4.24 light-years</code></pre></div></div>
 </details>
 </div>
-<p><strong>Light takes 8.3 minutes to reach us from the Sun, and almost a day to reach Voyager 1.</strong> Light from the Sun reaches Neptune in 4.1 h and Eris, 95.4 AU away today, in 13.2 h. Voyager 1, the furthest spacecraft, is 172.5 AU from the Sun: 23.9 light-hours, or 25,809 million km. Today it is 173.3 AU from the Earth, so its radio signals take 24.0 hours to reach us. It was one light-day (173.1 AU) away from the Earth for the first time on 19 November 2026.</p>
+<p><strong>Light takes 8.3 minutes to reach us from the Sun, and almost a day to reach Voyager 1.</strong> Light from the Sun reaches Neptune in 4.1 hours and Eris, 95.4 AU away today, in 13.2 hours. Voyager 1, the furthest spacecraft, is 172.5 AU from the Sun: 23.9 light-hours, or 25.8 billion km. Today it is 173.3 AU from the Earth, so its radio signals take 24.0 hours to reach us. It was one light-day (173.1 AU) away from the Earth for the first time on 19 November 2026, and it will never again be closer.</p>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
@@ -454,13 +498,13 @@ plot_ly(far,x=~hours,y=~name,type="bar",orientation="h",marker=list(color=~I(col
         x_axis=list(type="log",tickvals=c(1/60,10/60,1,10,24),
                     ticktext=c("1 min","10 min","1 h","10 h","1 day"),range=log10(c(0.02,60))),
         y_axis=list(categoryorder="array",categoryarray=far$name,title=""),
-        margin=list(t=60,b=80,l=110),note_y=-0.12)</code></pre></div></div>
+        margin=list(t=60,b=110,l=110),note_y=-0.2)</code></pre></div></div>
 </details>
 <div class="cell-output-display">
 <p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SOLAR_SYSTEM.html">Interactive chart: How long light takes to get there from the Sun, 2 December 2026</a></p>
 </div>
 </div>
-<p>Gray bars are planets, coloured bars spacecraft, in the colours of their paths in question 4. From one mark of the scale to the next, the time grows tenfold. Voyager 1 is 5.8 times as far from the Sun as Neptune, and yet the nearest star, Proxima Centauri, about 4.24 light-years away, is 1,550 times further still: Voyager 1 has been travelling for 49 years.</p>
+<p>Gray bars are planets and dwarf planets, coloured bars spacecraft, in the colours of their paths in question 4. From one mark of the scale to the next, the time grows tenfold. Voyager 1 is 5.8 times as far from the Sun as Neptune, after 49 years of travel. Yet the nearest star, Proxima Centauri, 4.24 light-years away, is about 1,550 times as far as that.</p>
 <hr>
 </section>
 <section id="what-lies-beyond-neptune" class="level2">
@@ -471,17 +515,21 @@ plot_ly(far,x=~hours,y=~name,type="bar",orientation="h",marker=list(color=~I(col
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre><code class="language-r">neptune&lt;-bodies["Neptune",]
 pluto&lt;-bodies["Pluto",]
 eris&lt;-bodies["Eris",]
-# where an orbit goes round the Sun 2 times for every 3 of Neptune's (3:2) or 1 for every 2 (2:1):
-# by Kepler's third law, at Neptune's distance times the ratio of the times to the power 2/3
-resonance&lt;-c(`3:2`=neptune$A*(3/2)^(2/3),`2:1`=neptune$A*2^(2/3))
+# where an orbit goes round the Sun 2 times for every 3 of Neptune's (3:2), 1 for every 2 (2:1) or
+# 2 for every 5 (5:2): by Kepler's third law, at the size of Neptune's orbit times the ratio of the
+# times to the power 2/3
+resonance&lt;-c(`3:2`=neptune$A*(3/2)^(2/3),`2:1`=neptune$A*2^(2/3),`5:2`=neptune$A*(5/2)^(2/3))
 near_32&lt;-abs(kuiper$a-resonance[["3:2"]])&lt;0.4
 classical&lt;-kuiper$a&gt;42&amp;kuiper$a&lt;resonance[["2:1"]]
-beyond_50&lt;-mean(kuiper$a&gt;50)
+# orbits larger than 50 AU, and those of them that are nearly round: their furthest point less than
+# 1.5 times as far from the Sun as their closest (a shape, e, below 0.2)
+beyond_50&lt;-kuiper$a&gt;50
+round_50&lt;-beyond_50&amp;kuiper$e&lt;0.2
 pluto_perihelion&lt;-jd_date(pluto$Tp)
 inside_neptune&lt;-pluto$QR&lt;neptune$QR</code></pre></div></div>
 </details>
 </div>
-<p><strong>Thousands of icy bodies, gathered at the distances where Neptune lets them be.</strong> JPL’s database knows 8,445 objects whose orbits lie beyond Neptune’s. 773 of them, 9%, sit within 0.4 AU of 39.4 AU, where an orbit goes round the Sun twice while Neptune goes round three times (the <strong>3:2 resonance</strong>). Pluto is one of them, and so they are called <strong>plutinos</strong>: its orbit comes closer to the Sun than Neptune’s (its last perihelion was in 1989), but the rhythm keeps Pluto and Neptune from ever meeting (<a href="https://doi.org/10.1086/117532">Malhotra 1995</a>). 3,742 more, the <strong>classical belt</strong>, orbit between 42 AU and the 2:1 resonance at 47.7 AU, and only 27% have orbits larger than 50 AU: the belt seems to end there (<a href="https://doi.org/10.1086/320917">Trujillo and Brown 2001</a>). Today Pluto is 35.7 AU from the Sun, and Eris, the most massive dwarf planet known, 95.4 AU.</p>
+<p><strong>Thousands of icy bodies, gathered where Neptune’s rhythm lets them be.</strong> JPL’s database knows the orbits of 8,444 objects beyond Neptune’s. 773 of them, 9%, have orbits within 0.4 AU of 39.4 AU in size, where a body goes round the Sun twice while Neptune goes round three times (the <strong>3:2 resonance</strong>). Pluto is one of them, and so they are called <strong>plutinos</strong>: its orbit comes closer to the Sun than Neptune’s (its last perihelion was in 1989), but the rhythm keeps the two from ever meeting. That many bodies would share Pluto’s rhythm, and gather at the 2:1 resonance (47.7 AU) too, was predicted when only a few were known (<a href="https://doi.org/10.1086/117532">Malhotra 1995</a>). 3,741 more, the <strong>classical belt</strong>, have orbits between 42 AU and the 2:1 resonance. Further out the crowd changes: 27% of the orbits are larger than 50 AU, but only 87 of these 2,266 are nearly round. The rest are long and stretched, most of them thought to belong to bodies that Neptune threw outward (the <strong>scattered disc</strong>): the belt of nearly round orbits seems to end near 50 AU (<a href="https://doi.org/10.1086/320917">Trujillo and Brown 2001</a>). Today Pluto is 35.7 AU from the Sun, and Eris, the most massive dwarf planet known, 95.4 AU.</p>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
@@ -499,13 +547,12 @@ plot_ly() %&gt;%
             hovertemplate="%{customdata}&lt;extra&gt;&lt;/extra&gt;",
             marker=list(color=green,size=1.6,line=list(width=0)),inherit=FALSE) %&gt;%
   add_sun() %&gt;%
-  add_bodies(rbind(planets[planets$name%in%c("Jupiter","Saturn","Uranus","Neptune"),],dwarfs),
-             "Planets and dwarf planets") %&gt;%
+  add_bodies(bodies[c("Jupiter","Saturn","Uranus","Neptune",dwarfs$name),],
+             "Planets and dwarf planets",55) %&gt;%
   chart(paste("Beyond Neptune on",when),paste(horizons_source,sbdb_source),
         margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
-        scene=space_scene(55),
-        updatemenus=zoom_menu(c(`The Kuiper belt`=55,`Out to Eris`=100))) %&gt;%
-  finish_3d()</code></pre></div></div>
+        scene=space_scene(55)) %&gt;%
+  finish_3d(c(`The Kuiper belt`=55,`Out to Eris`=100))</code></pre></div></div>
 </details>
 <div class="cell-output-display">
 <p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SOLAR_SYSTEM.html">Interactive chart: Beyond Neptune on 2 December 2026</a></p>
@@ -521,20 +568,21 @@ marks&lt;-lapply(names(resonance),function(k)
   list(type="line",x0=resonance[[k]],x1=resonance[[k]],y0=0,y1=1,yref="paper",
        line=list(color=dark_gray,width=1.5,dash="dot")))
 labels&lt;-lapply(names(resonance),function(k)
-  list(x=resonance[[k]],y=1,yref="paper",text=paste(k,"with Neptune"),showarrow=FALSE,
+  list(x=resonance[[k]],y=1,yref="paper",text=k,showarrow=FALSE,
        xanchor="left",yanchor="top",xshift=4,font=list(size=12,color=dark_gray)))
 plot_ly(bars,x=~a,y=~objects,type="bar",marker=list(color=green),
         hovertemplate="%{x:.1f} AU: %{y} objects&lt;extra&gt;&lt;/extra&gt;") %&gt;%
-  chart("Objects beyond Neptune by the size of their orbit","NASA JPL Small-Body Database.",
+  chart("Objects beyond Neptune by the size of their orbit, and Neptune's rhythms",
+        "NASA JPL Small-Body Database.",
         "Objects (every half AU)","Half the longest width of the orbit, AU",
         x_axis=list(range=c(30,80),showgrid=FALSE),shapes=marks,annotations=labels,bargap=0.05,
         margin=list(t=70,b=100),note_y=-0.25)</code></pre></div></div>
 </details>
 <div class="cell-output-display">
-<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SOLAR_SYSTEM.html">Interactive chart: Objects beyond Neptune by the size of their orbit</a></p>
+<p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SOLAR_SYSTEM.html">Interactive chart: Objects beyond Neptune by the size of their orbit, and Neptune&#x27;s rhythms</a></p>
 </div>
 </div>
-<p>Each bar counts the orbits of one size, measured by half their longest width. Neptune’s pull has emptied some sizes and filled others: the bodies that share a rhythm with it are protected from its pull, and others were thrown out of the belt long ago, or into it.</p>
+<p>Each bar counts the orbits of one size, measured by half their longest width, and the dotted lines mark Neptune’s rhythms. The tall spike at 39.4 AU is the plutinos; the broad hump from 42 AU is the classical belt, which ends at the 2:1 resonance; and further out, a smaller spike sits at 55.4 AU, where a body goes round the Sun twice while Neptune goes round five times (the 5:2 resonance).</p>
 <hr>
 </section>
 <section id="where-are-the-spacecraft-going" class="level2">
@@ -561,7 +609,7 @@ events$r&lt;-mapply(distance_on,events$name,events$date)
 furthest&lt;-probes[order(-probes$r),]</code></pre></div></div>
 </details>
 </div>
-<p><strong>Five spacecraft are leaving the solar system for good.</strong> NASA counts five on paths that will take them out of the solar system (<a href="https://science.nasa.gov/mission/pioneer-11/">NASA 2025b</a>). Voyager 1 is the furthest, 172.5 AU from the Sun, and moves away by 3.6 AU a year; then come Voyager 2 (144.6 AU), Pioneer 10 (142.4 AU), Pioneer 11 (118.3 AU) and New Horizons, launched in 2006 to Pluto, at 66.2 AU. Voyager 1 left the heliosphere for interstellar space in August 2012, 121.6 AU from the Sun (<a href="https://doi.org/10.1126/science.1241681">Gurnett et al.&nbsp;2013</a>), and Voyager 2 in November 2018, at about 119 AU (<a href="https://doi.org/10.1038/s41550-019-0928-3">Stone et al.&nbsp;2019</a>). The two Pioneers are silent: Pioneer 11 sent its last data in November 1995, 44 AU from the Sun, and Pioneer 10 its last signal in January 2003, at 82 AU (<a href="https://science.nasa.gov/mission/pioneer-10/">NASA 2025a</a>, <a href="https://science.nasa.gov/mission/pioneer-11/">2025b</a>); their places today are computed from the paths they were on.</p>
+<p><strong>Five spacecraft are on paths that will take them out of the solar system for good</strong> (<a href="https://science.nasa.gov/mission/pioneer-11/">NASA 2025b</a>). Voyager 1 is the furthest, 172.5 AU from the Sun, and moves away by 3.6 AU a year; then come Voyager 2 (144.6 AU), Pioneer 10 (142.4 AU), Pioneer 11 (118.3 AU) and New Horizons, launched in 2006 to Pluto, at 66.2 AU. Voyager 1 left the heliosphere for interstellar space in August 2012, 121.6 AU from the Sun (<a href="https://doi.org/10.1126/science.1241681">Gurnett et al.&nbsp;2013</a>), and Voyager 2 in November 2018, at about 119 AU (<a href="https://doi.org/10.1038/s41550-019-0928-3">Stone et al.&nbsp;2019</a>). The two Pioneers are silent: Pioneer 11 sent its last data in November 1995, 44 AU from the Sun, and Pioneer 10 its last signal in January 2003, at 82 AU (<a href="https://science.nasa.gov/mission/pioneer-10/">NASA 2025a</a>, <a href="https://science.nasa.gov/mission/pioneer-11/">2025b</a>); their places today are computed from the paths they were on.</p>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
@@ -570,28 +618,29 @@ p&lt;-plot_ly() %&gt;%
   add_trace(data=orbit_lines(outer),x=~x,y=~y,z=~z,type="scatter3d",mode="lines",
             name="Orbits of Jupiter to Neptune",line=list(color=orbit_gray,width=2),
             hoverinfo="skip")
+# where each spacecraft is today, with its name on the side away from the Sun
+ends&lt;-do.call(rbind,lapply(probes$name,function(k) cbind(name=k,paths[[k]][nrow(paths[[k]]),])))
+ends$side&lt;-label_sides(ends,180)
 for(k in probes$name) {
   path&lt;-paths[[k]]
   line&lt;-data.frame(x=au(path$x),y=au(path$y),z=au(path$z),
                    hover=paste0("&lt;b&gt;",k,"&lt;/b&gt;&lt;br&gt;",date_words(path$date),": ",one(path$r),
                                 " AU from the Sun"))
-  p&lt;-add_trace(p,data=line,x=~x,y=~y,z=~z,type="scatter3d",mode="lines",name=k,
+  p&lt;-add_trace(p,data=line,x=~x,y=~y,z=~z,type="scatter3d",mode="lines",name=k,legendgroup=k,
                line=list(color=probe_colour[[k]],width=4),customdata=~hover,
                hovertemplate="%{customdata}&lt;extra&gt;&lt;/extra&gt;",inherit=FALSE)
-  end&lt;-line[nrow(line),]
-  p&lt;-add_trace(p,data=end,x=~x,y=~y,z=~z,type="scatter3d",mode="markers+text",text=k,
-               textposition="top center",textfont=list(size=11,color=ink),showlegend=FALSE,
-               marker=list(color=probe_colour[[k]],size=5),customdata=~hover,
-               hovertemplate="%{customdata}&lt;extra&gt;&lt;/extra&gt;",inherit=FALSE)
+  p&lt;-add_trace(p,data=line[nrow(line),],x=~x,y=~y,z=~z,type="scatter3d",mode="markers+text",
+               text=k,textposition=ends$side[ends$name==k],textfont=list(size=11,color=ink),
+               legendgroup=k,showlegend=FALSE,marker=list(color=probe_colour[[k]],size=5),
+               customdata=~hover,hovertemplate="%{customdata}&lt;extra&gt;&lt;/extra&gt;",inherit=FALSE)
 }
 p %&gt;%
-  add_sun() %&gt;%
+  add_sun(legend=FALSE) %&gt;%
   chart(paste("Five spacecraft leaving the solar system, from launch to",when),
         "NASA JPL Horizons: the path of each spacecraft, Sun-centred, on the ecliptic.",
         margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
-        scene=space_scene(180),
-        updatemenus=zoom_menu(c(`Today`=180,`The planets`=35))) %&gt;%
-  finish_3d()</code></pre></div></div>
+        scene=space_scene(180)) %&gt;%
+  finish_3d(c(`Today`=180,`The planets`=35))</code></pre></div></div>
 </details>
 <div class="cell-output-display">
 <p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SOLAR_SYSTEM.html">Interactive chart: Five spacecraft leaving the solar system, from launch to 2 December 2026</a></p>
@@ -609,18 +658,28 @@ p&lt;-add_trace(p,data=events,x=~date,y=~round(r,1),type="scatter",mode="markers
              name="Left the heliosphere, or last signal",text=~paste(name,what),
              marker=list(color=ink,size=8,symbol="circle-open",line=list(width=2)),
              hovertemplate="%{text}: %{y} AU&lt;extra&gt;&lt;/extra&gt;")
-ends&lt;-lapply(probes$name,function(k)
-  list(x=today,y=probes$r[probes$name==k],text=k,showarrow=FALSE,xanchor="left",xshift=6,
-       font=list(size=11,color=ink)))
+# the names at the ends of the lines; two that would be closer than 7% of the height are moved
+# apart, each by half of what is missing
+end_labels&lt;-probes[order(probes$r),c("name","r")]
+gap&lt;-0.07*max(end_labels$r)
+for(k in seq_len(nrow(end_labels))[-1]) {
+  missing&lt;-gap-(end_labels$r[k]-end_labels$r[k-1])
+  if(missing&gt;0)
+    end_labels$r[c(k-1,k)]&lt;-end_labels$r[c(k-1,k)]+c(-1,1)*missing/2
+}
+labels&lt;-lapply(seq_len(nrow(end_labels)),function(k)
+  list(x=today,y=end_labels$r[k],text=end_labels$name[k],showarrow=FALSE,xanchor="left",
+       xshift=6,font=list(size=11,color=ink)))
 chart(p,"Distance from the Sun","NASA JPL Horizons: the path of each spacecraft.",
-      "AU from the Sun","",x_axis=list(showgrid=FALSE),annotations=ends,
-      hovermode="x unified",legend=legend_top,margin=list(t=110,b=80,r=100),note_y=-0.12)</code></pre></div></div>
+      "AU from the Sun","",x_axis=list(showgrid=FALSE,range=c(as.Date("1971-01-01"),today+365)),
+      annotations=labels,hovermode="x unified",legend=legend_top,
+      margin=list(t=110,b=80,r=100),note_y=-0.12)</code></pre></div></div>
 </details>
 <div class="cell-output-display">
 <p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SOLAR_SYSTEM.html">Interactive chart: Distance from the Sun</a></p>
 </div>
 </div>
-<p>The lines climb in jumps where a spacecraft passed close to a planet, whose gravity threw it outward: Jupiter for all five, then Saturn for Pioneer 11 and the Voyagers, and Uranus and Neptune for Voyager 2. Today they are all coasting.</p>
+<p>Each line bends upward where its spacecraft passed close to a planet, whose gravity threw it outward faster: Jupiter for all five, then Saturn for Pioneer 11 and the two Voyagers, and Uranus and Neptune for Voyager 2. Since their last pass, they have been coasting along almost straight lines.</p>
 <hr>
 </section>
 <section id="which-comets-come-back-and-which-never-will" class="level2">
@@ -629,12 +688,32 @@ chart(p,"Distance from the Sun","NASA JPL Horizons: the path of each spacecraft.
 <details open="" class="code-fold">
 <summary>Code</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre><code class="language-r">halley&lt;-bodies["Halley's comet",]
+# the time that a body takes to go round the Sun, in years: Kepler's third law
 period_years&lt;-function(b) {
-  result&lt;-b$A^1.5   # Kepler's third law: years, for half the longest width in AU
+  result&lt;-b$A^1.5
   return(result)
 }
-halley_next&lt;-jd_date(halley$Tp)
-halley_aphelion&lt;-halley_next-period_years(halley)*365.25/2
+# the orbit of today puts Halley's next perihelion on a date; its path in Horizons, which takes in
+# the pulls of the planets, gives the real one (hour by hour, within 15 days of that date), and the
+# days of its last perihelion and of its furthest point (a period and half a period earlier)
+halley_path&lt;-function(middle,days,step) {
+  window&lt;-format(middle+c(-days,days))
+  path&lt;-horizons_table(download_kept(horizons("DES=1P;CAP","VECTORS",window[1],window[2],step),
+                                     paste0("horizons_halley_",paste(window,collapse="_"),
+                                            ".json")))
+  result&lt;-data.frame(time=as.POSIXct((path$JDTDB-2440587.5)*86400,origin="1970-01-01",tz="UTC"),
+                     r=sqrt(path$X^2+path$Y^2+path$Z^2))
+  return(result)
+}
+orbit_next&lt;-jd_date(halley$Tp)
+period_days&lt;-round(period_years(halley)*365.25)
+around&lt;-halley_path(orbit_next,15,"1 h")
+halley_next&lt;-as.Date(around$time[which.min(around$r)])
+around&lt;-halley_path(orbit_next-period_days,60,"1 d")
+halley_last&lt;-as.Date(around$time[which.min(around$r)])
+around&lt;-halley_path(orbit_next-round(period_days/2),90,"1 d")
+halley_aphelion&lt;-as.Date(around$time[which.max(around$r)])
+halley_far&lt;-max(around$r)
 comet67p&lt;-bodies["Comet 67P",]
 hale_bopp&lt;-bodies["Comet Hale–Bopp",]
 visitors&lt;-bodies[bodies$kind=="visitor",]
@@ -642,38 +721,40 @@ visitors&lt;-bodies[bodies$kind=="visitor",]
 # the speed of the Earth on its orbit times the square root of 1 over the size
 visitors$speed&lt;-29.7847/sqrt(-visitors$A)
 visitors$perihelion&lt;-jd_date(visitors$Tp)
-discovered&lt;-c(`1I/ʻOumuamua`="October 2017",`2I/Borisov`="August 2019",`3I/ATLAS`="July 2025")</code></pre></div></div>
+atlas&lt;-visitors["3I/ATLAS",]</code></pre></div></div>
 </details>
 </div>
-<p><strong>Comets on closed orbits come back; the three visitors from other stars never will.</strong> Halley’s comet is 35.0 AU from the Sun, near the far end of its orbit, which it passed in November 2023: it is coming back, and will be closest to the Sun on 1 August 2061, 75 years after its last visit. Comet 67P, which the Rosetta spacecraft orbited and landed on, goes round in 6.4 years. Hale–Bopp, the bright comet of 1997, passed perihelion on 29 March 1997 and is now 51.4 AU out, on an orbit that takes about 2,400 years. The three visitors from other stars came on open orbits, faster than the Sun’s gravity can hold: 1I/ʻOumuamua (found in October 2017, passing the Sun at 26 km/s more than it needed to escape); 2I/Borisov (found in August 2019, passing the Sun at 32 km/s more than it needed to escape); 3I/ATLAS (found in July 2025, passing the Sun at 58 km/s more than it needed to escape) (<a href="https://doi.org/10.1038/nature25020">Meech et al.&nbsp;2017</a>; <a href="https://doi.org/10.1038/s41550-019-0931-8">Guzik et al.&nbsp;2020</a>; <a href="https://minorplanetcenter.net/mpec/K25/K25N12.html">MPC 2025</a>).</p>
+<p><strong>Comets on closed orbits come back; the three visitors from other stars never will.</strong> Halley’s comet is 35.0 AU from the Sun. It passed the far end of its orbit on 9 December 2023, 35.1 AU out, and is on its way back: it will be closest to the Sun on 28 July 2061, 75 years after its last visit, in February 1986. Comet 67P, which ESA’s Rosetta spacecraft visited, goes round in 6.4 years, and Hale–Bopp, the bright comet of 1997, now 51.4 AU out, in about 2,400. The three visitors from other stars, ʻOumuamua (found in October 2017), Borisov (August 2019) and 3I/ATLAS (July 2025), came on open orbits (<a href="https://doi.org/10.1038/nature25020">Meech et al.&nbsp;2017</a>; <a href="https://doi.org/10.1038/s41550-019-0931-8">Guzik et al.&nbsp;2020</a>; <a href="https://minorplanetcenter.net/mpec/K25/K25N12.html">MPC 2025</a>). Far from the Sun, before its gravity sped them up and after it slowed them down again, they move at 26, 32 and 58 km/s: too fast for the Sun to hold them. 3I/ATLAS was closest to the Sun on 29 October 2025 and is already 13.9 AU away.</p>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre><code class="language-r">comets&lt;-bodies[bodies$kind=="comet",]
-reach&lt;-45
+reach&lt;-60
 p&lt;-plot_ly() %&gt;%
   add_trace(data=orbit_lines(planets),x=~x,y=~y,z=~z,type="scatter3d",mode="lines",
             name="Orbits of the planets",line=list(color=orbit_gray,width=2),hoverinfo="skip") %&gt;%
   add_trace(data=orbit_lines(comets,reach),x=~x,y=~y,z=~z,type="scatter3d",mode="lines",
-            name="Comets of the Sun",line=list(color=blue,width=3),hoverinfo="skip") %&gt;%
+            name="Comets of the Sun",legendgroup="comets",showlegend=FALSE,
+            line=list(color=blue,width=3),hoverinfo="skip") %&gt;%
   add_trace(data=orbit_lines(visitors,reach),x=~x,y=~y,z=~z,type="scatter3d",mode="lines",
-            name="Visitors from other stars",line=list(color=orange,width=3),hoverinfo="skip")
+            name="Visitors from other stars",legendgroup="visitors",showlegend=FALSE,
+            line=list(color=orange,width=3),hoverinfo="skip")
 p %&gt;%
-  add_sun() %&gt;%
-  add_bodies(comets,"Comets today",colour=blue) %&gt;%
-  add_bodies(visitors,"Visitors today",colour=orange) %&gt;%
+  add_sun(legend=FALSE) %&gt;%
+  add_bodies(comets,"Comets of the Sun",reach,colour=blue,others=visitors,group="comets") %&gt;%
+  add_bodies(visitors,"Visitors from other stars",reach,colour=orange,others=comets,
+             group="visitors") %&gt;%
   chart(paste("Comets and visitors from other stars on",when),
         paste(horizons_source,"Orbits drawn out to",reach,"AU from the Sun."),
         margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
-        scene=space_scene(6),
-        updatemenus=zoom_menu(c(`Out to Jupiter`=6,`Out to Neptune`=40))) %&gt;%
-  finish_3d()</code></pre></div></div>
+        scene=space_scene(reach)) %&gt;%
+  finish_3d(c(`Out to Jupiter`=6,`Out to Neptune`=32,`Out to 60 AU`=reach))</code></pre></div></div>
 </details>
 <div class="cell-output-display">
 <p><a href="https://sedzinfo.github.io/vignettes/illustration/ILLUSTRATION_SOLAR_SYSTEM.html">Interactive chart: Comets and visitors from other stars on 2 December 2026</a></p>
 </div>
 </div>
-<p>The orbits are drawn out to 45 AU: Hale–Bopp’s goes on to about 362 AU, and the visitors’ paths go on for ever. A comet on a closed orbit returns on time, give or take a few days for the pulls of the planets; a visitor passes once, and leaves.</p>
+<p>The orbits are drawn out to 60 AU: Hale–Bopp’s goes on to about 362 AU, and the visitors’ paths go on for ever. A comet on a closed orbit comes back; a visitor passes once, and leaves.</p>
 <hr>
 </section>
 <section id="so-what-does-it-mean" class="level2">
@@ -682,11 +763,11 @@ p %&gt;%
 <ol type="1">
 <li><strong>The planets</strong> orbit in nearly one plane, with the main belt of asteroids between Mars and Jupiter and Jupiter’s 1,558 Trojans in two crowds on its orbit.</li>
 <li><strong>Distances</strong>: light from the Sun reaches the Earth in 8.3 minutes, Neptune in 4.1 hours, and Voyager 1 in 23.9 hours.</li>
-<li><strong>Beyond Neptune</strong>, 8,445 known bodies gather where Neptune’s rhythm protects them, and thin out beyond 50 AU.</li>
-<li><strong>Five spacecraft</strong> are leaving; the two Voyagers have already crossed into interstellar space, and still send data.</li>
+<li><strong>Beyond Neptune</strong>, 8,444 known bodies gather where Neptune’s rhythm protects them, and thin out beyond 50 AU.</li>
+<li><strong>Five spacecraft</strong> are leaving; the two Voyagers have already crossed into interstellar space.</li>
 <li><strong>Comets</strong> on closed orbits come back, Halley’s in 2061; the three visitors from other stars pass once.</li>
 </ol>
-<p><strong>What this does not show.</strong> The orbits are those of today: the planets pull on each other, and on every small body, so each orbit changes slowly, and a comet’s next perihelion can come a few days earlier or later than its orbit of today says. The Sun, the planets and the dots of the small bodies are not drawn to scale: at the scale of the orbits even the Sun would be smaller than a pixel. The asteroids shown are only the brightest of the main belt and of the Trojans: hundreds of thousands more are known. The objects beyond Neptune are those that JPL’s database knows, which is where telescopes have looked, not all that are there. And the solar system goes on far beyond the furthest of them: the Oort cloud, from which long-period comets are thought to come, has never been seen.</p>
+<p><strong>What this does not show.</strong> The orbits are those of today: the planets pull on each other, and on every small body, so each orbit changes slowly, and a comet’s next perihelion can come a few days earlier or later than its orbit of today says: for Halley’s comet, the orbit of today says 1 August 2061, its path, which takes in the pulls of the planets, 28 July 2061. The Sun, the planets and the dots of the small bodies are not drawn to scale: at the scale of the orbits even the Sun would be smaller than a pixel. The asteroids shown are only the brightest of the main belt and of the Trojans: hundreds of thousands more are known. The objects beyond Neptune are those that JPL’s database knows, which is where telescopes have looked, not all that are there. And the solar system goes on far beyond the furthest of them: the Oort cloud, from which long-period comets are thought to come, has never been seen.</p>
 <hr>
 </section>
 <section id="sources" class="level2">
