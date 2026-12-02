@@ -119,6 +119,8 @@ sbdb<-function(class,condition=NULL) {
   for(v in c("a","e","i","om","w","ma","epoch","H"))
     result[[v]]<-as.numeric(result[[v]])
   result$name<-trimws(result$full_name)
+  # a body whose orbit is too poorly known to place it on it (no mean anomaly) is left out
+  result<-result[complete.cases(result[,c("a","e","i","om","w","ma","epoch")]),]
   return(result)
 }
 ```
@@ -348,8 +350,9 @@ longitude<-function(x,y) {
 trojans$ahead<-((longitude(trojans$x,trojans$y)-longitude(jupiter$x,jupiter$y)+180)%%360)-180
 leading<-trojans$ahead>0
 belt_range<-quantile(main_belt$a,c(0.05,0.95))
-planets_beyond_sun<-planets$name[planets$name!="Earth"&
-                                   (planets$x*earth$x+planets$y*earth$y)<0]
+# the time that each planet takes to go round the Sun, in years: by Kepler's third law, the size
+# of its orbit (half its longest width, in AU) to the power 1.5
+planets$years<-planets$A^1.5
 ```
 
 **Eight planets in nearly one plane, and two crowds of asteroids.** On `r when`, the Earth was `r format(round(earth$r,3),nsmall=3)` AU from the Sun. Between Mars and Jupiter, the `r number(nrow(main_belt))` brightest asteroids of the main belt orbit between `r one(belt_range[[1]])` and `r one(belt_range[[2]])` AU from the Sun (nine out of ten of them). Further out, Jupiter's `r number(nrow(trojans))` brightest Trojans travel along its orbit in two crowds: `r number(sum(leading))` about `r number(median(trojans$ahead[leading]))`° ahead of the planet, and `r number(sum(!leading))` about `r number(-median(trojans$ahead[!leading]))`° behind it, at the two points where the pulls of the Sun and of Jupiter hold them.
@@ -378,7 +381,7 @@ p %>%
   finish_3d()
 ```
 
-Each gray ring is the orbit of a planet, and each planet stands where it is today. **Inner planets** zooms in on Mercury, Venus, the Earth and Mars; **Out to Neptune** shows the four giants, and how far apart they are: the main belt and everything inside it shrink to a small disc around the Sun. Today `r if(length(planets_beyond_sun)) paste(paste(planets_beyond_sun,collapse=", "),if(length(planets_beyond_sun)>1) "are" else "is","on the far side of the Sun from the Earth") else "no planet is on the far side of the Sun from the Earth"`.
+Each gray ring is the orbit of a planet, and each planet stands where it is today. **Inner planets** zooms in on Mercury, Venus, the Earth and Mars; **Out to Neptune** shows the four giants, and how far apart they are: the main belt and everything inside it shrink to a small disc around the Sun. Seen from this side, they all go round the Sun anticlockwise: the Earth in a year, Jupiter in `r one(planets["Jupiter","years"])` years and Neptune in `r number(planets["Neptune","years"])`.
 
 ---
 
@@ -405,11 +408,11 @@ voyager1_earth<-sqrt((voyager1$x-earth$x)^2+(voyager1$y-earth$y)^2+(voyager1$z-e
 light_day_words<-paste0("one light-day (",one(light_day)," AU)")
 voyager_day<-paste(if(today<first_day) "It will be" else "It was",light_day_words,
                    "away from the Earth for the first time on",date_words(first_day))
-if(for_good>first_day)
-  voyager_day<-paste0(voyager_day,", and as the Earth goes round the Sun, now towards it and now ",
-                      "away, ",if(today<for_good) "it will come" else "it came",
-                      " back within a light-day until ",date_words(for_good-1))
-voyager_day<-paste0(voyager_day,".")
+voyager_day<-if(for_good>first_day)
+  paste0(voyager_day,", and as the Earth goes round the Sun, now towards it and now away, ",
+         if(today<for_good) "it will come" else "it came"," back within a light-day until ",
+         date_words(for_good-1),".") else
+  paste0(voyager_day,", and it will never again be closer.")
 # light time from the Sun, in hours, to the planets, Pluto, Eris and the spacecraft
 chosen<-bodies[bodies$kind=="planet"|bodies$name%in%c("Pluto","Eris"),]
 far<-rbind(data.frame(name=chosen$name,r=chosen$r,colour=planet_gray),
@@ -423,7 +426,7 @@ light_words<-function(hours) {
 proxima<-4.24*365.25*24   # light-hours to the nearest star, Proxima Centauri, 4.24 light-years
 ```
 
-**Light takes `r one(light_seconds/60)` minutes to reach us from the Sun, and almost a day to reach Voyager 1.** Light from the Sun reaches Neptune in `r light_words(bodies["Neptune","r"]*light_seconds/3600)` and Eris, `r one(bodies["Eris","r"])` AU away today, in `r light_words(bodies["Eris","r"]*light_seconds/3600)`. Voyager 1, the furthest spacecraft, is `r one(voyager1$r)` AU from the Sun: `r one(voyager1$r*light_seconds/3600)` light-hours, or `r number(voyager1$r*149.5978707)` million km. Today it is `r one(voyager1_earth)` AU from the Earth, so its radio signals take `r one(voyager1_earth*light_seconds/3600)` hours to reach us. `r voyager_day`
+**Light takes `r one(light_seconds/60)` minutes to reach us from the Sun, and almost a day to reach Voyager 1.** Light from the Sun reaches Neptune in `r light_words(bodies["Neptune","r"]*light_seconds/3600)` and Eris, `r one(bodies["Eris","r"])` AU away today, in `r light_words(bodies["Eris","r"]*light_seconds/3600)`. Voyager 1, the furthest spacecraft, is `r one(voyager1$r)` AU from the Sun: `r one(voyager1$r*light_seconds/3600)` light-hours, or `r one(voyager1$r*0.1495978707)` billion km. Today it is `r one(voyager1_earth)` AU from the Earth, so its radio signals take `r one(voyager1_earth*light_seconds/3600)` hours to reach us. `r voyager_day`
 
 ```{r far, fig.height = 5.4}
 #| fig-alt: "Bar chart of how long light takes to reach each planet, Pluto, Eris and five spacecraft from the Sun, on a logarithmic scale: minutes for the inner planets, hours for the outer ones, and almost a day for Voyager 1"
@@ -440,7 +443,7 @@ plot_ly(far,x=~hours,y=~name,type="bar",orientation="h",marker=list(color=~I(col
         margin=list(t=60,b=80,l=110),note_y=-0.12)
 ```
 
-Gray bars are planets, coloured bars spacecraft, in the colours of their paths in question 4. From one mark of the scale to the next, the time grows tenfold. Voyager 1 is `r one(voyager1$r/bodies["Neptune","r"])` times as far from the Sun as Neptune, and yet the nearest star, Proxima Centauri, about 4.24 light-years away, is `r number(round(proxima/(voyager1$r*light_seconds/3600),-1))` times further still: Voyager 1 has been travelling for `r number(as.numeric(today-as.Date("1977-09-05"))/365.25)` years.
+Gray bars are planets and dwarf planets, coloured bars spacecraft, in the colours of their paths in question 4. From one mark of the scale to the next, the time grows tenfold. Voyager 1 is `r one(voyager1$r/bodies["Neptune","r"])` times as far from the Sun as Neptune, after `r number(as.numeric(today-as.Date("1977-09-05"))/365.25)` years of travel. Yet the nearest star, Proxima Centauri, 4.24 light-years away, is about `r number(round(proxima/(voyager1$r*light_seconds/3600),-1))` times as far as that.
 
 ---
 
@@ -455,12 +458,15 @@ eris<-bodies["Eris",]
 resonance<-c(`3:2`=neptune$A*(3/2)^(2/3),`2:1`=neptune$A*2^(2/3))
 near_32<-abs(kuiper$a-resonance[["3:2"]])<0.4
 classical<-kuiper$a>42&kuiper$a<resonance[["2:1"]]
-beyond_50<-mean(kuiper$a>50)
+# orbits larger than 50 AU, and those of them that are nearly round: their furthest point less than
+# 1.5 times as far from the Sun as their closest (a shape, e, below 0.2)
+beyond_50<-kuiper$a>50
+round_50<-beyond_50&kuiper$e<0.2
 pluto_perihelion<-jd_date(pluto$Tp)
 inside_neptune<-pluto$QR<neptune$QR
 ```
 
-**Thousands of icy bodies, gathered at the distances where Neptune lets them be.** JPL's database knows `r number(nrow(kuiper))` objects whose orbits lie beyond Neptune's. `r number(sum(near_32))` of them, `r round(100*mean(near_32))`%, sit within 0.4 AU of `r one(resonance[["3:2"]])` AU, where an orbit goes round the Sun twice while Neptune goes round three times (the **3:2 resonance**). Pluto is one of them, and so they are called **plutinos**: its orbit comes `r if(inside_neptune) "closer to the Sun than Neptune's" else "close to Neptune's"` (its last perihelion was in `r format(pluto_perihelion,"%Y")`), but the rhythm keeps Pluto and Neptune from ever meeting ([Malhotra 1995](https://doi.org/10.1086/117532)). `r number(sum(classical))` more, the **classical belt**, orbit between 42 AU and the 2:1 resonance at `r one(resonance[["2:1"]])` AU, and only `r round(100*beyond_50)`% have orbits larger than 50 AU: the belt seems to end there ([Trujillo and Brown 2001](https://doi.org/10.1086/320917)). Today Pluto is `r one(pluto$r)` AU from the Sun, and Eris, the most massive dwarf planet known, `r one(eris$r)` AU.
+**Thousands of icy bodies, gathered where Neptune's rhythm lets them be.** JPL's database knows the orbits of `r number(nrow(kuiper))` objects beyond Neptune's. `r number(sum(near_32))` of them, `r round(100*mean(near_32))`%, have orbits within 0.4 AU of `r one(resonance[["3:2"]])` AU in size, where a body goes round the Sun twice while Neptune goes round three times (the **3:2 resonance**). Pluto is one of them, and so they are called **plutinos**: its orbit comes `r if(inside_neptune) "closer to the Sun than Neptune's" else "close to Neptune's"` (its last perihelion was in `r format(pluto_perihelion,"%Y")`), but the rhythm keeps the two from ever meeting. That many bodies would share Pluto's rhythm, and gather at the 2:1 resonance (`r one(resonance[["2:1"]])` AU) too, was predicted when only a few were known ([Malhotra 1995](https://doi.org/10.1086/117532)). `r number(sum(classical))` more, the **classical belt**, have orbits between 42 AU and the 2:1 resonance. Further out the crowd changes: `r round(100*mean(beyond_50))`% of the orbits are larger than 50 AU, but only `r number(sum(round_50))` of these `r number(sum(beyond_50))` are nearly round. The rest are long and stretched, the orbits of bodies thought to have been thrown outward by Neptune (the **scattered disc**): the belt of nearly round orbits seems to end near 50 AU ([Trujillo and Brown 2001](https://doi.org/10.1086/320917)). Today Pluto is `r one(pluto$r)` AU from the Sun, and Eris, the most massive dwarf planet known, `r one(eris$r)` AU.
 
 ```{r kuiper, fig.height = 7}
 #| fig-alt: "3D chart of the Kuiper belt today: a wide, thick ring of thousands of green points around the orbits of the planets, with the orbits of the dwarf planets Pluto, Haumea, Makemake and Eris as gray lines, tilted to the plane of the planets"
@@ -478,7 +484,7 @@ plot_ly() %>%
             hovertemplate="%{customdata}<extra></extra>",
             marker=list(color=green,size=1.6,line=list(width=0)),inherit=FALSE) %>%
   add_sun() %>%
-  add_bodies(rbind(planets[planets$name%in%c("Jupiter","Saturn","Uranus","Neptune"),],dwarfs),
+  add_bodies(bodies[c("Jupiter","Saturn","Uranus","Neptune",dwarfs$name),],
              "Planets and dwarf planets") %>%
   chart(paste("Beyond Neptune on",when),paste(horizons_source,sbdb_source),
         margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
@@ -592,12 +598,32 @@ The lines climb in jumps where a spacecraft passed close to a planet, whose grav
 
 ```{r comet_numbers}
 halley<-bodies["Halley's comet",]
+# the time that a body takes to go round the Sun, in years: Kepler's third law
 period_years<-function(b) {
-  result<-b$A^1.5   # Kepler's third law: years, for half the longest width in AU
+  result<-b$A^1.5
   return(result)
 }
-halley_next<-jd_date(halley$Tp)
-halley_aphelion<-halley_next-period_years(halley)*365.25/2
+# the orbit of today puts Halley's next perihelion on a date; its path in Horizons, which takes in
+# the pulls of the planets, gives the real one (hour by hour, within 15 days of that date), and the
+# days of its last perihelion and of its furthest point (a period and half a period earlier)
+halley_path<-function(middle,days,step) {
+  window<-format(middle+c(-days,days))
+  path<-horizons_table(download_kept(horizons("DES=1P;CAP","VECTORS",window[1],window[2],step),
+                                     paste0("horizons_halley_",paste(window,collapse="_"),
+                                            ".json")))
+  result<-data.frame(time=as.POSIXct((path$JDTDB-2440587.5)*86400,origin="1970-01-01",tz="UTC"),
+                     r=sqrt(path$X^2+path$Y^2+path$Z^2))
+  return(result)
+}
+orbit_next<-jd_date(halley$Tp)
+period_days<-round(period_years(halley)*365.25)
+around<-halley_path(orbit_next,15,"1 h")
+halley_next<-as.Date(around$time[which.min(around$r)])
+around<-halley_path(orbit_next-period_days,60,"1 d")
+halley_last<-as.Date(around$time[which.min(around$r)])
+around<-halley_path(orbit_next-round(period_days/2),90,"1 d")
+halley_aphelion<-as.Date(around$time[which.max(around$r)])
+halley_far<-max(around$r)
 comet67p<-bodies["Comet 67P",]
 hale_bopp<-bodies["Comet Hale–Bopp",]
 visitors<-bodies[bodies$kind=="visitor",]
@@ -605,15 +631,15 @@ visitors<-bodies[bodies$kind=="visitor",]
 # the speed of the Earth on its orbit times the square root of 1 over the size
 visitors$speed<-29.7847/sqrt(-visitors$A)
 visitors$perihelion<-jd_date(visitors$Tp)
-discovered<-c(`1I/ʻOumuamua`="October 2017",`2I/Borisov`="August 2019",`3I/ATLAS`="July 2025")
+atlas<-visitors["3I/ATLAS",]
 ```
 
-**Comets on closed orbits come back; the three visitors from other stars never will.** Halley's comet is `r one(halley$r)` AU from the Sun, near the far end of its orbit, which it passed in `r month_words(halley_aphelion)`: it is coming back, and will be closest to the Sun on `r date_words(halley_next)`, `r number(period_years(halley))` years after its last visit. Comet 67P, which the Rosetta spacecraft orbited and landed on, goes round in `r one(period_years(comet67p))` years. Hale–Bopp, the bright comet of 1997, passed perihelion on `r date_words(jd_date(hale_bopp$Tp))` and is now `r one(hale_bopp$r)` AU out, on an orbit that takes about `r number(round(period_years(hale_bopp),-2))` years. The three visitors from other stars came on open orbits, faster than the Sun's gravity can hold: `r paste(paste0(visitors$name," (found in ",discovered[visitors$name],", passing the Sun at ",number(visitors$speed)," km/s more than it needed to escape)"),collapse="; ")` ([Meech et al. 2017](https://doi.org/10.1038/nature25020); [Guzik et al. 2020](https://doi.org/10.1038/s41550-019-0931-8); [MPC 2025](https://minorplanetcenter.net/mpec/K25/K25N12.html)).
+**Comets on closed orbits come back; the three visitors from other stars never will.** Halley's comet is `r one(halley$r)` AU from the Sun. It passed the far end of its orbit on `r date_words(halley_aphelion)`, `r one(halley_far)` AU out, and is on its way back: it will be closest to the Sun on `r date_words(halley_next)`, `r number(as.numeric(halley_next-halley_last)/365.25)` years after its last visit, in `r month_words(halley_last)`. Comet 67P, which ESA's Rosetta spacecraft visited, goes round in `r one(period_years(comet67p))` years, and Hale–Bopp, the bright comet of 1997, now `r one(hale_bopp$r)` AU out, in about `r number(round(period_years(hale_bopp),-2))`. The three visitors from other stars, ʻOumuamua (found in October 2017), Borisov (August 2019) and 3I/ATLAS (July 2025), came on open orbits ([Meech et al. 2017](https://doi.org/10.1038/nature25020); [Guzik et al. 2020](https://doi.org/10.1038/s41550-019-0931-8); [MPC 2025](https://minorplanetcenter.net/mpec/K25/K25N12.html)). Far from the Sun, before its gravity sped them up and after it slowed them down again, they move at `r number(visitors$speed[1])`, `r number(visitors$speed[2])` and `r number(visitors$speed[3])` km/s: too fast for the Sun to hold them. 3I/ATLAS was closest to the Sun on `r date_words(atlas$perihelion)` and is already `r one(atlas$r)` AU away.
 
 ```{r comets, fig.height = 7}
 #| fig-alt: "3D chart of the orbits of three comets and the paths of three visitors from other stars among the orbits of the planets: the comets' long ellipses in blue, Halley's reaching beyond Neptune, and the visitors' open curves in orange, each passing the Sun once"
 comets<-bodies[bodies$kind=="comet",]
-reach<-45
+reach<-60
 p<-plot_ly() %>%
   add_trace(data=orbit_lines(planets),x=~x,y=~y,z=~z,type="scatter3d",mode="lines",
             name="Orbits of the planets",line=list(color=orbit_gray,width=2),hoverinfo="skip") %>%
@@ -628,12 +654,12 @@ p %>%
   chart(paste("Comets and visitors from other stars on",when),
         paste(horizons_source,"Orbits drawn out to",reach,"AU from the Sun."),
         margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
-        scene=space_scene(6),
-        updatemenus=zoom_menu(c(`Out to Jupiter`=6,`Out to Neptune`=40))) %>%
+        scene=space_scene(reach),
+        updatemenus=zoom_menu(c(`Out to Jupiter`=6,`Out to Neptune`=32,`Out to 60 AU`=reach))) %>%
   finish_3d()
 ```
 
-The orbits are drawn out to `r reach` AU: Hale–Bopp's goes on to about `r number(hale_bopp$QR*(1+hale_bopp$EC)/(1-hale_bopp$EC))` AU, and the visitors' paths go on for ever. A comet on a closed orbit returns on time, give or take a few days for the pulls of the planets; a visitor passes once, and leaves.
+The orbits are drawn out to `r reach` AU: Hale–Bopp's goes on to about `r number(hale_bopp$QR*(1+hale_bopp$EC)/(1-hale_bopp$EC))` AU, and the visitors' paths go on for ever. A comet on a closed orbit comes back; a visitor passes once, and leaves.
 
 ---
 
@@ -644,10 +670,10 @@ The orbits are drawn out to `r reach` AU: Hale–Bopp's goes on to about `r numb
 1. **The planets** orbit in nearly one plane, with the main belt of asteroids between Mars and Jupiter and Jupiter's `r number(nrow(trojans))` Trojans in two crowds on its orbit.
 2. **Distances**: light from the Sun reaches the Earth in `r one(light_seconds/60)` minutes, Neptune in `r one(bodies["Neptune",]$r*light_seconds/3600)` hours, and Voyager 1 in `r one(voyager1$r*light_seconds/3600)` hours.
 3. **Beyond Neptune**, `r number(nrow(kuiper))` known bodies gather where Neptune's rhythm protects them, and thin out beyond 50 AU.
-4. **Five spacecraft** are leaving; the two Voyagers have already crossed into interstellar space, and still send data.
+4. **Five spacecraft** are leaving; the two Voyagers have already crossed into interstellar space.
 5. **Comets** on closed orbits come back, Halley's in `r format(halley_next,"%Y")`; the three visitors from other stars pass once.
 
-**What this does not show.** The orbits are those of today: the planets pull on each other, and on every small body, so each orbit changes slowly, and a comet's next perihelion can come a few days earlier or later than its orbit of today says. The Sun, the planets and the dots of the small bodies are not drawn to scale: at the scale of the orbits even the Sun would be smaller than a pixel. The asteroids shown are only the brightest of the main belt and of the Trojans: hundreds of thousands more are known. The objects beyond Neptune are those that JPL's database knows, which is where telescopes have looked, not all that are there. And the solar system goes on far beyond the furthest of them: the Oort cloud, from which long-period comets are thought to come, has never been seen.
+**What this does not show.** The orbits are those of today: the planets pull on each other, and on every small body, so each orbit changes slowly, and a comet's next perihelion can come a few days earlier or later than its orbit of today says: for Halley's comet, the orbit of today says `r date_words(orbit_next)`, its path, which takes in the pulls of the planets, `r date_words(halley_next)`. The Sun, the planets and the dots of the small bodies are not drawn to scale: at the scale of the orbits even the Sun would be smaller than a pixel. The asteroids shown are only the brightest of the main belt and of the Trojans: hundreds of thousands more are known. The objects beyond Neptune are those that JPL's database knows, which is where telescopes have looked, not all that are there. And the solar system goes on far beyond the furthest of them: the Oort cloud, from which long-period comets are thought to come, has never been seen.
 
 ---
 
