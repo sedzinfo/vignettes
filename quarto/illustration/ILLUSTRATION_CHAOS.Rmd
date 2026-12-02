@@ -54,12 +54,13 @@ number<-function(x) {
   result<-format(round(x),big.mark=",",trim=TRUE,scientific=FALSE)
   return(result)
 }
+# to one or two decimals, with a minus sign rather than a hyphen: "−18.7"
 one<-function(x) {
-  result<-format(round(x,1),nsmall=1,trim=TRUE)
+  result<-sub("^-","−",format(round(x,1),nsmall=1,trim=TRUE))
   return(result)
 }
 two<-function(x) {
-  result<-format(round(x,2),nsmall=2,trim=TRUE)
+  result<-sub("^-","−",format(round(x,2),nsmall=2,trim=TRUE))
   return(result)
 }
 percent<-function(x) {
@@ -187,11 +188,13 @@ blue<-"#257de0"
 orange<-"#f47230"
 green<-"#00b894"
 
-# the source of a chart, as a note under it, and the common layout
+# the source of a chart, as a note under it, and the common layout; note_shift moves the note down
+# by a number of pixels, which stays the same however tall the plot is
 chart<-function(p,title,source,y_title="",x_title="",y_axis=list(),x_axis=list(),
-                annotations=list(),margin=list(t=70,b=90),note_y=-0.16,...) {
+                annotations=list(),margin=list(t=70,b=90),note_y=-0.16,note_shift=0,...) {
   note<-list(text=paste("Source:",source),xref="paper",yref="paper",x=0,y=note_y,xanchor="left",
-             yanchor="top",showarrow=FALSE,font=list(size=11,color=dark_gray))
+             yanchor="top",yshift=note_shift,align="left",showarrow=FALSE,
+             font=list(size=11,color=dark_gray))
   result<-layout(p,
                  title=list(text=title,x=0.02,xanchor="left",y=0.97,yanchor="top"),
                  margin=margin,
@@ -343,7 +346,7 @@ for(k in 1:2)
 p %>%
   chart("The path of the Lorenz system, 100 time units",
         paste(lorenz_source,"Drag to turn, scroll to zoom."),
-        margin=list(t=100,b=80,l=0,r=0),note_y=0,legend=legend_top,
+        margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
         scene=list(xaxis=list(visible=FALSE),yaxis=list(visible=FALSE),zaxis=list(visible=FALSE),
                    aspectmode="data",dragmode="turntable",
                    camera=list(eye=list(x=0.5,y=-2,z=0.5))),
@@ -351,7 +354,7 @@ p %>%
   finish_3d()
 ```
 
-The colour shows the wing: blue where x is below 0, green where it is above. Turned **From above**, the two wings lie tilted, like the two halves of an open book; **From the side**, they look thin, because the loops of each wing lie almost flat.
+The colour shows the wing: blue where x is below 0, green where it is above. Turned **From above**, the two wings make a figure of eight; **From the side**, they lie one behind the other, each a round disc of loops around its centre.
 
 ---
 
@@ -451,10 +454,10 @@ wild_m<-first_time(wild_spread,1)
 start_gap<-1000*wild_spread[1]
 ```
 
-**Together for about `r number(wild_cm)` seconds, then scattered.** The lower arms of the 100 pendulums start within 0.099° of each other, so the weights at their ends start within `r one(start_gap)` mm: on the movie they look like one pendulum. The wild pendulums, started with both arms at `r wild_angle`°, are 1 cm apart after `r one(wild_cm)` seconds, 10 cm apart after `r one(wild_10cm)` and more than a metre apart after `r one(wild_m)`: they open like a fan, flip over the top one after another, and before the end of the movie they are everywhere their arms can reach. The gentle pendulums, started at `r gentle_angle`°, are still one at the end.
+**Together for about `r number(wild_10cm)` seconds, then scattered.** The lower arms of the 100 pendulums start within 0.099° of each other, so the weights at their ends start within `r one(start_gap)` mm: on the movie they look like one pendulum. The wild pendulums, started with both arms at `r wild_angle`°, are 1 cm apart after `r one(wild_cm)` seconds, still too little to see; 10 cm apart after `r one(wild_10cm)`, when the movie shows them as a narrow wedge; and more than a metre apart after `r one(wild_m)`. Then they open like a fan, flip over the top one after another, and before the end of the movie they are everywhere their arms can reach. The gentle pendulums, started at `r gentle_angle`°, are still one at the end.
 
 ```{r pendulum_movie}
-#| fig-alt: "Movie of two sets of 100 double pendulums drawn in shades of blue, 18 seconds in real time. On the left, started with both arms at 20 degrees, the pendulums swing as one from start to end. On the right, started with both arms at 120 degrees, they swing as one for about 4 seconds, then open like a fan and scatter in every direction"
+#| fig-alt: "Movie of two sets of 100 double pendulums drawn in shades of blue, 18 seconds in real time. On the left, started with both arms at 20 degrees, the pendulums swing as one from start to end. On the right, started with both arms at 120 degrees, they swing as one for about 5 seconds, then open like a fan and scatter in every direction"
 #| out-extra: 'loading="lazy"'
 knitr::include_graphics(movie(gif_file()))
 ```
@@ -470,24 +473,30 @@ The shade of each pendulum is the angle at which its lower arm started, from lig
 pendulum_lambda<-log(10)/(wild_10cm-wild_cm)
 energy_gentle<-pendulum_energy(gentle[1,,])[1]
 energy_wild<-pendulum_energy(wild[1,,])[1]
-# the largest change of energy of any pendulum during the 30 seconds, as a share of its energy
-drift<-max(abs(apply(gentle,1,pendulum_energy)/energy_gentle-1),
-           abs(apply(wild,1,pendulum_energy)/energy_wild-1))
-end_gap<-1000*gentle_spread[length(gentle_spread)]
+# the largest change of the energy of any pendulum during the 30 seconds, as a share of its own
+# energy at the start (a matrix of pendulum × time, divided by its first column)
+energy_change<-function(run) {
+  energy<-apply(run,1,pendulum_energy)
+  result<-max(abs(energy/energy[,1]-1))
+  return(result)
+}
+drift<-max(energy_change(gentle),energy_change(wild))
+gentle_most<-1000*max(gentle_spread)
 ```
 
-**No: only when it swings hard enough.** With both arms at `r gentle_angle`°, the 100 pendulums stay together: after 30 seconds the weights at their ends are `r one(end_gap)` mm apart, against `r one(start_gap)` mm at the start. Small swings are regular: the two arms rock in a mix of two steady rhythms, and a small difference grows slowly, at most in step with the time, never by doubling. Started at `r wild_angle`°, the pendulums have `r number(energy_wild/energy_gentle)` times as much energy (`r one(energy_wild)` joules more than hanging still, against `r one(energy_gentle)`), enough to swing over the top; then the gap between them doubles about every **`r two(log(2)/pendulum_lambda)` seconds**, until it fills the circle that their arms can reach.
+**No: only when it swings hard enough.** With both arms at `r gentle_angle`°, the 100 pendulums stay together: in 30 seconds the weights at their ends are never more than `r one(gentle_most)` mm apart, against `r one(start_gap)` mm at the start. Small swings are regular: the two arms rock in a mix of two steady rhythms, and a small difference grows slowly, at most in step with the time, never by doubling. Started at `r wild_angle`°, the pendulums have `r number(energy_wild/energy_gentle)` times as much energy (`r one(energy_wild)` joules more than hanging still, against `r one(energy_gentle)`), enough to swing over the top; then the gap between them doubles about every **`r two(log(2)/pendulum_lambda)` seconds**, until it fills the circle that their arms can reach.
 
 ```{r spread, fig.height = 4.8}
 #| fig-alt: "Line chart of how far apart the ends of 100 double pendulums are over 30 seconds, on a logarithmic scale: the gentle pendulums, started at 20 degrees, stay about 2 mm apart; the wild ones, started at 120 degrees, climb from 2 mm to 2 m within about 8 seconds and stay there"
 every<-seq(1,length(pendulum_time),by=5)
 spreads<-data.frame(time=pendulum_time[every],gentle=1000*gentle_spread[every],
                     wild=1000*wild_spread[every])
-last<-spreads[nrow(spreads),]
-# the name of each line at its right end
+# the name of each line at its right end: the gentle line at the top of its swings, the wild one
+# where it ends
+label_y<-c(gentle=log10(gentle_most),wild=log10(spreads$wild[nrow(spreads)]))
 end_labels<-lapply(c("gentle","wild"),function(v)
-  list(x=last$time,y=log10(last[[v]]),text=if(v=="gentle") "Gentle" else "Wild",showarrow=FALSE,
-       xanchor="left",xshift=6,font=list(size=12,color=ink)))
+  list(x=max(spreads$time),y=label_y[[v]],text=if(v=="gentle") "Gentle" else "Wild",
+       showarrow=FALSE,xanchor="left",xshift=6,font=list(size=12,color=ink)))
 plot_ly(spreads,x=~time) %>%
   add_trace(y=~gentle,type="scatter",mode="lines",name=paste0("Gentle: arms at ",gentle_angle,"°"),
             line=list(color=green,width=2),hovertemplate="Gentle: %{y:.1f} mm<extra></extra>") %>%
@@ -508,29 +517,50 @@ The computation can be checked: a pendulum without friction neither gains nor lo
 ## 5. Why does a more precise start buy so little time?
 
 ```{r digits_numbers}
-# the start of question 2, rounded to 1, 2, ... 12 decimals, as if copied from a printout, against
-# the start itself: when does each rounded run part from the exact one (the gap passes 1)?
+# 40 starts along the path of question 1, one every 2.5 time units. Each is rounded to 1, 2, ... 12
+# decimals, as if copied from a printout, and moved on together with the exact start: when does
+# each rounded run part from the exact one (the gap passes 1)? A matrix of start × decimals
 digits<-1:12
-rounded<-t(sapply(digits,function(d) round(start,d)))
-copies<-lorenz_run(rbind(start,rounded),40)
-part<-sapply(digits,function(d)
-  2*lorenz_dt*(which(sqrt(rowSums((copies[,d+1,]-copies[,1,])^2))>1)[1]-1))
+parting_times<-function(exact,digits,time=60,size=1) {
+  n<-nrow(exact)
+  rounded<-do.call(rbind,lapply(digits,function(d) round(exact,d)))
+  s<-rbind(exact,rounded)
+  partner<-rep(seq_len(n),length(digits))
+  parted<-rep(NA_real_,nrow(rounded))
+  for(k in seq_len(round(time/lorenz_dt))) {
+    s<-rk4_step(s,lorenz_dt,lorenz_rate)
+    gap<-sqrt(rowSums((s[n+seq_len(nrow(rounded)),]-s[partner,])^2))
+    parted[is.na(parted)&gap>size]<-k*lorenz_dt
+  }
+  stopifnot(!anyNA(parted))
+  result<-matrix(parted,nrow=n)
+  return(result)
+}
+exact<-as.matrix(path[match(seq(2.5,100,by=2.5),round(path$time,2)),c("x","y","z")])
+times<-parting_times(exact,digits)
+part<-colMeans(times)
+part_low<-apply(times,2,quantile,0.1)
+part_high<-apply(times,2,quantile,0.9)
 fit<-lm(part~digits)
 per_digit<-coef(fit)[["digits"]]
 ```
 
-**Each extra decimal buys the same short time: about `r two(per_digit)` time units.** Started from its state rounded to 3 decimals, a run parts from the exact one at t = `r one(part[3])`; rounded to 6 decimals, at t = `r one(part[6])`; rounded to 12, a start a billion times more precise than with 3, at t = `r one(part[12])`, only `r one(part[12]/part[3])` times as long. Every decimal makes the first gap ten times smaller, and the system takes ln 10/λ = `r two(log(10)/lambda)` time units to grow a gap ten-fold: so each decimal adds about that much time, and to see twice as far ahead the start has to be known to about twice as many decimals.
+**Each extra decimal buys the same short time: about `r two(per_digit)` time units.** On average over `r nrow(exact)` starts along the butterfly, a run started from its state rounded to 3 decimals parts from the exact one at t = `r one(part[3])`; rounded to 6 decimals, at t = `r one(part[6])`; rounded to 12, a start a billion times more precise than with 3, at t = `r one(part[12])`, only `r one(part[12]/part[3])` times as long. Every decimal makes the first gap ten times smaller, and the system takes ln 10/λ = `r two(log(10)/lambda)` time units, on average, to grow a gap ten-fold: so each decimal adds about that much time, and to see twice as far ahead the start has to be known to about twice as many decimals. From one start to another the time varies (the bars hold the middle 80% of the starts), because the butterfly stretches a gap faster in some places than in others.
 
 ```{r digits, fig.height = 4.6}
-#| fig-alt: "Chart of the time until a run started from a rounded start parts from the exact one, against the number of decimals of the start, from 1 to 12: the points rise along a straight line, from about 3 time units at 1 decimal to about 31 at 12"
+#| fig-alt: "Chart of the average time until a run started from a rounded start parts from the exact one, against the number of decimals of the start, from 1 to 12, with bars for the middle 80% of 40 starts: the points rise along a straight line"
 fitted<-data.frame(digits=range(digits),time=predict(fit,data.frame(digits=range(digits))))
-plot_ly(data.frame(digits=digits,time=part),x=~digits,y=~time,type="scatter",mode="markers",
+averages<-data.frame(digits=digits,time=part,low=part-part_low,high=part_high-part)
+plot_ly(averages,x=~digits,y=~time,type="scatter",mode="markers",
         marker=list(color=blue,size=9,line=list(color="#ffffff",width=2)),showlegend=FALSE,
-        hovertemplate="%{x} decimals: they part at t = %{y:.1f}<extra></extra>") %>%
+        error_y=list(type="data",symmetric=FALSE,array=~high,arrayminus=~low,color=blue,
+                     thickness=1.5,width=0),
+        hovertemplate="%{x} decimals: they part at t = %{y:.1f} on average<extra></extra>") %>%
   add_trace(data=fitted,x=~digits,y=~time,type="scatter",mode="lines",hoverinfo="skip",
-            line=list(color=reference_gray,width=1.5,dash="dash")) %>%
-  chart("When a run from a rounded start parts from the exact one",lorenz_source,
-        "Time until they part (time units)","Decimals of the start",
+            line=list(color=reference_gray,width=1.5,dash="dash"),showlegend=FALSE,
+            inherit=FALSE) %>%
+  chart("When a rounded start parts from the exact one",lorenz_source,
+        "Average time until they part (time units)","Decimals of the start",
         x_axis=list(dtick=1,showgrid=FALSE),y_axis=list(rangemode="tozero"),
         annotations=list(list(x=mean(digits),y=predict(fit,data.frame(digits=mean(digits))),
                               text=paste0("+",two(per_digit)," for every decimal"),
@@ -549,7 +579,7 @@ Lorenz met this by accident in 1961, when he restarted a run of a small weather 
 
 1. **The Lorenz system** draws a butterfly whose `r number(length(tops))` loops in `r number(max(path$time))` time units switch wings `r number(switches)` times, in no set order, and never repeat.
 2. **Two runs a hundred-millionth apart** stay together for `r number(apart)` time units and are unrelated after `r number(unrelated)`: a tiny gap doubles every `r two(log(2)/lambda)` time units.
-3. **100 double pendulums 0.001° apart** swing as one for about `r number(wild_cm)` seconds and are scattered after `r number(wild_m)`.
+3. **100 double pendulums 0.001° apart** swing as one for about `r number(wild_10cm)` seconds and are scattered after `r number(wild_m)`.
 4. **A gentle swing is not chaotic:** at `r gentle_angle`° the pendulums stay together; chaos needs enough energy for the arms to fold and flip.
 5. **Precision buys little time:** every extra decimal of the start adds the same `r two(per_digit)` time units, which is why weather forecasts improve slowly, and why they may never reach far beyond two weeks.
 

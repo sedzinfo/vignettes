@@ -27,6 +27,7 @@ charts <- list(
     ILLUSTRATION_BRAIN = 1,                # the cortex in 3D, coloured by lobe
     ILLUSTRATION_BRAIN_NETWORKS = 1,       # the cortex in 3D, coloured by network
     ILLUSTRATION_BRAIN_SECTIONS = 1,       # the three planes through one point
+    ILLUSTRATION_CHAOS = 1,                # the Lorenz butterfly in 3D
     ILLUSTRATION_CLIMATE_HIGHCHARTER = 1,  # temperature spiral
     ILLUSTRATION_COLOR_CHART = 2,          # colours sorted by hue
     ILLUSTRATION_EU_SALARY = 4,            # bar chart race (a frame of the GIF)
