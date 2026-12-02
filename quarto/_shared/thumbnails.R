@@ -57,6 +57,7 @@ charts <- list(
     ILLUSTRATION_SEA_ICE = 1,              # September minimum since 1979
     ILLUSTRATION_SEA_ICE_TEMP = 1,         # the sea ice map (a frame of the GIF)
     ILLUSTRATION_SEA_LEVEL = 3,            # map of the tide gauges of Greece
+    ILLUSTRATION_SOLAR_SYSTEM = 1,         # the planets, the main belt and the Trojans in 3D
     ILLUSTRATION_WORLD_EARTHQUAKES = 1,    # map of the earthquakes and the plate boundaries
     ILLUSTRATION_WORLD_FLOODS = 2,         # map of the large floods in each country
     ILLUSTRATION_WORLD_TORNADOES = 2,      # map of the EF3+ tornadoes in the US
