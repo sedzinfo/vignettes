@@ -296,19 +296,26 @@ screen_right<-c(forward[["y"]],-forward[["x"]],0)/sqrt(forward[["x"]]^2+forward[
 screen_up<-c(screen_right[2]*forward[["z"]],-screen_right[1]*forward[["z"]],
              screen_right[1]*forward[["y"]]-screen_right[2]*forward[["x"]])
 # the side of each body on which its name is written: away from the Sun as the chart is first
-# seen, and, for two bodies close together on the screen, one to the left and one to the right.
-# view: the distance from the Sun in view, in AU
+# seen; and two bodies close together on the screen (less than a quarter of the view apart) with
+# their names on the same side get one name to the left and one to the right, the closest pairs
+# first, each body once. view: the distance from the Sun in view, in AU
 label_sides<-function(b,view) {
   position<-as.matrix(b[,c("x","y","z")])/view
   across<-as.vector(position%*%screen_right)
   up<-as.vector(position%*%screen_up)
   vertical<-ifelse(abs(up)<0.4*abs(across),"middle",ifelse(up>=0,"top","bottom"))
   side<-ifelse(across>=0,"right","left")
-  for(i in seq_along(side))
-    for(j in seq_along(side))
-      if(i<j&&vertical[i]==vertical[j]&&side[i]==side[j]&&
-         sqrt((across[i]-across[j])^2+(up[i]-up[j])^2)<0.1)
-        side[c(i,j)]<-if(across[i]<across[j]) c("left","right") else c("right","left")
+  pairs<-which(upper.tri(diag(length(side))),arr.ind=TRUE)
+  apart<-sqrt((across[pairs[,1]]-across[pairs[,2]])^2+(up[pairs[,1]]-up[pairs[,2]])^2)
+  moved<-rep(FALSE,length(side))
+  for(k in order(apart)) {
+    i<-pairs[k,1]
+    j<-pairs[k,2]
+    if(apart[k]<0.25&&!moved[i]&&!moved[j]&&vertical[i]==vertical[j]&&side[i]==side[j]) {
+      side[c(i,j)]<-if(across[i]<across[j]) c("left","right") else c("right","left")
+      moved[c(i,j)]<-TRUE
+    }
+  }
   result<-paste(vertical,side)
   return(result)
 }
@@ -319,20 +326,22 @@ orbit_lines<-function(b,reach=Inf) {
   result<-data.frame(x=au(result$x),y=au(result$y),z=au(result$z))
   return(result)
 }
-# the Sun, and bodies as points with their names next to them; view: as in label_sides, and
-# group: the legend entry of their orbits, which then turn on and off with them
+# the Sun, and bodies as points with their names next to them; view: as in label_sides, others:
+# bodies of the same chart added apart, whose names they must not cover, and group: the legend
+# entry of their orbits, which then turn on and off with them
 add_sun<-function(p,legend=TRUE) {
   result<-add_trace(p,x=0,y=0,z=0,type="scatter3d",mode="markers",name="Sun",showlegend=legend,
                     marker=list(color=sun_yellow,size=8,line=list(color=ink,width=1)),
                     hovertemplate="<b>Sun</b><extra></extra>",inherit=FALSE)
   return(result)
 }
-add_bodies<-function(p,b,name,view,colour=ink,size=4,group=NULL) {
+add_bodies<-function(p,b,name,view,colour=ink,size=4,others=NULL,group=NULL) {
+  sides<-label_sides(rbind(b[,c("x","y","z")],others[,c("x","y","z")]),view)[seq_len(nrow(b))]
   result<-add_trace(p,data=data.frame(x=au(b$x),y=au(b$y),z=au(b$z),label=b$name,
                                       hover=paste0("<b>",b$name,"</b><br>",one(b$r),
                                                    " AU from the Sun")),
                     x=~x,y=~y,z=~z,type="scatter3d",mode="markers+text",name=name,text=~label,
-                    textposition=label_sides(b,view),textfont=list(size=11,color=ink),
+                    textposition=sides,textfont=list(size=11,color=ink),
                     customdata=~hover,hovertemplate="%{customdata}<extra></extra>",
                     marker=list(color=colour,size=size,line=list(color="#ffffff",width=1)),
                     legendgroup=group,inherit=FALSE)
@@ -458,7 +467,7 @@ light_words<-function(hours) {
 proxima<-4.24*365.25*24   # light-hours to the nearest star, Proxima Centauri, 4.24 light-years
 ```
 
-**Light takes `r one(light_seconds/60)` minutes to reach us from the Sun, and almost a day to reach Voyager 1.** Light from the Sun reaches Neptune in `r light_words(bodies["Neptune","r"]*light_seconds/3600)` and Eris, `r one(bodies["Eris","r"])` AU away today, in `r light_words(bodies["Eris","r"]*light_seconds/3600)`. Voyager 1, the furthest spacecraft, is `r one(voyager1$r)` AU from the Sun: `r one(voyager1$r*light_seconds/3600)` light-hours, or `r one(voyager1$r*0.1495978707)` billion km. Today it is `r one(voyager1_earth)` AU from the Earth, so its radio signals take `r one(voyager1_earth*light_seconds/3600)` hours to reach us. `r voyager_day`
+**Light takes `r one(light_seconds/60)` minutes to reach us from the Sun, and almost a day to reach Voyager 1.** Light from the Sun reaches Neptune in `r one(bodies["Neptune","r"]*light_seconds/3600)` hours and Eris, `r one(bodies["Eris","r"])` AU away today, in `r one(bodies["Eris","r"]*light_seconds/3600)` hours. Voyager 1, the furthest spacecraft, is `r one(voyager1$r)` AU from the Sun: `r one(voyager1$r*light_seconds/3600)` light-hours, or `r one(voyager1$r*0.1495978707)` billion km. Today it is `r one(voyager1_earth)` AU from the Earth, so its radio signals take `r one(voyager1_earth*light_seconds/3600)` hours to reach us. `r voyager_day`
 
 ```{r far, fig.height = 5.4}
 #| fig-alt: "Bar chart of how long light takes to reach each planet, Pluto, Eris and five spacecraft from the Sun, on a logarithmic scale: minutes for the inner planets, hours for the outer ones, and almost a day for Voyager 1"
@@ -472,7 +481,7 @@ plot_ly(far,x=~hours,y=~name,type="bar",orientation="h",marker=list(color=~I(col
         x_axis=list(type="log",tickvals=c(1/60,10/60,1,10,24),
                     ticktext=c("1 min","10 min","1 h","10 h","1 day"),range=log10(c(0.02,60))),
         y_axis=list(categoryorder="array",categoryarray=far$name,title=""),
-        margin=list(t=60,b=80,l=110),note_y=-0.12)
+        margin=list(t=60,b=110,l=110),note_y=-0.2)
 ```
 
 Gray bars are planets and dwarf planets, coloured bars spacecraft, in the colours of their paths in question 4. From one mark of the scale to the next, the time grows tenfold. Voyager 1 is `r one(voyager1$r/bodies["Neptune","r"])` times as far from the Sun as Neptune, after `r number(as.numeric(today-as.Date("1977-09-05"))/365.25)` years of travel. Yet the nearest star, Proxima Centauri, 4.24 light-years away, is about `r number(round(proxima/(voyager1$r*light_seconds/3600),-1))` times as far as that.
@@ -485,9 +494,10 @@ Gray bars are planets and dwarf planets, coloured bars spacecraft, in the colour
 neptune<-bodies["Neptune",]
 pluto<-bodies["Pluto",]
 eris<-bodies["Eris",]
-# where an orbit goes round the Sun 2 times for every 3 of Neptune's (3:2) or 1 for every 2 (2:1):
-# by Kepler's third law, at Neptune's distance times the ratio of the times to the power 2/3
-resonance<-c(`3:2`=neptune$A*(3/2)^(2/3),`2:1`=neptune$A*2^(2/3))
+# where an orbit goes round the Sun 2 times for every 3 of Neptune's (3:2), 1 for every 2 (2:1) or
+# 2 for every 5 (5:2): by Kepler's third law, at the size of Neptune's orbit times the ratio of the
+# times to the power 2/3
+resonance<-c(`3:2`=neptune$A*(3/2)^(2/3),`2:1`=neptune$A*2^(2/3),`5:2`=neptune$A*(5/2)^(2/3))
 near_32<-abs(kuiper$a-resonance[["3:2"]])<0.4
 classical<-kuiper$a>42&kuiper$a<resonance[["2:1"]]
 # orbits larger than 50 AU, and those of them that are nearly round: their furthest point less than
@@ -498,7 +508,7 @@ pluto_perihelion<-jd_date(pluto$Tp)
 inside_neptune<-pluto$QR<neptune$QR
 ```
 
-**Thousands of icy bodies, gathered where Neptune's rhythm lets them be.** JPL's database knows the orbits of `r number(nrow(kuiper))` objects beyond Neptune's. `r number(sum(near_32))` of them, `r round(100*mean(near_32))`%, have orbits within 0.4 AU of `r one(resonance[["3:2"]])` AU in size, where a body goes round the Sun twice while Neptune goes round three times (the **3:2 resonance**). Pluto is one of them, and so they are called **plutinos**: its orbit comes `r if(inside_neptune) "closer to the Sun than Neptune's" else "close to Neptune's"` (its last perihelion was in `r format(pluto_perihelion,"%Y")`), but the rhythm keeps the two from ever meeting. That many bodies would share Pluto's rhythm, and gather at the 2:1 resonance (`r one(resonance[["2:1"]])` AU) too, was predicted when only a few were known ([Malhotra 1995](https://doi.org/10.1086/117532)). `r number(sum(classical))` more, the **classical belt**, have orbits between 42 AU and the 2:1 resonance. Further out the crowd changes: `r round(100*mean(beyond_50))`% of the orbits are larger than 50 AU, but only `r number(sum(round_50))` of these `r number(sum(beyond_50))` are nearly round. The rest are long and stretched, the orbits of bodies thought to have been thrown outward by Neptune (the **scattered disc**): the belt of nearly round orbits seems to end near 50 AU ([Trujillo and Brown 2001](https://doi.org/10.1086/320917)). Today Pluto is `r one(pluto$r)` AU from the Sun, and Eris, the most massive dwarf planet known, `r one(eris$r)` AU.
+**Thousands of icy bodies, gathered where Neptune's rhythm lets them be.** JPL's database knows the orbits of `r number(nrow(kuiper))` objects beyond Neptune's. `r number(sum(near_32))` of them, `r round(100*mean(near_32))`%, have orbits within 0.4 AU of `r one(resonance[["3:2"]])` AU in size, where a body goes round the Sun twice while Neptune goes round three times (the **3:2 resonance**). Pluto is one of them, and so they are called **plutinos**: its orbit comes `r if(inside_neptune) "closer to the Sun than Neptune's" else "close to Neptune's"` (its last perihelion was in `r format(pluto_perihelion,"%Y")`), but the rhythm keeps the two from ever meeting. That many bodies would share Pluto's rhythm, and gather at the 2:1 resonance (`r one(resonance[["2:1"]])` AU) too, was predicted when only a few were known ([Malhotra 1995](https://doi.org/10.1086/117532)). `r number(sum(classical))` more, the **classical belt**, have orbits between 42 AU and the 2:1 resonance. Further out the crowd changes: `r round(100*mean(beyond_50))`% of the orbits are larger than 50 AU, but only `r number(sum(round_50))` of these `r number(sum(beyond_50))` are nearly round. The rest are long and stretched, most of them thought to belong to bodies that Neptune threw outward (the **scattered disc**): the belt of nearly round orbits seems to end near 50 AU ([Trujillo and Brown 2001](https://doi.org/10.1086/320917)). Today Pluto is `r one(pluto$r)` AU from the Sun, and Eris, the most massive dwarf planet known, `r one(eris$r)` AU.
 
 ```{r kuiper, fig.height = 7}
 #| fig-alt: "3D chart of the Kuiper belt today: a wide, thick ring of thousands of green points around the orbits of the planets, with the orbits of the dwarf planets Pluto, Haumea, Makemake and Eris as gray lines, tilted to the plane of the planets"
@@ -533,17 +543,18 @@ marks<-lapply(names(resonance),function(k)
   list(type="line",x0=resonance[[k]],x1=resonance[[k]],y0=0,y1=1,yref="paper",
        line=list(color=dark_gray,width=1.5,dash="dot")))
 labels<-lapply(names(resonance),function(k)
-  list(x=resonance[[k]],y=1,yref="paper",text=paste(k,"with Neptune"),showarrow=FALSE,
+  list(x=resonance[[k]],y=1,yref="paper",text=k,showarrow=FALSE,
        xanchor="left",yanchor="top",xshift=4,font=list(size=12,color=dark_gray)))
 plot_ly(bars,x=~a,y=~objects,type="bar",marker=list(color=green),
         hovertemplate="%{x:.1f} AU: %{y} objects<extra></extra>") %>%
-  chart("Objects beyond Neptune by the size of their orbit","NASA JPL Small-Body Database.",
+  chart("Objects beyond Neptune by the size of their orbit, and Neptune's rhythms",
+        "NASA JPL Small-Body Database.",
         "Objects (every half AU)","Half the longest width of the orbit, AU",
         x_axis=list(range=c(30,80),showgrid=FALSE),shapes=marks,annotations=labels,bargap=0.05,
         margin=list(t=70,b=100),note_y=-0.25)
 ```
 
-Each bar counts the orbits of one size, measured by half their longest width. Neptune's pull has emptied some sizes and filled others: the bodies that share a rhythm with it are protected from its pull, and others were thrown out of the belt long ago, or into it.
+Each bar counts the orbits of one size, measured by half their longest width, and the dotted lines mark Neptune's rhythms. The tall spike at `r one(resonance[["3:2"]])` AU is the plutinos; the broad hump from 42 AU is the classical belt, which ends at the 2:1 resonance; and further out, a smaller spike sits at `r one(resonance[["5:2"]])` AU, where a body goes round the Sun twice while Neptune goes round five times (the 5:2 resonance).
 
 ---
 
@@ -569,7 +580,7 @@ events$r<-mapply(distance_on,events$name,events$date)
 furthest<-probes[order(-probes$r),]
 ```
 
-**Five spacecraft are leaving the solar system for good.** NASA counts five on paths that will take them out of the solar system ([NASA 2025b](https://science.nasa.gov/mission/pioneer-11/)). Voyager 1 is the furthest, `r one(furthest$r[1])` AU from the Sun, and moves away by `r one(speed[["Voyager 1"]])` AU a year; then come `r paste(paste0(furthest$name[2:4]," (",one(furthest$r[2:4])," AU)"),collapse=", ")` and New Horizons, launched in 2006 to Pluto, at `r one(probes$r[probes$name=="New Horizons"])` AU. Voyager 1 left the heliosphere for interstellar space in August 2012, `r one(events$r[1])` AU from the Sun ([Gurnett et al. 2013](https://doi.org/10.1126/science.1241681)), and Voyager 2 in November 2018, at about `r number(events$r[2])` AU ([Stone et al. 2019](https://doi.org/10.1038/s41550-019-0928-3)). The two Pioneers are silent: Pioneer 11 sent its last data in November 1995, `r number(events$r[3])` AU from the Sun, and Pioneer 10 its last signal in January 2003, at `r number(events$r[4])` AU ([NASA 2025a](https://science.nasa.gov/mission/pioneer-10/), [2025b](https://science.nasa.gov/mission/pioneer-11/)); their places today are computed from the paths they were on.
+**Five spacecraft are on paths that will take them out of the solar system for good** ([NASA 2025b](https://science.nasa.gov/mission/pioneer-11/)). Voyager 1 is the furthest, `r one(furthest$r[1])` AU from the Sun, and moves away by `r one(speed[["Voyager 1"]])` AU a year; then come `r paste(paste0(furthest$name[2:4]," (",one(furthest$r[2:4])," AU)"),collapse=", ")` and New Horizons, launched in 2006 to Pluto, at `r one(probes$r[probes$name=="New Horizons"])` AU. Voyager 1 left the heliosphere for interstellar space in August 2012, `r one(events$r[1])` AU from the Sun ([Gurnett et al. 2013](https://doi.org/10.1126/science.1241681)), and Voyager 2 in November 2018, at about `r number(events$r[2])` AU ([Stone et al. 2019](https://doi.org/10.1038/s41550-019-0928-3)). The two Pioneers are silent: Pioneer 11 sent its last data in November 1995, `r number(events$r[3])` AU from the Sun, and Pioneer 10 its last signal in January 2003, at `r number(events$r[4])` AU ([NASA 2025a](https://science.nasa.gov/mission/pioneer-10/), [2025b](https://science.nasa.gov/mission/pioneer-11/)); their places today are computed from the paths they were on.
 
 ```{r probes, fig.height = 7}
 #| fig-alt: "3D chart of the paths of five spacecraft from launch to today, seen from above the plane of the planets: from the small rings of the planets' orbits in the middle, Voyager 1 climbs steeply out of the plane, Voyager 2 dives below it, and the two Pioneers and New Horizons stay close to it, going in different directions"
@@ -614,15 +625,25 @@ p<-add_trace(p,data=events,x=~date,y=~round(r,1),type="scatter",mode="markers",
              name="Left the heliosphere, or last signal",text=~paste(name,what),
              marker=list(color=ink,size=8,symbol="circle-open",line=list(width=2)),
              hovertemplate="%{text}: %{y} AU<extra></extra>")
-ends<-lapply(probes$name,function(k)
-  list(x=today,y=probes$r[probes$name==k],text=k,showarrow=FALSE,xanchor="left",xshift=6,
-       font=list(size=11,color=ink)))
+# the names at the ends of the lines; two that would be closer than 7% of the height are moved
+# apart, each by half of what is missing
+end_labels<-probes[order(probes$r),c("name","r")]
+gap<-0.07*max(end_labels$r)
+for(k in seq_len(nrow(end_labels))[-1]) {
+  missing<-gap-(end_labels$r[k]-end_labels$r[k-1])
+  if(missing>0)
+    end_labels$r[c(k-1,k)]<-end_labels$r[c(k-1,k)]+c(-1,1)*missing/2
+}
+labels<-lapply(seq_len(nrow(end_labels)),function(k)
+  list(x=today,y=end_labels$r[k],text=end_labels$name[k],showarrow=FALSE,xanchor="left",
+       xshift=6,font=list(size=11,color=ink)))
 chart(p,"Distance from the Sun","NASA JPL Horizons: the path of each spacecraft.",
-      "AU from the Sun","",x_axis=list(showgrid=FALSE),annotations=ends,
-      hovermode="x unified",legend=legend_top,margin=list(t=110,b=80,r=100),note_y=-0.12)
+      "AU from the Sun","",x_axis=list(showgrid=FALSE,range=c(as.Date("1971-01-01"),today+365)),
+      annotations=labels,hovermode="x unified",legend=legend_top,
+      margin=list(t=110,b=80,r=100),note_y=-0.12)
 ```
 
-The lines climb in jumps where a spacecraft passed close to a planet, whose gravity threw it outward: Jupiter for all five, then Saturn for Pioneer 11 and the Voyagers, and Uranus and Neptune for Voyager 2. Today they are all coasting.
+Each line bends upward where its spacecraft passed close to a planet, whose gravity threw it outward faster: Jupiter for all five, then Saturn for Pioneer 11 and the two Voyagers, and Uranus and Neptune for Voyager 2. Since their last pass, they have been coasting along almost straight lines.
 
 ---
 
@@ -683,8 +704,9 @@ p<-plot_ly() %>%
             line=list(color=orange,width=3),hoverinfo="skip")
 p %>%
   add_sun(legend=FALSE) %>%
-  add_bodies(comets,"Comets of the Sun",reach,colour=blue,group="comets") %>%
-  add_bodies(visitors,"Visitors from other stars",reach,colour=orange,group="visitors") %>%
+  add_bodies(comets,"Comets of the Sun",reach,colour=blue,others=visitors,group="comets") %>%
+  add_bodies(visitors,"Visitors from other stars",reach,colour=orange,others=comets,
+             group="visitors") %>%
   chart(paste("Comets and visitors from other stars on",when),
         paste(horizons_source,"Orbits drawn out to",reach,"AU from the Sun."),
         margin=list(t=100,b=80,l=0,r=0),note_y=0,note_shift=-40,legend=legend_top,
