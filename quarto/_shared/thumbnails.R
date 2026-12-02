@@ -100,11 +100,13 @@ b <- ChromoteSession$new(width = 1200, height = 1100)
 b$Network$enable()
 b$Network$setBlockedURLs(urls = list("*sedzinfo.github.io/*", "*googletagmanager.com/*"))
 
-# removes the fixed navbar, hides the toolbars of plotly and highcharter charts, and numbers the
-# charts of the page in a data-thumb attribute: every htmlwidget and every image (png or gif) of
-# the text that is at least 300 x 150 px
+# removes the fixed navbar and the room kept above the page for it (Quarto takes that room away
+# only at the next scroll, which could move a chart up after its box was measured), hides the
+# toolbars of plotly and highcharter charts, and numbers the charts of the page in a data-thumb
+# attribute: every htmlwidget and every image (png or gif) of the text that is at least 300 x 150 px
 mark_charts <- "(() => {
   document.querySelectorAll('#quarto-header').forEach(e => e.remove());
+  document.body.style.paddingTop = '0px';
   const style = document.createElement('style');
   style.textContent = '.modebar-container, .highcharts-exporting-group ' +
     '{ display: none !important; }';
