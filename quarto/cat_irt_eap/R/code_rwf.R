@@ -496,8 +496,8 @@
 #'   \item \strong{Celebrities}: Interest in celebrities
 #'   \item \strong{Shopping}: Interest in shopping
 #'   \item \strong{Science and technology}: Interest in science and technology
-#'   \item \strong{Theatre}: Interest in theatre
-#'   \item \strong{Fun with friends}: Enjoyment of socialising with friends
+#'   \item \strong{Theatre}: Interest in theater
+#'   \item \strong{Fun with friends}: Enjoyment of socializing with friends
 #'   \item \strong{Adrenaline sports}: Interest in adrenaline sports
 #'   \item \strong{Pets}: Interest in pets
 #'   \item \strong{Flying}: Fear of flying
@@ -507,18 +507,18 @@
 #'   \item \strong{Spiders}: Fear of spiders
 #'   \item \strong{Snakes}: Fear of snakes
 #'   \item \strong{Rats}: Fear of rats
-#'   \item \strong{Ageing}: Fear of ageing
+#'   \item \strong{Ageing}: Fear of aging
 #'   \item \strong{Dangerous dogs}: Fear of dangerous dogs
 #'   \item \strong{Fear of public speaking}: Fear of public speaking
-#'   \item \strong{Smoking}: Smoking behaviour / attitude
+#'   \item \strong{Smoking}: Smoking behavior / attitude
 #'   \item \strong{Alcohol}: Alcohol consumption / attitude
 #'   \item \strong{Healthy eating}: Attitude toward healthy eating
 #'   \item \strong{Daily events}: Attitude toward planning daily events
-#'   \item \strong{Prioritising workload}: Ability to prioritise workload
+#'   \item \strong{Prioritising workload}: Ability to prioritize workload
 #'   \item \strong{Writing notes}: Habit of writing notes
 #'   \item \strong{Workaholism}: Tendency toward workaholism
 #'   \item \strong{Thinking ahead}: Tendency to think ahead
-#'   \item \strong{Final judgement}: Tendency to make final judgements
+#'   \item \strong{Final judgement}: Tendency to make final judgments
 #'   \item \strong{Reliability}: Self-rated reliability
 #'   \item \strong{Keeping promises}: Tendency to keep promises
 #'   \item \strong{Loss of interest}: Tendency to lose interest
@@ -571,7 +571,7 @@
 #'   \item \strong{Questionnaires or polls}: Attitude toward questionnaires
 #'   \item \strong{Internet usage}: Hours of internet usage
 #'   \item \strong{Finances}: Self-rated financial management
-#'   \item \strong{Shopping centres}: Attitude toward shopping centres
+#'   \item \strong{Shopping centres}: Attitude toward shopping centers
 #'   \item \strong{Branded clothing}: Attitude toward branded clothing
 #'   \item \strong{Entertainment spending}: Spending on entertainment
 #'   \item \strong{Spending on looks}: Spending on looks
@@ -694,10 +694,10 @@ plot_normality_diagnostics <- function(df, breaks = NULL, title = "", file = NUL
 ##########################################################################################
 #' @title Dot plot of outliers by detection method
 #' @description For each numeric column of \code{df}, draws a dot plot with
-#'   observations coloured by outlier status and row-name labels repelled away
+#'   observations colored by outlier status and row-name labels repelled away
 #'   from flagged points. Three outlier-detection rules are available via
 #'   \code{method}: mean ± 2 SD, median ± 2 MAD (rescaled), or boxplot IQR
-#'   fences. Reference lines for the centre and the upper / lower bounds are
+#'   fences. Reference lines for the center and the upper / lower bounds are
 #'   overlaid on each plot.
 #' @param df Data frame or numeric vector. Non-numeric columns are silently
 #'   dropped.
@@ -823,8 +823,8 @@ plot_outlier <- function(df, method = "mean", title = "", base_size = 10, pb = F
 #' @param ylab Y-axis label. Default is \code{"Count"}.
 #' @param base_size Base font size passed to \code{theme_bw()}. Default is
 #'   \code{10}.
-#' @param fill Fill colour of the histogram bars. Default is \code{"gray25"}.
-#' @param color Outline colour of the histogram bars. Default is
+#' @param fill Fill color of the histogram bars. Default is \code{"gray25"}.
+#' @param color Outline color of the histogram bars. Default is
 #'   \code{"gray50"}.
 #' @param pb Logical; whether to display a progress bar in the console.
 #'   Default is \code{FALSE}.
@@ -992,10 +992,10 @@ plot_boxplot <- function(df, title = "", base_size = 10) {
 #' @description Runs eight normality tests on each numeric column of \code{df}.
 #'   The tests are Shapiro-Wilk, Anderson-Darling, \enc{Cramér}{Cramer}-von Mises, Shapiro-Francia,
 #'   Jarque-Bera, Kolmogorov-Smirnov, Lilliefors, and Pearson chi-squared.
-#'   Each column is z-standardised before testing. Columns with fewer than 8 or
+#'   Each column is z-standardized before testing. Columns with fewer than 8 or
 #'   more than 4999 non-missing observations are skipped with a console message.
 #'   Results are printed to the console; when \code{file} is supplied they are
-#'   also written to a \code{.log} file and a colour-coded \code{.xlsx} file
+#'   also written to a \code{.log} file and a color-coded \code{.xlsx} file
 #'   with significant p-values (\eqn{p \le 0.05}) highlighted.
 #' @param df Data frame or numeric vector.
 #' @param file Character string naming the output files (without extension).
@@ -1040,7 +1040,7 @@ report_normality_tests <- function(df, file = NULL) {
     )
   }
   for (i in names(df)) {
-    # check the variance on the raw values: a constant column z-standardises to NaN
+    # check the variance on the raw values: a constant column z-standardizes to NaN
     vector <- stats::na.omit(df[, i])
     N <- length(vector)
     if (N < 5000 & N > 7 && isTRUE(stats::var(vector) != 0)) {
@@ -1089,13 +1089,13 @@ report_normality_tests <- function(df, file = NULL) {
 # OUTLIERS
 ##########################################################################################
 #' @title Percentage of outliers at three z-score thresholds
-#' @description Z-standardises \code{vector} and counts the percentage of
+#' @description Z-standardizes \code{vector} and counts the percentage of
 #'   observations whose absolute z-score exceeds 1.96, 2.58, and 3.29,
 #'   corresponding approximately to the 95 \%, 99 \%, and 99.9 \% tails of the
 #'   normal distribution. Designed to be applied across columns with
 #'   \code{sapply}.
 #' @param vector Numeric vector. Missing values are removed before the
-#'   z-standardisation and the counts.
+#'   z-standardization and the counts.
 #' @return A one-row data frame with three character columns:
 #'   \describe{
 #'     \item{abs_z_1.96}{Percentage of observations with \eqn{|z| \ge 1.96}.}
@@ -1181,7 +1181,7 @@ remove_outliers <- function(vector, probs = c(.25, .75), na.rm = TRUE, ...) {
 #'   independent variable levels. Results can be exported to an Excel file.
 #' @param df A data frame containing the variables of interest.
 #' @param dv Integer vector of column indices identifying the dependent
-#'   (continuous) variables to summarise.
+#'   (continuous) variables to summarize.
 #' @param iv Integer vector of column indices identifying the independent
 #'   (grouping) variables used to stratify the output. When \code{NULL}
 #'   (default) the statistics are computed on the full sample.
@@ -1280,7 +1280,7 @@ compute_descriptives <- function(df, dv, iv = NULL, file = NULL) {
 #'   long format where each row corresponds to one statistic for one group
 #'   combination. Results can be exported to an Excel file.
 #' @param df A data frame containing the variables of interest. All numeric
-#'   columns that are not listed in \code{iv} are summarised.
+#'   columns that are not listed in \code{iv} are summarized.
 #' @param iv Integer vector of column indices identifying the grouping
 #'   variables used to stratify the output.
 #' @param file Character string naming the output Excel file (without
@@ -1555,7 +1555,7 @@ compute_crosstable <- function(df, factor_index = NULL, combinations = NULL) {
 ##########################################################################################
 #' @title Bubble plots for pairwise cross-tabulations
 #' @description Creates a bubble (point) plot for each pair of categorical
-#'   variables where point size encodes cell frequency and point colour
+#'   variables where point size encodes cell frequency and point color
 #'   encodes the levels of the first variable. Variable pairs can be supplied
 #'   explicitly via \code{combinations}, or generated automatically from all
 #'   unique pairs within \code{factor_index}. A progress bar is displayed
@@ -1825,7 +1825,7 @@ plot_ts <- function(df, base_size = 10, ylab = "Count", title = "") {
 #'   95\% confidence interval lines computed from the distribution of the ACF
 #'   values, making it easy to identify significant lags and seasonal patterns.
 #'   Missing values are excluded via \code{na.action = stats::na.exclude}.
-#' @param df A \code{ts} object containing the time series to analyse.
+#' @param df A \code{ts} object containing the time series to analyze.
 #' @param lag.max Integer. Maximum number of lags to compute. Default is
 #'   \code{length(df)}, which gives all possible lags.
 #' @param base_size Base font size passed to \code{theme_bw()}. Default is
@@ -1835,7 +1835,7 @@ plot_ts <- function(df, base_size = 10, ylab = "Count", title = "") {
 #'   \describe{
 #'     \item{Correlation}{Autocorrelation function — measures linear dependence
 #'       between the series and its own lagged values.}
-#'     \item{Covariance}{Autocovariance function — the un-normalised version of
+#'     \item{Covariance}{Autocovariance function — the un-normalized version of
 #'       the ACF.}
 #'     \item{Partial.Correlation}{Partial autocorrelation function — correlation
 #'       at each lag after removing the effect of shorter lags, useful for
@@ -2000,7 +2000,7 @@ plot_acf <- function(df, lag.max = length(df), base_size = 10, title = "") {
 #'   using a chosen smoothing method. For bandwidth-based methods
 #'   (\code{"kernel"}, \code{"lowess"}, \code{"splines"}, \code{"default"}),
 #'   a sequence of bandwidth or span values from \code{start} to \code{stop}
-#'   is swept and each curve is drawn in a different rainbow colour, making
+#'   is swept and each curve is drawn in a different rainbow color, making
 #'   it easy to visually select an appropriate smoothing level.
 #'   \code{"polynomial"} and \code{"linear"} ignore the bandwidth sequence
 #'   and fit regression-based trend lines instead. The function uses base R
@@ -2021,7 +2021,7 @@ plot_acf <- function(df, lag.max = length(df), base_size = 10, title = "") {
 #'     \item{\code{"friedman"}}{Friedman's super-smoother via \code{supsmu()} — span must be in (0, 1).}
 #'     \item{\code{"splines"}}{Smoothing splines via \code{smooth.spline()}, where \code{spar} controls the penalty.}
 #'     \item{\code{"default"}}{Running mean filter via \code{filter()} — bandwidth rounded to an integer window width.}
-#'     \item{\code{"polynomial"}}{Fits a centred cubic polynomial trend with and without seasonal (cos / sin) terms via \code{lm()}.}
+#'     \item{\code{"polynomial"}}{Fits a centered cubic polynomial trend with and without seasonal (cos / sin) terms via \code{lm()}.}
 #'     \item{\code{"linear"}}{Fits a simple linear trend via \code{lm()} and draws the regression line.}
 #'   }
 #' @return Invisibly returns \code{NULL}. The function is called for its side
@@ -2116,10 +2116,10 @@ ts_smoothing <- function(df, start = .01, stop = 2, step = .001, title = "", typ
 #' @param df A data frame whose columns will be smoothed. All columns should
 #'   be numeric.
 #' @param w Integer half-window size. The total window width is \code{2w + 1}.
-#'   For example, \code{w = 5} averages 11 consecutive rows centred on each
+#'   For example, \code{w = 5} averages 11 consecutive rows centered on each
 #'   observation.
 #' @return A data frame with the same dimensions and column names as \code{df}
-#'   where each value has been replaced by its centred moving average.
+#'   where each value has been replaced by its centered moving average.
 #' @keywords time series
 #' @export
 #' @examples
@@ -2623,7 +2623,7 @@ get_script_directory <- function() {
 #' @param nuniques Integer. If \code{> 0}, appends a UNIQUES column to the
 #'   output, plus a LEVELS column when at least one column is a factor. Columns
 #'   with more distinct entries than \code{nuniques} are
-#'   summarised as \code{"N Uniques"} / \code{"N Levels"}. Set to \code{0} to
+#'   summarized as \code{"N Uniques"} / \code{"N Levels"}. Set to \code{0} to
 #'   skip (faster). Defaults to \code{0}.
 #' @param parralel Logical. If \code{TRUE}, uses \code{future.apply} with a
 #'   \code{multisession} plan across all available cores. Recommended for wide
@@ -2773,9 +2773,9 @@ cdf <- function(df, name_length = (getOption("width") / 3), digits = 2, nuniques
   return(result)
 }
 ##########################################################################################
-# CHECK DATAFRAME (OPTIMISED)
+# CHECK DATAFRAME (OPTIMIZED)
 ##########################################################################################
-#' Check dataframe (optimised)
+#' Check dataframe (optimized)
 #'
 #' A faster equivalent of \code{\link{cdf}}. Produces the same column-level
 #' diagnostic summary (except for the cases listed in Note) but computes every
@@ -3064,7 +3064,7 @@ detach_package <- function(package) {
 # GET WORKING FILE PATH
 ##########################################################################################
 #' @title Get the file path of the currently running script
-#' @description Returns the normalised absolute path of the R script that is
+#' @description Returns the normalized absolute path of the R script that is
 #'   currently executing. The function tries the following methods in order:
 #'   \enumerate{
 #'     \item The \code{--file=} command-line argument (set when running via
@@ -3076,7 +3076,7 @@ detach_package <- function(package) {
 #'     \item The active document path from \code{rstudioapi} (RStudio only).
 #'     \item The source editor path from \code{rstudioapi} as a fallback.
 #'   }
-#' @return A character string containing the normalised absolute path of the
+#' @return A character string containing the normalized absolute path of the
 #'   current script, or an empty string (\code{""}) if the path cannot be
 #'   determined.
 #' @keywords functions
@@ -3322,12 +3322,12 @@ excel_generic_format <- function(df, workbook, sheet = "output", title = NULL, c
 #'
 #' Creates a new worksheet in an openxlsx workbook, writes the data, and applies
 #' formatting via \code{\link{excel_generic_format}}. Optionally adds a red-yellow-green
-#' colour scale for value ranges and highlights the diagonal cells in red, which is
+#' color scale for value ranges and highlights the diagonal cells in red, which is
 #' useful for correlation matrices.
 #'
 #' @inheritParams excel_generic_format
 #' @param conditional_formatting Logical. If \code{TRUE}, applies a red-yellow-green
-#'   colour scale to all data cells, where low values are red, mid values yellow,
+#'   color scale to all data cells, where low values are red, mid values yellow,
 #'   and high values green. Default is \code{FALSE}.
 #' @param diagonal Logical. If \code{TRUE}, fills diagonal cells with a red background.
 #'   Only applied when the data frame is square (\code{nrow == ncol}).
@@ -3956,7 +3956,7 @@ generate_correlation_matrix <- function(correlation_martix, nrows = 10) {
 #'
 #' @details
 #' Uses \code{mvrnorm} to draw from a multivariate normal distribution
-#' parameterised by the sample covariance matrix and column means of \code{cordata}.
+#' parameterized by the sample covariance matrix and column means of \code{cordata}.
 #' Accuracy of the reproduced correlations improves with larger \code{nrows}.
 #'
 #' @keywords generate
@@ -4266,7 +4266,7 @@ symmetric_matrix<-function(matrix,duplicate="lower",diagonal=NULL) {
 #' Row and column indices around the diagonal of a square matrix
 #'
 #' For each diagonal position \code{i} of a \code{length} x \code{length}
-#' matrix, returns the indices of the diagonal cell and of its two neighbours
+#' matrix, returns the indices of the diagonal cell and of its two neighbors
 #' in the same row: the cell to the right (just above the diagonal, column
 #' \code{i + 1}) and the cell to the left (just below the diagonal, column
 #' \code{i - 1}).
@@ -4721,7 +4721,7 @@ compute_adjustment <- function(a, ntests) {
 #'
 #' @description Transforms a numeric vector into one of several standard score
 #' formats, including z-scores, T-scores, stens, stanines, percentiles, and
-#' others. Can operate on raw scores or pre-standardised z-scores.
+#' others. Can operate on raw scores or pre-standardized z-scores.
 #'
 #' @param vector Numeric vector of raw scores or z-scores (see \code{input}).
 #' @param mean Numeric. Population mean used for \code{"uz"} and density types.
@@ -4731,13 +4731,13 @@ compute_adjustment <- function(a, ntests) {
 #' @param type Character. The output score type. One of:
 #'   \describe{
 #'     \item{\code{"z"}}{Z-scores (mean=0, sd=1).}
-#'     \item{\code{"uz"}}{Unstandardise: convert z-scores back to raw scores
+#'     \item{\code{"uz"}}{Unstandardize: convert z-scores back to raw scores
 #'       using supplied \code{mean} and \code{sd}.}
 #'     \item{\code{"sten"}}{Sten scores (1--10, mean=5.5, sd=2).}
 #'     \item{\code{"t"}}{T-scores (mean=50, sd=10).}
 #'     \item{\code{"stanine"}}{Stanine scores (1--9, mean=5, sd=2).}
-#'     \item{\code{"center"}}{Mean-centred scores.}
-#'     \item{\code{"center_reversed"}}{Reversed mean-centred scores.}
+#'     \item{\code{"center"}}{Mean-centered scores.}
+#'     \item{\code{"center_reversed"}}{Reversed mean-centered scores.}
 #'     \item{\code{"percent"}}{Percentage of the maximum observed value.}
 #'     \item{\code{"percentile"}}{Cumulative normal percentile (0--100).}
 #'     \item{\code{"scale_zero_one"}}{Min-max scaled scores (0--1).}
@@ -4747,7 +4747,7 @@ compute_adjustment <- function(a, ntests) {
 #'       by z-score.}
 #'   }
 #' @param input Character. Whether \code{vector} contains raw scores
-#'   (\code{"non_standard"}) or already-standardised z-scores
+#'   (\code{"non_standard"}) or already-standardized z-scores
 #'   (\code{"standard"}). Default is \code{"non_standard"}.
 #'
 #' @return A numeric vector of transformed scores, or a data frame when
@@ -5120,7 +5120,7 @@ str_sub <- function(x, n = 2, type) {
 ##########################################################################################
 #' @title Convert a string to proper case
 #'
-#' @description Capitalises the first character and lowercases the rest of each
+#' @description Capitalizes the first character and lowercases the rest of each
 #' element.
 #'
 #' @param x Character vector.
@@ -5177,11 +5177,11 @@ str_trim_df <- function(df) {
 #'   each replaced by a single space. Defaults to common punctuation and
 #'   HTML tags including \code{"."}, \code{"_"}, \code{"-"}, \code{"<p>"},
 #'   \code{"<br>"}, \code{"&nbsp"}, and others.
-#' @param proper Logical. If \code{TRUE}, capitalises the first letter and
+#' @param proper Logical. If \code{TRUE}, capitalizes the first letter and
 #'   lowercases the rest of each string. Default is \code{TRUE}.
 #'
 #' @return A character vector of the same length as \code{vector} with
-#'   separators replaced, whitespace normalised, and optional proper casing.
+#'   separators replaced, whitespace normalized, and optional proper casing.
 #'
 #' @keywords strings
 #' @export
@@ -7070,7 +7070,7 @@ report_oneway <- function(df, dv, iv, file = NULL, w = 10, h = 10, base_size = 1
 #'
 #' @param df A data frame in long format, with one row per observation.
 #' @param dv Character vector with the names of the dependent variables. Each one
-#' is analysed separately.
+#' is analyzed separately.
 #' @param wid Name of the column that identifies the participant (subject). Each
 #' participant needs a unique value.
 #' @param within Character vector with the names of the within-subjects factors.
@@ -7986,7 +7986,7 @@ plot_oneway <- function(df, dv, iv, base_size = 20, type = "se", order_factor = 
 #' @description For every unique pair of independent variables (IV1 x IV2) and
 #'   every dependent variable (DV), produces a line-and-point interaction plot
 #'   with group means on the y-axis. IV1 levels appear on the x-axis (flipped)
-#'   and IV2 levels are represented by colour and line group. Optional error
+#'   and IV2 levels are represented by color and line group. Optional error
 #'   bars and per-group sample size annotations are included.
 #'
 #'   When the number of combinations exceeds four times the available CPU cores
@@ -10601,12 +10601,12 @@ report_lda<-function(model,file=NULL) {
   predicted<-predict(model)
   observed<-stats::get_all_vars(model$call,model.frame(model))[,1]
   cmatrix<-confusion_matrix_percent(observed=observed,predicted=predicted$class)
-  result<-list(prior_counts=prior_counts,means=model$means,coeficients=scaling,terms=terms,model_description=model_description,cmatrix=cmatrix,call=call)
+  result<-list(prior_counts=prior_counts,means=model$means,coefficients=scaling,terms=terms,model_description=model_description,cmatrix=cmatrix,call=call)
   if(!is.null(file)) {
     filename<-paste0(file,".xlsx")
     if (file.exists(filename)) file.remove(filename)
     wb<-openxlsx::createWorkbook()
-    excel_critical_value(result$coeficients,workbook=wb,sheet="Coefficients",numFmt="#0.00")
+    excel_critical_value(result$coefficients,workbook=wb,sheet="Coefficients",numFmt="#0.00")
     excel_confusion_matrix(cmatrix,wb)
     excel_critical_value(result$prior_counts,workbook=wb,sheet="Priors and Counts",numFmt="#0.00")
     excel_critical_value(result$means,workbook=wb,sheet="Means",numFmt="#0.00")
@@ -10947,7 +10947,7 @@ report_regression <- function(model, base_size = 10, title = "", file = NULL, w 
   )
   result <- list(
     r = data.frame(r_squared = summary(model)$r.squared, adjusted_r_squared = summary(model)$adj.r.squared),
-    coeficients = model_coefficients,
+    coefficients = model_coefficients,
     anova = anova(model),
     deviance = data.frame(deviance = stats::deviance(model)),
     variance_covariance = data.frame(stats::vcov(model), check.names = FALSE),
@@ -10972,7 +10972,7 @@ report_regression <- function(model, base_size = 10, title = "", file = NULL, w 
   write_txt(
     {
       output_separator("Summary", output = summary(model))
-      output_separator("Coefficients", output = result$coeficients, instruction = instruction_coefficients)
+      output_separator("Coefficients", output = result$coefficients, instruction = instruction_coefficients)
       output_separator("ANOVA", output = result$anova, instruction = instruction_anova)
       output_separator("Deviance", output = result$deviance)
       output_separator("Outliers", output = result$outlier_test)
@@ -10989,7 +10989,7 @@ report_regression <- function(model, base_size = 10, title = "", file = NULL, w 
     if (file.exists(filename)) file.remove(filename)
     wb <- openxlsx::createWorkbook()
     excel_critical_value(result$r, workbook = wb, sheet = "r")
-    excel_critical_value(result$coeficients,
+    excel_critical_value(result$coefficients,
       workbook = wb, sheet = "Coefficients", title = NULL,
       comment = list(
         Estimate = instruction_coefficients[1],
@@ -11988,11 +11988,11 @@ report_wtests <- function(df, dv, iv, file = NULL, ...) {
 # PLOT MTMM
 ##########################################################################################
 #' @title Multitrait-multimethod (MTMM) matrix plot
-#' @description Visualises a Campbell-Fiske multitrait-multimethod matrix as a
+#' @description Visualizes a Campbell-Fiske multitrait-multimethod matrix as a
 #'   faceted tile plot. For each trait-method combination the function computes
 #'   a scale score (row mean of items), calculates Cronbach's alpha (shown on
 #'   the diagonal), and correlates all scale scores across traits and methods.
-#'   Each cell is colour-coded by its MTMM classification, making it easy to
+#'   Each cell is color-coded by its MTMM classification, making it easy to
 #'   evaluate convergent and discriminant validity at a glance.
 #' @param df A data frame in long format where each row corresponds to one
 #'   subject under one method. Item response columns must be present for all
@@ -12006,7 +12006,7 @@ report_wtests <- function(df, dv, iv, file = NULL, ...) {
 #' @param title Character string appended to the plot title. Default is \code{""}.
 #' @return A \code{ggplot} object showing a faceted tile plot where rows and
 #'   columns correspond to traits, facets correspond to method pairs, cell
-#'   values are correlations (or alpha on the diagonal), and fill colour
+#'   values are correlations (or alpha on the diagonal), and fill color
 #'   encodes one of four MTMM relationship types:
 #'   \describe{
 #'     \item{monotrait-monomethod (reliability)}{Same trait, same method — Cronbach's alpha.}
@@ -12280,7 +12280,7 @@ compute_mean_sd_alpha <- function(df, divisor = NULL) {
 #'   \code{check.keys}.
 #' @return A named list with the following elements:
 #'   \describe{
-#'     \item{result_total}{Scale-level statistics including raw alpha, standardised
+#'     \item{result_total}{Scale-level statistics including raw alpha, standardized
 #'       alpha, Guttman's Lambda 6, average inter-item correlation, signal-to-noise
 #'       ratio, mean, SD, Kaiser criterion, and alpha classification.}
 #'     \item{result_boot}{Bootstrap confidence intervals for alpha (only populated
@@ -12636,8 +12636,8 @@ compute_shrout <- function(sperson, spersonitem, stime, spersontime, serror, m, 
 #' @param layout One of "tree", "circle", or "spring"
 #' @param label_size Size of node labels
 #' @param edge_label_size Size of path coefficient labels
-#' @param color_latent Fill colour for latent variable nodes
-#' @param color_observed Fill colour for observed variable nodes
+#' @param color_latent Fill color for latent variable nodes
+#' @param color_observed Fill color for observed variable nodes
 #' @param ... Ignored (kept for API compatibility with plot_cfa)
 #' @return A named list of ggplot objects
 #' @importFrom lavaan parameterEstimates lavNames
@@ -12715,7 +12715,7 @@ plot_cfa_gg <- function(model,
   node_df$x <- coords[, 1]
   node_df$y <- coords[, 2]
   
-  # normalise to [0,10] for stable sizing
+  # normalize to [0,10] for stable sizing
   rng_x <- range(node_df$x); rng_y <- range(node_df$y)
   safe_scale <- function(v, rng) {
     if (diff(rng) == 0) rep(5, length(v)) else (v - rng[1]) / diff(rng) * 10
@@ -12816,7 +12816,7 @@ plot_cfa_gg <- function(model,
     ) +
     
     # node ellipses - latent (drawn as wider rounded rects via annotate_custom;
-    # simplest portable approach: just use distinctly-coloured rects)
+    # simplest portable approach: just use distinctly-colored rects)
     ggplot2::geom_rect(
       data = node_df[node_df$is_lat, ],
       ggplot2::aes(
@@ -13242,7 +13242,7 @@ stat_word_char<-function(text) {
 ##########################################################################################
 #' @title Compute the Tversky index
 #'
-#' @description Computes the Tversky index between two sets, a generalisation of the
+#' @description Computes the Tversky index between two sets, a generalization of the
 #' Jaccard and Sørensen–Dice similarity coefficients. The index measures
 #' the overlap between \code{x} and \code{y} relative to their differences,
 #' weighted by \code{alpha} and \code{beta}.
@@ -13284,7 +13284,7 @@ stat_word_char<-function(text) {
 #' # Jaccard index
 #' compute_tversky_index(x, y, alpha = 1, beta = 1)
 #'
-#' # asymmetric: penalise x-only elements more heavily
+#' # asymmetric: penalize x-only elements more heavily
 #' compute_tversky_index(x, y, alpha = 0.9, beta = 0.1)
 #'
 #' # identical sets → 1
@@ -13356,7 +13356,7 @@ plot_trees_xgboost<-function(model,train,file="xgboost") {
     xgboost_trees<-xgboost::xgb.plot.multi.trees(model=model,feature_names=colnames(train),features_keep=10,fill=TRUE,use.names=FALSE)
   } else {
     # xgboost >= 3 takes the feature names from the model and no longer accepts feature_names,
-    # fill or use.names; a model without names is labelled with the columns of train on a copy
+    # fill or use.names; a model without names is labeled with the columns of train on a copy
     if (length(xgboost::getinfo(model,"feature_name"))==0 && !is.null(colnames(train))) {
       n_features<-tryCatch(as.integer(xgboost::xgb.config(model)$learner$learner_model_param$num_feature),error=function(e) NA_integer_)
       if (isTRUE(n_features==ncol(train))) {

@@ -33,7 +33,7 @@ fertility_map <- function(y) {
     geom_polygon(colour = "#0F1923", linewidth = 0.1) +
     annotate("text", x = -165, y = -45, label = y, hjust = 0,                 # the big year
              size = 30, colour = "white", alpha = 0.15, fontface = "bold") +
-    # two colour ramps that meet at 2.1: light blue just below it, light red just above
+    # two color ramps that meet at 2.1: light blue just below it, light red just above
     scale_fill_gradientn(colours = c("#08306b", "#2171b5", "#9ecae1", "#fcae91", "#de2d26", "#99000d"),
                          values = scales::rescale(c(lo, 1.3, replacement, replacement + 0.001, 4.5, hi),
                                                   from = c(lo, hi)),

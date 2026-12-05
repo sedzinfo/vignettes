@@ -10,7 +10,7 @@ Quarto website with the EAP tutorials. A GitHub Action renders it into the repos
 | `index.qmd` | Home page with a card for each tutorial |
 | `*.Rmd` | Tutorials |
 | `R/` | Functions sourced by the tutorials |
-| `styles.css` | Code and output colours |
+| `styles.css` | Code and output colors |
 | `_freeze/` | Saved results; documents are only re-run when they change (commit it) |
 | `_site/` | Local render output (ignored by git) |
 

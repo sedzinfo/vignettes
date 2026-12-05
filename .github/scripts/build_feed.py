@@ -34,7 +34,7 @@ BASE = "https://sedzinfo.github.io/vignettes/"
 ITEMS = 10
 TITLE = "sedzinfo · R tutorials"
 DESCRIPTION = ("Tutorials in R with the code on every page: psychometrics, adaptive testing, scale validation, "
-               "statistics, machine learning and data visualisation with real data.")
+               "statistics, machine learning and data visualization with real data.")
 
 
 def website_title(project):

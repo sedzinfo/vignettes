@@ -63,7 +63,7 @@ One worked example per regression, as `quarto/example/EXAMPLE_<NAME>.Rmd`. Ticke
 - [x] Random forest: EXAMPLE_RANDOM_FOREST
 - [x] Gradient boosting: EXAMPLE_GRADIENT_BOOSTING
 - [x] Support vector regression: EXAMPLE_SUPPORT_VECTOR_REGRESSION
-- [x] k-nearest neighbours: EXAMPLE_K_NEAREST_NEIGHBOURS
+- [x] k-nearest neighbors: EXAMPLE_K_NEAREST_NEIGHBOURS
 - [x] Gaussian process: EXAMPLE_GAUSSIAN_PROCESS
 - [x] Neural network (EXAMPLE_MNIST covers classification only): EXAMPLE_NEURAL_NETWORK
 

@@ -11,9 +11,9 @@
 library(grid)
 
 taglines <- c(
-  cat_irt_eap  = "Computerised adaptive testing with EAP scoring, rebuilt step by step in base R for six IRT models",
+  cat_irt_eap  = "Computerized adaptive testing with EAP scoring, rebuilt step by step in base R for six IRT models",
   example      = "Machine learning, psychometrics, adaptive testing and statistics, with the R code on every page",
-  illustration = "Data visualisation with real data: climate, Greece and the EU, Gapminder, colour and illusions",
+  illustration = "Data visualization with real data: climate, Greece and the EU, Gapminder, color and illusions",
   validation   = "Reliability, factor structure, invariance and IRT for personality, interest, symptom and ability tests"
 )
 

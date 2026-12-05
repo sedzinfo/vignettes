@@ -14,9 +14,9 @@ QUARTO = ROOT / "quarto"
 DOCS = Path(os.environ.get("DOCS_DIR", ROOT / "docs"))
 REPO_URL = "https://github.com/sedzinfo/vignettes"
 # what search results show for this page: up to about 60 characters of title, 160 of description
-TITLE = "R tutorials on psychometrics, statistics and data visualisation"
-DESCRIPTION = ("Free R tutorials with code: computerised adaptive testing and IRT, validation of psychological tests, "
-               "machine learning and data visualisation with real data.")
+TITLE = "R tutorials on psychometrics, statistics and data visualization"
+DESCRIPTION = ("Free R tutorials with code: computerized adaptive testing and IRT, validation of psychological tests, "
+               "machine learning and data visualization with real data.")
 CONSENT = (QUARTO / "_shared" / "_ga_consent.html").read_text(encoding="utf-8")  # cookie banner + Google Analytics, shared with the Quarto sites
 
 

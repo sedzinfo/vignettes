@@ -29,7 +29,7 @@ dim_prefix <- c(
   Extraversion = "E", Agreeableness = "A",
   Conscientiousness = "C", Neuroticism = "N", Openness = "O"
 )
-item_name_map <- character(44)          # pers01..pers44 -> labelled name
+item_name_map <- character(44)          # pers01..pers44 -> labeled name
 item_dim_map  <- character(44)          # pers01..pers44 -> dimension name
 for (f in names(factors)) {
   for (i in factors[[f]]) {

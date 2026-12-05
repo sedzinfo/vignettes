@@ -50,7 +50,7 @@ GREEK = {"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "
 
 
 def plain(text):
-    """Text with TeX maths written plainly: \\(\\lambda\\) becomes λ."""
+    """Text with TeX math written plainly: \\(\\lambda\\) becomes λ."""
     text = re.sub(r"\\[()\[\]]", "", text)
     return re.sub(r"\\([A-Za-z]+)", lambda m: GREEK.get(m.group(1), m.group(1)), text)
 
