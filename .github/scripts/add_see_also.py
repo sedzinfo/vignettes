@@ -37,9 +37,9 @@ TARGETS = {   # name: (site, live app or None, what it is)
     "golemenviro": (HOME + "golemenviro/", "https://sedzinfo-golemenviro.share.connect.posit.cloud/",
                     "a live dashboard of the readings of Pimoroni Enviro sensors: temperature, humidity, "
                     "pressure and more"),
-    "snp": (HOME + "snp/", None,
-            "an R package that draws the normal curve with the z, T, percentile, sten, stanine and IQ scales "
-            "under it"),
+    "rsnp": (HOME + "rsnp/", None,
+             "an R package that draws the normal curve with the z, T, percentile, sten, stanine and IQ scales "
+             "under it"),
     "rwf": (HOME + "rwf/", None, None),
 }
 CAT = ("an interactive app for item response theory, whose adaptive test runs this estimation item by item "
@@ -58,7 +58,7 @@ PAGES = {   # "<site>/<page>": [(target, note, or None for the target's own desc
                                           "functions of Thurstonian IRT")],
     "example/EXAMPLE_TIRT_SCORING_GR": [("golemirt", "διαδραστική εφαρμογή για τη θεωρία απόκρισης ερωτημάτων "
                                                      "(IRT), με τις συναρτήσεις απόκρισης του Thurstonian IRT")],
-    "validation/VALIDATION_VIQT": [("golemirt", None), ("snp", None)],
+    "validation/VALIDATION_VIQT": [("golemirt", None), ("rsnp", None)],
     "validation/VALIDATION_OCEAN": [("golemcat", IPIP)],
     "validation/VALIDATION_DESCRIPTIVES_OCEAN": [("golemcat", IPIP)],
     "validation/VALIDATION_BFI44": [("golemcat", None)],
