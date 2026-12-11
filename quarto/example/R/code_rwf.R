@@ -383,7 +383,7 @@
 #' On this page users were also asked to confirm that their answers were accurate and could be used for research. Participants who did not were not recorded). Some values were calculated from technical information.
 #' 
 #' \strong{country}	The participant's technical location. ISO country code.
-#' \strong{source}	How the participant came to the test. Based on HTTP Referrer. 1=from another page on the test website, 2=from google, 3=from facebook, 4=from any url with ".edu" in its domain name (e.g. xxx.edu, xxx.edu.au), 6=other source, or HTTP Referer not provided.
+#' \strong{source}	How the participant came to the test. Based on HTTP Referrer. 1=from another page on the test website, 2=from google, 3=from facebook, 4=from any url with ".edu" in its domain name (e.g. xxx.edu, xxx.edu.au), 6=other source, or HTTP Referrer not provided.
 #' 
 #' In psychological trait theory, the Big Five personality traits, also known as the five-factor model (FFM) and the OCEAN model, is a suggested taxonomy, or grouping, for personality traits, developed from the 1980s onwards. When factor analysis (a statistical technique) is applied to personality survey data, some words used to describe aspects of personality are often applied to the same person. For example, someone described as conscientious is more likely to be described as "always prepared" rather than "messy". This theory is based therefore on semantic associations between words and not on neuropsychological experiments. This theory uses descriptors of common language and suggests five broad dimensions commonly used to describe the human personality and psyche.
 #' 
@@ -1222,7 +1222,7 @@ compute_descriptives <- function(df, dv, iv = NULL, file = NULL) {
   comment <- list(
     factor = "independent variable",
     levels = "levels of independent variable\n\ndiscrete variables observed in independent variable",
-    variable = "dependent variable\n\ncontinous variable",
+    variable = "dependent variable\n\ncontinuous variable",
     n = "sample size",
     mean = "measure of central tendency\n\nmean",
     sd = "measure of dispersion\nstandard deviation\n\nlow values indicate low dispersion of observations from the mean",
@@ -1235,7 +1235,7 @@ compute_descriptives <- function(df, dv, iv = NULL, file = NULL) {
     skew = "skewness\nnegative values indicate a left skewed distribution\n\npositive values indicate a right skewed distribution\n\ndeviations from 0 indicate deviation from normality",
     kurtosis = "kurtosis\n\nnegative values generally indicate flat peak\n\npositive values generally indicate sharp peak\n\ndeviations from 0 indicate deviation from normality",
     se = "measure of dispersion\n\nstandard error\n\nlow values indicate low dispersion of observations from the mean",
-    IQR = "measure of dispersion\n\ninterquantile range\n\nthe range around the median where 50% of observations fall",
+    IQR = "measure of dispersion\n\ninterquartile range\n\nthe range around the median where 50% of observations fall",
     Q0.1 = "percentile\n\n10% of observations fall bellow this value",
     Q0.25 = "percentile\n\n25% of observations fall bellow this value",
     Q0.5 = "percentile\n\n50% of observations fall bellow this value",
@@ -2127,12 +2127,12 @@ ts_smoothing <- function(df, start = .01, stop = 2, step = .001, title = "", typ
 compute_moving_average <- function(df, w) {
   df_ma <- df
   max_row <- nrow(df)
-  for (collumn_index in names(df)) {
+  for (column_index in names(df)) {
     for (row_index in 1:max_row) {
       index_ma <- seq(from = (row_index - w), to = (row_index + w), by = 1)
       index_ma <- index_ma[index_ma > 0]
       index_ma <- index_ma[index_ma <= max_row]
-      df_ma[row_index, collumn_index] <- mean(df[index_ma, collumn_index])
+      df_ma[row_index, column_index] <- mean(df[index_ma, column_index])
     }
   }
   return(df_ma)
@@ -2219,7 +2219,7 @@ round_dataframe <- function(df, digits = 0, type = "round") {
   return(df)
 }
 ##########################################################################################
-# CHANGE DATA TYPE OF COLLUMNS IN DATA FRAME
+# CHANGE DATA TYPE OF COLUMNS IN DATA FRAME
 ##########################################################################################
 #' @title Convert column data types in a data frame
 #' @description Converts all or selected columns in a data frame to a
@@ -2637,7 +2637,7 @@ get_script_directory <- function() {
 #' @return A named \code{list} with two elements:
 #' \describe{
 #'   \item{\code{$summary}}{A single-row \code{data.frame} with whole-dataframe
-#'     counts: COLLUMNS, ROWS, TOTAL, EMPTY, null, NAN, na, INF, FIN, FACTOR.}
+#'     counts: COLUMNS, ROWS, TOTAL, EMPTY, null, NAN, na, INF, FIN, FACTOR.}
 #'   \item{\code{$check}}{A per-column \code{data.frame} with the following
 #'     fields:
 #'     \describe{
@@ -2722,7 +2722,7 @@ cdf <- function(df, name_length = (getOption("width") / 3), digits = 2, nuniques
   check_df <- data.frame(NAMES = names(df), do.call(rbind, lapply(check_df, function(x) 
     as.data.frame(x, stringsAsFactors = FALSE))), stringsAsFactors = FALSE, check.names = FALSE)
   summary_dataframe <- data.frame(
-    COLLUMNS = length(df),
+    COLUMNS = length(df),
     ROWS = nrow(df),
     TOTAL = length(df) * nrow(df),
     EMPTY = sum(as.numeric(check_df$EMPTY), na.rm = TRUE),
@@ -2914,7 +2914,7 @@ cdff <- function(df, name_length = (getOption("width") / 3), digits = 2, nunique
 
   # Summary — reuse check_df instead of re-scanning df
   summary_dataframe <- data.frame(
-    COLLUMNS = length(df),
+    COLUMNS = length(df),
     ROWS = nrow(df),
     TOTAL = length(df) * nrow(df),
     EMPTY = sum(as.numeric(check_df$EMPTY), na.rm = TRUE),
@@ -3638,7 +3638,7 @@ excel_critical_value <- function(df, workbook, sheet = "output", title = NULL, c
 #' wb <- openxlsx::createWorkbook()
 #' excel_confusion_matrix(cm, wb)
 #' openxlsx::saveWorkbook(wb, invisible(paste(filename)), TRUE)
-excel_confusion_matrix <- function(df, workbook, title = "Rows: Expected Collumns: Observed") {
+excel_confusion_matrix <- function(df, workbook, title = "Rows: Expected Columns: Observed") {
   numFmt <- "#0"
   sheet <- "Confusion Matrix"
   comment <- NULL
@@ -3711,7 +3711,7 @@ report_dataframe <- function(df, file = NULL, type = "critical_value", ...) {
 ##########################################################################################
 #' @title dataframe index
 #' @param nrow number of rows
-#' @param ncol number of collumns
+#' @param ncol number of columns
 #' @keywords functions
 #' @export
 #' @examples
@@ -5016,7 +5016,7 @@ str_mgsub <- function(mydata, pattern, replacement, ...) {
 #' @title Split a string vector into a data frame of parts
 #'
 #' @description Splits each element of a character vector by a separator and
-#' returns theparts as columns of a data frame, one row per input element.
+#' returns the parts as columns of a data frame, one row per input element.
 #'
 #' @param vector Character vector to split.
 #' @param split Character. The separator to split on. Default is \code{"/"}.
@@ -5727,10 +5727,10 @@ result_confusion_performance<-function(observed,predicted,step=.1,base_size=10,t
   for(i in seq(min_predicted,max_predicted,by=step)) {
     confusion(observed=observed,predicted=ifelse(predicted>i,1,0))
     cmatrix<-confusion_matrix_percent(observed=observed,predicted=ifelse(predicted>i,1,0))
-    collumn_proportion<-data.frame(Collumn_Observed=t(as.numeric(cmatrix[1:(nrow(cmatrix)-2),length(cmatrix)])))
+    column_proportion<-data.frame(Column_Observed=t(as.numeric(cmatrix[1:(nrow(cmatrix)-2),length(cmatrix)])))
     row_proportion<-data.frame(Row_Predicted=t(as.numeric(cmatrix[nrow(cmatrix),1:(length(cmatrix)-2)])))
     overall<-as.numeric(cmatrix[nrow(cmatrix),length(cmatrix)])
-    result<-data.frame(cut_point=i,Overall=overall,collumn_proportion,row_proportion)
+    result<-data.frame(cut_point=i,Overall=overall,column_proportion,row_proportion)
     df_cut_performance<-plyr::rbind.fill(df_cut_performance,result)
   }
   cp<-reshape2::melt(df_cut_performance,id.vars="cut_point")
@@ -6267,7 +6267,7 @@ convert_excel_unix_timestamp <- function(timestamp) {
 ##########################################################################################
 # DECOMPOSE DATE TIME
 ##########################################################################################
-#' @title Decompose datetime objects to dataframe collumns
+#' @title Decompose datetime objects to dataframe columns
 #' @param x datetime object
 #' @param format date time format
 #' @param origin Starting date. The default is the unix time origin "1970-01-01"
@@ -6303,7 +6303,7 @@ convert_excel_unix_timestamp <- function(timestamp) {
 #' )
 decompose_datetime <- function(x, format = "", origin = "1970-01-01", tz = "GMT", extended = FALSE, breaks = c(-1, 5, 13, 16, 20, 23), ...) {
   dt_pad <- function(x) stringr::str_pad(x, 2, pad = "0")
-  collumn_names <- c("YEAR", "MONTH_NUMERIC", "DAY_NUMERIC", "HOUR", "MINUTE", "SECOND", "MILLISECOND")
+  column_names <- c("YEAR", "MONTH_NUMERIC", "DAY_NUMERIC", "HOUR", "MINUTE", "SECOND", "MILLISECOND")
   dt <- as.POSIXct(x, format = format, origin = origin, tz = tz, na.rm = TRUE, ...)
   date_data <- str_mgsub(dt, c(" ", ":", "/", "-", ".", "."), ";", fixed = TRUE)
   separators_n <- max(stringr::str_count(date_data, ";"), na.rm = TRUE)
@@ -6313,7 +6313,7 @@ decompose_datetime <- function(x, format = "", origin = "1970-01-01", tz = "GMT"
     }
   }
   converted_date <- str_split(date_data, split = ";", include_original = FALSE)
-  names(converted_date)[1:length(converted_date)] <- collumn_names[1:length(converted_date)]
+  names(converted_date)[1:length(converted_date)] <- column_names[1:length(converted_date)]
   converted_date$FULL_DATE <- paste0(converted_date$YEAR, "-", dt_pad(converted_date$MONTH), "-", dt_pad(converted_date$DAY))
   if (length(converted_date) > 4) {
     converted_date$FULL_TIME <- paste0(dt_pad(converted_date$HOUR), ":", dt_pad(converted_date$MINUTE))
@@ -6900,8 +6900,8 @@ report_oneway <- function(df, dv, iv, file = NULL, w = 10, h = 10, base_size = 1
     fisher = "Fisher assumes homoscedasticity (equal variances)",
     welch = "Welch does not assume homoscedasticity (it allows unequal variances)",
     kruskal = "Kruskal Wallis procedure does not assume normality but it is not an alternative for violations of heteroscedasticity",
-    tukey = "Posthoc Tukey (Tukey-Kramer): handles unequal sample sizes but assumes equal variances",
-    games_howell = "Posthoc Games Howell: good for unequal sample sizes and heteroscedasticity",
+    tukey = "Post hoc Tukey (Tukey-Kramer): handles unequal sample sizes but assumes equal variances",
+    games_howell = "Post hoc Games Howell: good for unequal sample sizes and heteroscedasticity",
     homogeneity_instruction = "significant tests show heteroscedasticity and suggest the use of Welch or alternative procedures. Levene test depends on normality: Non normal distributions may result in false significant results. Sample size may affect test results"
   )
   
@@ -7264,10 +7264,10 @@ report_factorial_anova <- function(df, dv, wid, within = NULL, within_full = NUL
   on.exit(options(old_options), add = TRUE)
   result <- emf <- list()
   post_hoc <- omnibus <- omnibus_effect_size <- data.frame()
-  collumn_design <- unique(c(wid, within, within_full, between, within_covariates, between_covariates))
-  testdata[, collumn_design] <- lapply(testdata[, collumn_design], as.factor)
+  column_design <- unique(c(wid, within, within_full, between, within_covariates, between_covariates))
+  testdata[, column_design] <- lapply(testdata[, column_design], as.factor)
 
-  testdata <- plyr::ddply(testdata, collumn_design, plyr::numcolwise(mean, na.rm = TRUE))
+  testdata <- plyr::ddply(testdata, column_design, plyr::numcolwise(mean, na.rm = TRUE))
   factor_index <- which(names(testdata) %in% unique(c(within, within_full, between)))
   descriptives <- compute_aggregate(df = testdata, iv = factor_index, file = NULL)
 
@@ -8449,7 +8449,7 @@ report_choric_serial<-function(x,y=NULL,file=NULL,w=10,h=10,type="tetrachoric",.
   if(type=="biserial")
     result<-data.frame(psych::biserial(x,y,...))
   
-  if(type=="biserial"||type=="biserial") {
+  if(type=="polyserial"||type=="biserial") {
     report_pdf(plot_corrplot(result,title=type),w=w,h=h,file=file,title=type)
     report_dataframe(result,sheet=type,file=file)
   }
@@ -8593,7 +8593,7 @@ plot_loadings<-function(model,matrix_type=NULL,title="",base_size=10,color=c("#5
 ##########################################################################################
 # PLOT SCREE
 ##########################################################################################
-#' @title Scree plot displaying the Kaiser and Jolife criteria for factor extraction
+#' @title Scree plot displaying the Kaiser and Jolliffe criteria for factor extraction
 #' @param df dataframe
 #' @param title plot title
 #' @param base_size base font size
@@ -8634,7 +8634,7 @@ plot_scree<-function(df,base_size=15,title="",color=c("#5F2C91","#5E912C")) {
 #' @param matrix_type "pattern" "structure" "all"
 #' @param sort if TRUE it will sort loadings
 #' @param ... arguments passed to psych::fa.sort
-#' @note Check to see if you have multicolinearity values above .8 in the matrix are problematic \cr
+#' @note Check to see if you have multicollinearity values above .8 in the matrix are problematic \cr
 #' Structure matrix represents Loadings after rotation \cr
 #' Pattern matrix represents Loadings before rotation \cr
 #' @importFrom psych fa.sort
@@ -10978,7 +10978,7 @@ report_regression <- function(model, base_size = 10, title = "", file = NULL, w 
       output_separator("Outliers", output = result$outlier_test)
       output_separator("Durbin Watson", output = result$durbin_watson, instruction = instruction_durbin)
       if (nrow(vif) > 0) {
-        output_separator("MULTICOLINEARITY", output = result$vif, instruction = instruction_vif)
+        output_separator("MULTICOLLINEARITY", output = result$vif, instruction = instruction_vif)
       }
       output_separator("CALL", output = result$call)
     },
@@ -11125,7 +11125,7 @@ plot_logistic_model<-function(df,outcome="outcome",title="",base_size=10) {
   Value<-Predictor<-NULL
   temp<-melt(df,id.vars=outcome)
   names(temp)<-c(outcome,"Predictor","Value")
-  plot<-ggplot(temp,aes(x=Value,y=outcome,color=Predictor))+
+  plot<-ggplot(temp,aes(x=Value,y=.data[[outcome]],color=Predictor))+
     labs(x="Observed value",y=paste("Outcome"),title=paste("Logistic function", title),caption=paste0("Observations:",nrow(df)))+
     stat_smooth(method="glm",method.args=list(family="binomial"),se=FALSE,alpha=0.1)+
     geom_count(alpha=.5)+
@@ -11135,7 +11135,7 @@ plot_logistic_model<-function(df,outcome="outcome",title="",base_size=10) {
 ##########################################################################################
 # COMPARE MODELS
 ##########################################################################################
-#' @title Compare logistic regression models models
+#' @title Compare logistic regression models
 #' @param model1 object glm model
 #' @param model2 object glm model
 #' @importFrom stats pchisq
@@ -11157,7 +11157,7 @@ output_compare_model_logistic<-function(model1,model2) {
   x2<-model1$deviance-model2$deviance
   x2df<-model1$df.residual-model2$df.residual
   x2p<-1-stats::pchisq(x2,x2df)
-  result<-data.frame("X^2"=x2,df=x2df,p=x2p)
+  result<-data.frame("X^2"=x2,df=x2df,p=x2p,check.names=FALSE)
   return(result)
 }
 ##########################################################################################
@@ -11190,7 +11190,7 @@ output_compare_model_logistic<-function(model1,model2) {
 #' ASSUMPTIONS  \cr
 #' (1) Linearity between continuous predictors and the logit (test whether the interaction term between the predictor and its log transformation is significant) \cr
 #' (2) Independence of errors \cr
-#' (3) No multicolinearity \cr
+#' (3) No multicollinearity \cr
 #' @import ggfortify
 #' @keywords logistic regression
 #' @export
@@ -11302,7 +11302,7 @@ report_logistic<-function(model,validation_data=NULL,file=NULL,title="",w=10,h=1
     predicted<-as.numeric(model$fitted.values)
     observed<-as.numeric(model$model[,1])
   } else {
-    predicted<-as.numeric(predict(model,newdata=validation_data))
+    predicted<-as.numeric(predict(model,newdata=validation_data,type="response"))
     observed<-as.numeric(get_all_vars(model,data=validation_data)[,1])
   }
   diagnostics<-autoplot(model)+
@@ -11346,6 +11346,7 @@ report_logistic<-function(model,validation_data=NULL,file=NULL,title="",w=10,h=1
     excel_critical_value(result$model_call,wb,"Call",numFmt="#0.00")
     openxlsx::saveWorkbook(wb=wb,file=filename,overwrite=TRUE)
   }
+  return(result)
 }
 ##########################################################################################
 # TESTING FOR LINEARITY OF THE LOGIT
@@ -11630,7 +11631,7 @@ report_ttests <- function(df, dv, iv, file = NULL, ...) {
     sd1 = "standard deviation for level 1",
     sd2 = "standard deviation for level 2",
     sd_pooled = "pooled standard deviation\n\ncombined standard deviation of both levels",
-    d = "measure of effect size\n\ncohen's d\n\nVery small\t0.01\t\tSawilowsky (2009)\nSmall\t\t0.20\t\tCohen (1988)\nMedium\t\t0.50\t\tCohen (1988)\nLarge\t\t0.80\t\tCohen (1988)\nVery large\t1.20\t\tSawilowsky (2009)\nHuge\t\t12.0\t\tSawilowsky (2009)",
+    d = "measure of effect size\n\nCohen's d\n\nVery small\t0.01\t\tSawilowsky (2009)\nSmall\t\t0.20\t\tCohen (1988)\nMedium\t\t0.50\t\tCohen (1988)\nLarge\t\t0.80\t\tCohen (1988)\nVery large\t1.20\t\tSawilowsky (2009)\nHuge\t\t12.0\t\tSawilowsky (2009)",
     r = "measure of effect size\n\ncorrelation effect size",
     "k_squared[bartlett]" = "bartlett test for homogeneity of variances\n\n",
     "df[bartlett]" = "bartlett test for homogeneity of variances\n\n",
@@ -11895,7 +11896,7 @@ report_wtests <- function(df, dv, iv, file = NULL, ...) {
     sd1 = "standard deviation for level 1",
     sd2 = "standard deviation for level 2",
     sd_pooled = "pooled standard deviation\n\ncombined standard deviation of both levels",
-    d = "measure of effect size\n\ncohen's d\n\nVery small\t0.01\t\tSawilowsky (2009)\nSmall\t\t0.20\t\tCohen (1988)\nMedium\t\t0.50\t\tCohen (1988)\nLarge\t\t0.80\t\tCohen (1988)\nVery large\t1.20\t\tSawilowsky (2009)\nHuge\t\t12.0\t\tSawilowsky (2009)",
+    d = "measure of effect size\n\nCohen's d\n\nVery small\t0.01\t\tSawilowsky (2009)\nSmall\t\t0.20\t\tCohen (1988)\nMedium\t\t0.50\t\tCohen (1988)\nLarge\t\t0.80\t\tCohen (1988)\nVery large\t1.20\t\tSawilowsky (2009)\nHuge\t\t12.0\t\tSawilowsky (2009)",
     r = "measure of effect size\n\ncorrelation effect size",
     "k_squared[bartlett]" = "bartlett test for homogeneity of variances\n\n",
     "df[bartlett]" = "bartlett test for homogeneity of variances\n\n",
@@ -12068,7 +12069,7 @@ plot_mtmm <- function(df, key, method, subject, title = "") {
     geom_tile(aes(x = trait_x, y = trait_y, fill = type), size = 5) +
     geom_text(aes(x = trait_x, y = trait_y, label = stringr::str_replace(round(value, 2), "0\\.", "."))) +
     facet_grid(method_y ~ method_x) +
-    labs(x = "", y = "", title = paste("Mulitrait Multimethod Matrix", title)) +
+    labs(x = "", y = "", title = paste("Multitrait Multimethod Matrix", title)) +
     theme_bw(base_size = 10) +
     theme(
       panel.background = element_rect(colour = NA),
@@ -12313,10 +12314,10 @@ compute_mean_sd_alpha <- function(df, divisor = NULL) {
 report_alpha <- function(df, key = NULL, questions = NULL, reverse = NULL, mini = NULL, maxi = NULL, file = NULL, ...) {
   comment <- list(
     raw_alpha = toString(c(
-      "Crombach's alpha",
+      "Cronbach's alpha",
       "\n\nalpha based on covariances",
       "\n\nLambda 3=(n)/(n-1)(1-tr(Vx)/(Vx) = (n)/(n-1)(Vx-tr(Vx)/Vx=alpha",
-      "\n\n0.91-1.00 Excellent (however check for multicolinearity problems)",
+      "\n\n0.91-1.00 Excellent (however check for multicollinearity problems)",
       "\n\n0.81-0.90 Good",
       "\n\n0.71-0.80 Good and Acceptable",
       "\n\n0.61-0.70 Acceptable",
@@ -12614,10 +12615,10 @@ compute_shrout <- function(sperson, spersonitem, stime, spersontime, serror, m, 
 ##########################################################################################
 # NOTES
 ##########################################################################################
-# RELIABILITY CROMBACH'S ALPHA
+# RELIABILITY CRONBACH'S ALPHA
 # Accepted values .7 for ability tests .8 for cognitive tests. High alpha can be achieved merely by the number of items Cortina (1993)
 # Guttman's lambda 6 (smc squared multiple correlation) is the average inter item correlation
-# G6 = Guttmans lambda this can be calculated from the squared multiple correlation (smc)
+# G6 = Guttman's lambda this can be calculated from the squared multiple correlation (smc)
 # If we calculate someones score by taking the average of all of their items (which is the same as adding up the score and dividing by the number of items)
 # column raw_alpha = the overall a if that item is not included in the calculation
 # r = correlations between each item and the total score from the questionnaire sometimes called item total correlations,the problem of this statistic is that the item is included in the total
@@ -12775,8 +12776,8 @@ plot_cfa_gg <- function(model,
   
   # -- 6. Build plot --------------------------------------------------------
   plot_title <- switch(what,
-                       std = "Standardised Estimates",
-                       est = "Unstandardised Estimates",
+                       std = "Standardized Estimates",
+                       est = "Unstandardized Estimates",
                        eq  = "Parameters with Equality Constraints"
   )
   
@@ -12896,7 +12897,7 @@ plot_cfa <- function(model, ...) {
   whats    <- c("est", "std", "eq")
   what_key <- c(est = "estimates",
                 std = "standard_estimates",
-                eq  = "parameters_wih_equality_constraints")
+                eq  = "parameters_with_equality_constraints")
   
   plots <- list()
   
@@ -12946,7 +12947,7 @@ report_cfa<-function(model,file=NULL,w=10,h=10) {
   standardized_estimates<-lavaan::inspect(model,"std",add.labels=TRUE,add.class=TRUE,list.by.group=TRUE,drop.list.single.group=TRUE)
   group<-data.frame()
   if(model@Model@ngroups>1) {
-    group<-data.frame(data.frame(GROUP_COLLUMN=lavaan::inspect(model,what="group",add.labels=TRUE,add.class=TRUE,list.by.group=TRUE,drop.list.single.group=TRUE)),
+    group<-data.frame(data.frame(GROUP_COLUMN=lavaan::inspect(model,what="group",add.labels=TRUE,add.class=TRUE,list.by.group=TRUE,drop.list.single.group=TRUE)),
                       data.frame(GROUPS=lavaan::inspect(model,what="group.label",add.labels=TRUE,add.class=TRUE,list.by.group=TRUE,drop.list.single.group=TRUE)),
                       data.frame(NGROUPS=lavaan::inspect(model,what="ngroups",add.labels=TRUE,add.class=TRUE,list.by.group=TRUE,drop.list.single.group=TRUE)),
                       data.frame(OBSERVATIONS=lavaan::inspect(model,what="nobs",add.labels=TRUE,add.class=TRUE,list.by.group=TRUE,drop.list.single.group=TRUE)),
@@ -13105,7 +13106,7 @@ clear_text<-function(text) {
 ##########################################################################################
 # REMOVE STOPWORDS
 ##########################################################################################
-#' @title Remove stopwods
+#' @title Remove stopwords
 #' @param text character vector
 #' @param stopwords character words to remove
 #' @importFrom tm stopwords
