@@ -2625,7 +2625,7 @@ get_script_directory <- function() {
 #'   with more distinct entries than \code{nuniques} are
 #'   summarized as \code{"N Uniques"} / \code{"N Levels"}. Set to \code{0} to
 #'   skip (faster). Defaults to \code{0}.
-#' @param parralel Logical. If \code{TRUE}, uses \code{future.apply} with a
+#' @param parallel Logical. If \code{TRUE}, uses \code{future.apply} with a
 #'   \code{multisession} plan across all available cores. Recommended for wide
 #'   dataframes (> 100 columns) or very large \code{n}. Defaults to
 #'   \code{FALSE}.
@@ -2678,7 +2678,7 @@ get_script_directory <- function() {
 #' @export
 #'
 #' @examples
-#' cdf(df = mtcars, parralel = TRUE)
+#' cdf(df = mtcars, parallel = TRUE)
 #' cdf(df = change_data_type(mtcars, "factor"), nuniques = 3)
 #' cdf(df = data.frame(t(mtcars)), file = "mtcars", nuniques = 10)
 #' cdf(df = mtcars)
@@ -2692,8 +2692,8 @@ get_script_directory <- function() {
 #'   )
 #' )
 #' cdf(df = df)
-cdf <- function(df, name_length = (getOption("width") / 3), digits = 2, nuniques = 0, parralel = FALSE, file = NULL) {
-  if (parralel) {
+cdf <- function(df, name_length = (getOption("width") / 3), digits = 2, nuniques = 0, parallel = FALSE, file = NULL) {
+  if (parallel) {
     future::plan(future::multisession, gc = TRUE, .cleanup = TRUE, workers = future::availableCores("mc.cores"))
   } else {
     future::plan(future::sequential)
@@ -2813,7 +2813,7 @@ cdf <- function(df, name_length = (getOption("width") / 3), digits = 2, nuniques
 #' @export
 #'
 #' @examples
-#' cdff(df = mtcars, parralel = TRUE)
+#' cdff(df = mtcars, parallel = TRUE)
 #' cdff(df = change_data_type(mtcars, "factor"), nuniques = 3)
 #' cdff(df = data.frame(t(mtcars)), file = "mtcars", nuniques = 10)
 #' cdff(df = mtcars)
@@ -2827,9 +2827,9 @@ cdf <- function(df, name_length = (getOption("width") / 3), digits = 2, nuniques
 #'   )
 #' )
 #' cdff(df = df)
-cdff <- function(df, name_length = (getOption("width") / 3), digits = 2, nuniques = 0, parralel = FALSE, file = NULL) {
+cdff <- function(df, name_length = (getOption("width") / 3), digits = 2, nuniques = 0, parallel = FALSE, file = NULL) {
   # plain lapply unless parallel is requested; restore the caller's future plan afterwards
-  if (parralel) {
+  if (parallel) {
     old_plan <- future::plan(future::multisession, gc = TRUE, .cleanup = TRUE, workers = future::availableCores("mc.cores"))
     on.exit(future::plan(old_plan), add = TRUE)
     apply_fun <- future.apply::future_lapply
@@ -3898,12 +3898,12 @@ generate_multiple_response_vector <- function(responses = 1:4, responded = 1:4, 
 #' target correlation matrix, using Cholesky decomposition. If no matrix is
 #' supplied, a random symmetric positive-definite matrix is generated automatically.
 #'
-#' @param correlation_martix A symmetric positive-definite matrix specifying the
+#' @param correlation_matrix A symmetric positive-definite matrix specifying the
 #'   desired correlations between columns. Must pass Cholesky decomposition.
 #'   If omitted, a random correlation matrix is generated.
 #' @param nrows Integer. Number of observations (rows) to generate. Default is \code{10}.
 #'
-#' @return A data frame with \code{nrows} rows and \code{ncol(correlation_martix)}
+#' @return A data frame with \code{nrows} rows and \code{ncol(correlation_matrix)}
 #'   columns of simulated numeric values.
 #'
 #' @details
@@ -3921,16 +3921,16 @@ generate_multiple_response_vector <- function(responses = 1:4, responded = 1:4, 
 #' @export
 #' @examples
 #' df <- data.frame(matrix(.999, ncol = 2, nrow = 2))
-#' correlation_martix <- as.matrix(df)
-#' diag(correlation_martix) <- 1
-#' df <- generate_correlation_matrix(correlation_martix, nrows = 100)
+#' correlation_matrix <- as.matrix(df)
+#' diag(correlation_matrix) <- 1
+#' df <- generate_correlation_matrix(correlation_matrix, nrows = 100)
 #' stats::cor(df)
-generate_correlation_matrix <- function(correlation_martix, nrows = 10) {
-  if (missing(correlation_martix)) {
-    correlation_martix <- symmetric_matrix(as.matrix(generate_data(ncols = nrows, nrows = nrows, min = 0.1, max = 1, type = "uniform")))
-    diag(correlation_martix) <- 1
+generate_correlation_matrix <- function(correlation_matrix, nrows = 10) {
+  if (missing(correlation_matrix)) {
+    correlation_matrix <- symmetric_matrix(as.matrix(generate_data(ncols = nrows, nrows = nrows, min = 0.1, max = 1, type = "uniform")))
+    diag(correlation_matrix) <- 1
   }
-  L <- chol(correlation_martix)
+  L <- chol(correlation_matrix)
   nvars <- dim(L)[1]
   t(L) %*% L
   r <- t(L) %*% matrix(stats::rnorm(nvars * nrows), nrow = nvars, ncol = nrows)
@@ -4870,8 +4870,8 @@ compute_standard <- function(vector, mean = 0, sd = 1, type = "z", input = "non_
 #' @export
 #' @examples
 #' set.seed(1)
-#' compute_dissatenuation(rnorm(10), rnorm(10), rnorm(10), rnorm(10))
-compute_dissatenuation <- function(variable1, error1, variable2, error2) {
+#' compute_disattenuation(rnorm(10), rnorm(10), rnorm(10), rnorm(10))
+compute_disattenuation <- function(variable1, error1, variable2, error2) {
   correlation <- stats::cov(variable1 + error1, variable2 + error2) / sqrt(stats::var(variable1 + error1) * stats::var(variable2 + error2))
   Rb <- stats::var(variable1) / (stats::var(variable1) + stats::var(error1))
   Rth <- stats::var(variable2) / (stats::var(variable2) + stats::var(error2))
@@ -4973,8 +4973,8 @@ compute_standard_error <- function(vector) {
 #' @examples
 #' set.seed(1)
 #' vector <- rnorm(1000)
-#' compute_confidence_inteval(vector)
-compute_confidence_inteval <- function(vector) {
+#' compute_confidence_interval(vector)
+compute_confidence_interval <- function(vector) {
   x <- na.omit(vector)
   n <- length(x)
   s <- sd(x)
@@ -5056,10 +5056,10 @@ str_split <- function(vector, split = "/", include_original = FALSE) {
 #' @param type Character. Where to read the string from. One of:
 #'   \describe{
 #'     \item{\code{"row"}}{Splits the row names of \code{df}.}
-#'     \item{\code{"collumn"}}{Splits the column specified by \code{index}.}
+#'     \item{\code{"column"}}{Splits the column specified by \code{index}.}
 #'   }
 #'   Default is \code{"row"}.
-#' @param index Integer. Column index to split when \code{type = "collumn"}.
+#' @param index Integer. Column index to split when \code{type = "column"}.
 #' @param ... Additional arguments passed to \code{\link{str_split}}.
 #'
 #' @return A data frame with the split parts prepended as new columns,
@@ -5079,13 +5079,13 @@ str_split <- function(vector, split = "/", include_original = FALSE) {
 #' row.names(df) <- string
 #' str_split_df(df, split = "/", type = "row")
 #' df[, 1] <- string
-#' str_split_df(df, split = "/", type = "collumn", index = 1)
+#' str_split_df(df, split = "/", type = "column", index = 1)
 str_split_df <- function(df, split = "/", type = "row", index, ...) {
   if (type == "row") {
     split <- str_split(vector = as.character(row.names(df)), split = split, ...)
     result <- data.frame(split, df, stringsAsFactors = FALSE)
   }
-  if (type == "collumn") {
+  if (type == "column") {
     split <- str_split(vector = as.character(df[, index]), split = split, ...)
     result <- data.frame(split, df, stringsAsFactors = FALSE)
   }
@@ -12135,9 +12135,9 @@ key_to_cfa_model <- function(key) {
 #' @examples
 #' set.seed(12345)
 #' df <- data.frame(matrix(.5, ncol = 6, nrow = 6))
-#' correlation_martix <- as.matrix(df)
-#' diag(correlation_martix) <- 1
-#' df <- round(generate_correlation_matrix(correlation_martix, nrows = 1000), 0) + 5
+#' correlation_matrix <- as.matrix(df)
+#' diag(correlation_matrix) <- 1
+#' df <- round(generate_correlation_matrix(correlation_matrix, nrows = 1000), 0) + 5
 #' psych::alpha(df)
 #' compute_raw_alpha(df = df)
 compute_raw_alpha <- function(df) {
@@ -12182,9 +12182,9 @@ compute_raw_alpha <- function(df) {
 #' @examples
 #' set.seed(12345)
 #' df <- data.frame(matrix(.5, ncol = 6, nrow = 6))
-#' correlation_martix <- as.matrix(df)
-#' diag(correlation_martix) <- 1
-#' df <- round(generate_correlation_matrix(correlation_martix, nrows = 1000), 0) + 5
+#' correlation_matrix <- as.matrix(df)
+#' diag(correlation_matrix) <- 1
+#' df <- round(generate_correlation_matrix(correlation_matrix, nrows = 1000), 0) + 5
 #' psych::alpha(df)
 #' compute_alpha_diagnostics(df = df)
 compute_alpha_diagnostics <- function(df) {
@@ -12224,9 +12224,9 @@ compute_alpha_diagnostics <- function(df) {
 #' @examples
 #' set.seed(12345)
 #' df <- data.frame(matrix(.5, ncol = 6, nrow = 6))
-#' correlation_martix <- as.matrix(df)
-#' diag(correlation_martix) <- 1
-#' df <- round(generate_correlation_matrix(correlation_martix, nrows = 1000), 0) + 5
+#' correlation_matrix <- as.matrix(df)
+#' diag(correlation_matrix) <- 1
+#' df <- round(generate_correlation_matrix(correlation_matrix, nrows = 1000), 0) + 5
 #' compute_mean_sd_alpha(df)
 #' compute_mean_sd_alpha(df, divisor = 100)
 compute_mean_sd_alpha <- function(df, divisor = NULL) {
@@ -12297,9 +12297,9 @@ compute_mean_sd_alpha <- function(df, divisor = NULL) {
 #' @examples
 #' set.seed(12345)
 #' df <- data.frame(matrix(.5, ncol = 6, nrow = 6))
-#' correlation_martix <- as.matrix(df)
-#' diag(correlation_martix) <- 1
-#' df <- round(generate_correlation_matrix(correlation_martix, nrows = 1000), 0) + 5
+#' correlation_matrix <- as.matrix(df)
+#' diag(correlation_matrix) <- 1
+#' df <- round(generate_correlation_matrix(correlation_matrix, nrows = 1000), 0) + 5
 #' key <- list(
 #'   f1 = c("X1", "X2", "X3"),
 #'   f2 = c("X4", "X5", "X6")
