@@ -1,0 +1,2522 @@
+---
+title: "Thurstonian IRT Scoring: How Do Rankings Become Trait Scores?"
+description: "How rwf's score_tirt_pattern() turns one person's forced-choice rankings into Thurstonian IRT trait scores, explained slowly in words, formulas and R code: the probit model of each comparison, the likelihood, the prior, the posterior and its MAP estimate found with BFGS, standard errors, a simulation and checks against lavaan and thurstonianIRT."
+author: ""
+---
+
+```{css, echo = FALSE}
+/* this page only: the "In this chapter" boxes, the flow of Chapter 2, the closed boxes for
+   mathematicians and the trait tags; everything else comes from the site (../_shared/styles.scss) */
+.in-this-chapter { border-top: 2px solid #191919; border-bottom: 1px solid #c2c2c2; padding: 0.55rem 0 0.2rem; margin: 0.6rem 0 1.5rem; font-size: 0.96rem; }
+.in-this-chapter > p:first-child { font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.75rem; color: #666666; margin-bottom: 0.25rem; }
+.flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.7rem 1.6rem; margin: 1.3rem 0 1.6rem; }
+.flow-step { position: relative; border: 1px solid #cfe0f6; border-radius: 8px; padding: 0.6rem 0.7rem; background: #f2f7fe; font-size: 0.9rem; line-height: 1.4; }
+.flow-step b { display: block; color: #1757ac; margin-bottom: 0.2rem; }
+/* an arrow to the next step in the gap between two steps of a row; a row does not end in an arrow */
+.flow-step:not(:nth-child(3n)):not(:last-child)::after { content: "→"; position: absolute; top: 50%; right: -1.3rem; transform: translateY(-50%); color: #666666; font-size: 1.1rem; }
+/* phones: one step under the other, with an arrow down between them */
+@media (max-width: 575.98px) {
+  .flow { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+  .flow .flow-step:not(:last-child)::after { content: "↓"; position: absolute; top: auto; bottom: -1.45rem; right: auto; left: 50%; transform: translateX(-50%); color: #666666; font-size: 1.1rem; }
+}
+/* a numbered equation (\tag) gets from MathJax a minimum width as wide as the formula, which widened the
+   whole page on a phone; without it the equation scrolls in its own box like the others */
+mjx-container[display="true"][width="full"] { min-width: 0 !important; }
+details.math { border: 1px solid #dcd6f7; border-radius: 6px; padding: 0.55rem 1.1rem; margin: 1.2rem 0; background: #fbfaff; }
+details.math > summary { cursor: pointer; font-weight: 600; color: #4a32b0; }
+details.math[open] > summary { margin-bottom: 0.6rem; }
+.tag { display: inline-block; font-size: 0.74em; padding: 0 0.45em; border-radius: 999px; border: 1.5px solid; margin-left: 0.3em; color: #191919; white-space: nowrap; vertical-align: 1px; }
+.tag-teamwork { border-color: #257de0; background: #eef5fd; }
+.tag-drive { border-color: #f47230; background: #fef1ea; }
+.tag-calm { border-color: #00b894; background: #e8f8f4; }
+```
+
+```{r setup, include = FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_rwf.R")) # rwf's functions, the same code as in the package
+# no knitr cache: every number in the text comes from the chunks, and a plotly chart restored from the
+# cache next to one that runs again can get the same id and not draw
+knitr::opts_chunk$set(cache = FALSE, fig.height = 4.6)
+options(width = 100)
+suppressPackageStartupMessages({
+  library(thurstonianIRT)
+  library(lavaan)
+  library(ggplot2)
+  library(patchwork)
+})
+
+##########################################################################################
+# COLORS AND CHART THEME
+##########################################################################################
+ink <- "#191919"
+ink2 <- "#666666"
+grid_col <- "#e7e7e7"
+axis_col <- "#c2c2c2"
+traits <- c(trait1 = "Teamwork", trait2 = "Drive", trait3 = "Calm")
+trait_cols <- c(Teamwork = "#257de0", Drive = "#f47230", Calm = "#00b894")
+duo <- c("#6a4ce2", "#f2a600") # two-series charts that are not traits
+blue_ramp <- c("#ffffff", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e")
+get_page_theme <- function(base_size = 13) {
+  page_theme <- theme_minimal(base_size = base_size) +
+    theme(
+      text = element_text(color = ink),
+      plot.title = element_text(face = "bold", size = rel(1.02)),
+      plot.title.position = "plot",
+      plot.subtitle = element_text(color = ink2, margin = margin(b = 8)),
+      plot.caption = element_text(color = ink2, hjust = 0, size = rel(0.8)),
+      plot.caption.position = "plot",
+      axis.title = element_text(color = ink2),
+      axis.text = element_text(color = ink2),
+      axis.line = element_line(color = axis_col, linewidth = 0.4),
+      panel.grid.major = element_line(color = grid_col, linewidth = 0.4),
+      panel.grid.minor = element_blank(),
+      strip.text = element_text(face = "bold", color = ink, hjust = 0),
+      legend.position = "top", legend.justification = "left",
+      legend.title = element_blank(), legend.text = element_text(color = ink)
+    )
+  return(page_theme)
+}
+theme_set(get_page_theme())
+
+##########################################################################################
+# SMALL FORMATTING HELPERS
+##########################################################################################
+format_number <- function(x, d = 2) {
+  return(formatC(as.numeric(x), format = "f", digits = d))
+}
+format_signed <- function(x, d = 2) {
+  return(sub("^-", "−", format_number(x = x, d = d)))
+}
+format_scientific <- function(x, d = 1) {
+  e <- floor(log10(abs(x)))
+  m <- x / 10^e
+  return(sprintf("%s&nbsp;&times;&nbsp;10<sup>%s</sup>", formatC(m, format = "f", digits = d), sub("^-", "−", as.character(e))))
+}
+generate_table <- function(df, caption = NULL, align = NULL) {
+  # the classes Quarto gives the site's markdown tables, so that every table of the page looks the same
+  return(knitr::kable(df,
+    format = "html", caption = caption, align = align, escape = FALSE, row.names = FALSE,
+    table.attr = 'class="table table-sm table-striped small"'
+  ))
+}
+```
+
+```{r example-data, include = FALSE}
+# the same example as the rwf help pages (thurstonianIRT's simulated triplets data)
+data("triplets", package = "thurstonianIRT")
+n_resp <- nrow(triplets)
+
+# invented wordings and trait nicknames, only to make the story concrete
+statements <- data.frame(
+  id = paste0("i", 1:12),
+  block = rep(1:4, each = 3),
+  trait = rep(unname(traits), 4),
+  trait_col = rep(names(traits), 4),
+  key = c(1, 1, 1, -1, 1, 1, 1, 1, -1, 1, -1, 1),
+  wording = c(
+    "I enjoy working with other people", "I set myself ambitious goals",
+    "I stay relaxed under pressure", "I prefer to work on my own",
+    "I keep going when things get hard", "I rarely get upset",
+    "I like helping my colleagues", "I want to be the best at what I do",
+    "I worry about small things", "I share the credit with my team",
+    "I am happy with ‘good enough’", "I take setbacks calmly"
+  )
+)
+rownames(statements) <- statements$id
+format_tag <- function(trait, key = 1) {
+  return(sprintf(
+    "<span class='tag tag-%s'>%s %s</span>", tolower(trait), trait,
+    ifelse(key > 0, "+", "−")
+  ))
+}
+format_statement <- function(id) {
+  return(sprintf("%s %s", statements[id, "wording"], format_tag(trait = statements[id, "trait"], key = statements[id, "key"])))
+}
+format_statement_quoted <- function(id) {
+  return(sprintf("%s, “%s”%s", id, statements[id, "wording"], format_tag(trait = statements[id, "trait"], key = statements[id, "key"]))) # for running text
+}
+
+# the twelve comparisons, in block order (the order of the data columns)
+pairs <- data.frame(pair = names(triplets))
+pairs$first <- sub("^(i[0-9]+)i[0-9]+$", "\\1", pairs$pair)
+pairs$second <- sub("^i[0-9]+(i[0-9]+)$", "\\1", pairs$pair)
+pairs$block <- statements[pairs$first, "block"]
+
+# order a block's three statements from the three 0/1 answers (1 = first statement of the pair preferred)
+compute_block_ranking <- function(y, it) {
+  y12 <- y[[paste0(it[1], it[2])]]
+  y13 <- y[[paste0(it[1], it[3])]]
+  y23 <- y[[paste0(it[2], it[3])]]
+  wins <- c(y12 + y13, (1 - y12) + y23, (1 - y13) + (1 - y23)) # comparisons won by each statement
+  return(it[order(-wins)])
+}
+y_sam_block <- unlist(triplets[1, ]) # Sam = respondent 1, block order
+```
+
+## Introduction
+
+### About this page
+
+Somewhere inside the R package **rwf** lives a small function called `score_tirt_pattern()`. You hand it one person's answers to a forced-choice questionnaire, plus a few matrices from a fitted model, and it hands you back that person's trait scores. The function is about thirty lines long. This page explains, slowly and completely, what those thirty lines do and why they do it.
+
+Every idea appears three times:
+
+1. **in plain words**, with a picture whenever a picture helps;
+2. **as a formula**, numbered so that you can find it again;
+3. **as R code that runs**, so you can check that the words, the formulas and the function all say the same thing.
+
+If formulas make you nervous, read the words and look at the pictures; the formulas will wait for you. After every important formula there is a sentence starting with *In words*, which says the same thing without symbols. If formulas make you happy, open the boxes labeled *For the mathematicians*: the derivations are inside, and [Appendix B](#appendix-b) collects all of them in one place.
+
+Every number on this page is computed while the page is built, from a real model fitted with **lavaan** through the **thurstonianIRT** package. Nothing is typed in by hand, so the text cannot drift away from the code.
+
+### What we assume about you
+
+- You know what a questionnaire is and you have seen a bell curve.
+- You can run R code, or you are happy to skip it. Code is folded away (click **Code** to open a block); the pieces that matter for the story are shown open.
+- You do **not** need to know item response theory, Bayesian statistics or numerical optimization. We build all three from scratch, and only as far as the function needs them.
+
+### Boxes used on this page
+
+::: {.callout-note title="Remember"}
+The few ideas you need to carry with you. If you only read these boxes, you will still understand the function.
+:::
+
+::: {.callout-tip title="Tip"}
+Practical advice for using the functions.
+:::
+
+::: {.callout-warning title="Warning"}
+Places where it is easy to get a wrong answer without noticing.
+:::
+
+::: {.callout-note collapse="true" title="Technical details"}
+Details you can skip on a first reading without losing the thread. These boxes are closed; click the title to open one.
+:::
+
+<details class="math"><summary>For the mathematicians</summary>
+
+Derivations and proofs. These boxes are closed; click the title to open one.
+
+</details>
+
+### Where to go from here
+
+| If you want to… | Read |
+|:---|:---|
+| get the whole idea in five minutes | Chapter 2 |
+| understand the model behind the scores | Chapters 3 to 6 |
+| understand how the score is found | Chapters 7 to 9 |
+| use the functions safely | Chapters 10 to 12 and 18 |
+| check that the function gives the right answers | Part V |
+| see every proof | Appendix B |
+
+The story uses one running example. The simulated answers are real data shipped with the thurstonianIRT package, the same example the rwf help pages use. The trait nicknames (Teamwork, Drive and Calm) and the wordings of the statements are **invented** to make the story easier to follow; the data themselves only know "trait 1, 2 and 3" and "statement i1 to i12".
+
+## Part I · The big picture
+
+### Chapter 1 · Forced choice in a nutshell {#ch1}
+
+::: {.in-this-chapter}
+In this chapter
+
+- What a forced-choice questionnaire is
+- Why simply counting points does not work
+- The example we use throughout
+:::
+
+#### Sam fills in a questionnaire
+
+Sam is applying for a job and is asked to fill in a personality questionnaire. Instead of rating each statement from "strongly disagree" to "strongly agree", Sam sees the statements three at a time and puts each group of three in order, from *most like me* to *least like me*. A group of three statements is called a **block** or a **triplet**, and the format is called **forced choice**: Sam cannot answer "all of them" or "none of them".
+
+#### Why bother?
+
+With rating scales it is easy to look good: "I am hard-working: 5. I am a team player: 5. I stay calm under pressure: 5." Forced choice puts statements that are all fairly desirable side by side and asks which one fits *best*. The idea is that the answers then say more about Sam's relative strengths, and less about how much Sam wants to impress or how much Sam likes the extremes of a rating scale.
+
+#### The catch: counting points gives "ipsative" scores
+
+The obvious way to score forced choice is to hand out points: 2 for the statement ranked first, 1 for the second and 0 for the last, and then add up the points of each trait. Here is what that gives for the first six people in our data.
+
+```{r ipsative}
+#| code-fold: true
+compute_points <- function(y) {
+  pts <- setNames(numeric(12), statements$id)
+  for (b in 1:4) {
+    it <- statements$id[statements$block == b]
+    pts[compute_block_ranking(y = y, it = it)] <- c(2, 1, 0) # 2 points for first place, 1 for second, 0 for last
+  }
+  return(tapply(pts, factor(statements$trait, levels = traits), sum))
+}
+ips <- t(sapply(1:6, function(i) compute_points(y = unlist(triplets[i, ]))))
+all_totals <- sapply(seq_len(n_resp), function(i) sum(compute_points(y = unlist(triplets[i, ]))))
+generate_table(
+  df = data.frame(Respondent = 1:6, ips, Total = rowSums(ips), check.names = FALSE),
+  caption = "Points per trait when every block hands out 2 + 1 + 0 points"
+)
+```
+
+Look at the last column. Every block hands out exactly 2 + 1 + 0 = 3 points, so with 4 blocks everybody ends up with 12 points; this is true for all `r n_resp` respondents (`r if (all(all_totals == 12)) "checked" else "NOT true, check the code"`). If Sam's Teamwork goes up, something else must go down. Scores with a fixed total are called **ipsative**. They can tell you which of Sam's traits is strongest, but they cannot tell you whether Sam has more Teamwork than Kim.
+
+#### Thurstonian IRT to the rescue
+
+**Thurstonian item response theory** (TIRT) takes a different road. Instead of counting points, it builds a model of *why* people rank statements the way they do, and then asks: *which trait levels make Sam's rankings most plausible?* The core idea goes back to Thurstone's law of comparative judgment (Thurstone, 1927); the version for questionnaires was developed by Brown and Maydeu-Olivares (2011). The result is a trait score on a common scale, so that people can be compared with each other.
+
+::: {.callout-warning title="Warning"}
+TIRT is not magic. How well it recovers people's trait levels depends on the design of the questionnaire. Simulation studies (Brown & Maydeu-Olivares, 2011; Bürkner, Schulte & Holling, 2019) found that questionnaires which mix positively and negatively keyed statements work much better than questionnaires in which every statement is positively keyed; the scores of the latter can still behave partly like ipsative ones. Chapter 5 shows why, with two comparisons from our example ([Two comparisons up close](#two-comparisons)).
+:::
+
+#### Our running example
+
+The example has three traits and four triplets. Every triplet contains one statement for each trait, and three statements are **negatively keyed**: agreeing with them says something about having *less* of the trait. "I prefer to work on my own", for example, counts against Teamwork.
+
+```{r statements-table}
+#| code-fold: true
+generate_table(
+  df = data.frame(
+    Block = statements$block, Statement = statements$id, Wording = statements$wording,
+    Trait = mapply(format_tag, trait = statements$trait, key = statements$key)
+  ),
+  caption = "The twelve statements (wordings and trait nicknames invented for the story)"
+)
+```
+
+The model is fitted once, with lavaan, through the thurstonianIRT package. This is the same code as in the examples on the rwf help pages:
+
+```{r fit}
+data("triplets", package = "thurstonianIRT")
+blocks <-
+  set_block(items = c("i1", "i2", "i3"), traits = c("t1", "t2", "t3"), signs = c(1, 1, 1)) +
+  set_block(items = c("i4", "i5", "i6"), traits = c("t1", "t2", "t3"), signs = c(-1, 1, 1)) +
+  set_block(items = c("i7", "i8", "i9"), traits = c("t1", "t2", "t3"), signs = c(1, 1, -1)) +
+  set_block(items = c("i10", "i11", "i12"), traits = c("t1", "t2", "t3"), signs = c(1, -1, 1))
+triplets_long <- make_TIRT_data(
+  data = triplets, blocks = blocks, direction = "larger",
+  format = "pairwise", family = "bernoulli", range = c(0, 1)
+)
+fit <- fit_TIRT_lavaan(data = triplets_long) # fit the model once, with lavaan
+pars <- extract_tirt_params(fit_lavaan_obj = fit) # the five ingredients the scorer needs (Chapter 11)
+```
+
+```{r example-derived, include = FALSE}
+lambda <- pars$lambda # rows = comparisons in lavaan's order
+pair_order <- rownames(lambda)
+y_sam <- y_sam_block[pair_order] # Sam's answers in lavaan's order
+eta_sam <- score_tirt_pattern(
+  pattern = y_sam,
+  lambda = pars$lambda, theta_diag = pars$theta_diag,
+  tau = pars$tau, Psi = pars$Psi
+)
+names(eta_sam) <- traits[names(eta_sam)]
+
+# statement-level loadings and noise variances, read back from the fitted model
+lam_item <- sapply(statements$id, function(i) {
+  p1 <- pairs$pair[pairs$first == i][1]
+  if (!is.na(p1)) lambda[p1, statements[i, "trait_col"]] else -lambda[pairs$pair[pairs$second == i][1], statements[i, "trait_col"]]
+})
+theta_full <- lavInspect(object = fit$fit, what = "est")$theta
+psi2 <- unlist(unname(lapply(split(statements$id, statements$block), function(it) {
+  ab <- paste0(it[1], it[2])
+  ac <- paste0(it[1], it[3])
+  bc <- paste0(it[2], it[3])
+  setNames(c(theta_full[ab, ac], -theta_full[ab, bc], theta_full[ac, bc]), it)
+})))
+sam_rank <- t(sapply(1:4, function(b) compute_block_ranking(y = y_sam_block, it = statements$id[statements$block == b])))
+```
+
+Fitting takes about a second. Everything that follows uses `pars`, the list of five ingredients that `extract_tirt_params()` pulls out of the fit.
+
+#### Meet Sam
+
+Sam is respondent number 1 in the data. These are Sam's rankings:
+
+```{r sam-rankings}
+#| code-fold: true
+generate_table(
+  df = data.frame(
+    Block = 1:4,
+    `Most like me` = sapply(sam_rank[, 1], format_statement),
+    `In the middle` = sapply(sam_rank[, 2], format_statement),
+    `Least like me` = sapply(sam_rank[, 3], format_statement), check.names = FALSE
+  ),
+  caption = "Sam's answers"
+)
+```
+
+Keep Sam's answers in mind. Sam put the Drive statement last in blocks 1 and 2, and put "I am happy with 'good enough'", a statement that counts *against* Drive, first in block 4. We should expect a low Drive score. Teamwork and Calm statements land everywhere from first to last, so we should expect those two to come out somewhere near the middle.
+
+### Chapter 2 · The scoring machine at a glance {#ch2}
+
+::: {.in-this-chapter}
+In this chapter
+
+- The six steps from answers to scores
+- The whole method in one formula and one line of R
+- Sam's scores
+:::
+
+<div class="flow">
+<div class="flow-step"><b>1 · Rankings</b>Sam orders three statements in each block</div>
+<div class="flow-step"><b>2 · Yes/no answers</b>each block becomes three comparisons</div>
+<div class="flow-step"><b>3 · Probabilities</b>how likely is each answer for given trait levels?</div>
+<div class="flow-step"><b>4 · Likelihood &times; prior</b>answers combined with what we knew about people</div>
+<div class="flow-step"><b>5 · Posterior hill</b>how plausible is every combination of trait levels?</div>
+<div class="flow-step"><b>6 · Top of the hill</b>found by climbing; this is the score</div>
+</div>
+
+In words, the machine works like this.
+
+1. **Rankings become yes/no answers.** Each block of three statements becomes three comparisons: did Sam prefer statement A to statement B? A to C? B to C? ([Chapter 3](#ch3))
+2. **Each answer gets a probability.** For any trait levels we care to try, the model says how likely each of Sam's choices was. ([Chapters 4](#ch4) and [5](#ch5))
+3. **The probabilities are combined.** Multiplying them gives the **likelihood**: how well the trial trait levels explain *all* of Sam's answers. ([Chapter 6](#ch6))
+4. **We add what we knew before.** Most people are close to average and some traits tend to go together. This knowledge, the **prior**, is a bell-shaped hill centered on the average person. ([Chapter 7](#ch7))
+5. **Likelihood times prior gives the posterior.** The **posterior** is a hill over all possible trait levels: the higher the hill at a point, the more plausible those trait levels are, given Sam's answers. ([Chapter 8](#ch8))
+6. **We find the top of the hill.** An algorithm called **BFGS** starts at the average person and walks uphill until it cannot go any higher. The top is Sam's score. ([Chapter 9](#ch9))
+
+The whole machine fits in one formula. The symbols are explained one at a time in Part II, so don't worry about them yet; just notice that the formula has exactly two parts.
+
+$$
+\begin{gathered}
+\hat{\boldsymbol\eta} \;=\; \arg\max_{\boldsymbol\eta}\;\Bigg[\;
+\underbrace{\sum_{r} \Big( y_r \log \Phi(z_r) + (1-y_r)\log\big(1-\Phi(z_r)\big) \Big)}_{\text{how well the trait levels } \boldsymbol\eta \text{ explain Sam's answers}}
+\;\;\underbrace{-\;\tfrac12\,\boldsymbol\eta^{\top}\boldsymbol\Psi^{-1}\boldsymbol\eta}_{\substack{\text{how plausible } \boldsymbol\eta\\ \text{is for anybody}}}
+\;\Bigg],
+\\[6pt]
+z_r = \frac{\boldsymbol\Lambda_r\boldsymbol\eta - (\tau_r - \nu_r)}{\sqrt{\theta_r}}
+\end{gathered}
+\tag{2.1}
+$$
+
+*In words:* the score $\hat{\boldsymbol\eta}$ is the set of trait levels that best balances two things: explaining Sam's answers well, and not being an implausible kind of person.
+
+And here is the whole machine in one line of R:
+
+```{r ch2-call}
+score_tirt_pattern(
+  pattern = y_sam,
+  lambda = pars$lambda, theta_diag = pars$theta_diag,
+  tau = pars$tau, Psi = pars$Psi
+)
+```
+
+```{r ch2-table, echo = FALSE}
+generate_table(
+  df = data.frame(Trait = names(eta_sam), `Sam's score` = format_signed(x = eta_sam), check.names = FALSE),
+  caption = "Sam's scores (trait1, trait2 and trait3 are Teamwork, Drive and Calm)", align = "lr"
+)
+```
+
+As we guessed from the rankings, Sam's Drive comes out clearly below average, at `r format_signed(x = eta_sam[["Drive"]])`, while Teamwork (`r format_signed(x = eta_sam[["Teamwork"]])`) and Calm (`r format_signed(x = eta_sam[["Calm"]])`) are close to average.
+
+::: {.callout-note title="Remember"}
+The scores live on the scale of the model's traits: **0 is the average person**, and in the population each trait has a standard deviation of 1. Sam's Drive of `r format_signed(x = eta_sam[["Drive"]])` therefore means "about `r format_number(x = abs(eta_sam[["Drive"]]), d = 1)` standard deviations below average". Every score comes with real uncertainty, which [Chapter 14](#ch14) measures.
+:::
+
+## Part II · From answers to probabilities
+
+### Chapter 3 · Turning rankings into yes/no answers {#ch3}
+
+::: {.in-this-chapter}
+In this chapter
+
+- How a ranking of three statements becomes three 0/1 answers
+- Sam's twelve answers
+- Why some 0/1 patterns can never happen
+:::
+
+#### Three statements, three comparisons
+
+A ranking of three statements A, B and C contains exactly three pieces of information: whether A beat B, whether A beat C, and whether B beat C. TIRT works with these **pairwise comparisons**, because a comparison between two statements is something a simple probability model can describe.
+
+Write $r_i$ for the place Sam gave statement $i$ (1 = most like me, 3 = least like me). For every pair of statements $(i, k)$ in the same block, with $i$ the first statement of the pair, we record
+
+$$
+y_{ik} =
+\begin{cases}
+1 & \text{if } r_i < r_k \quad \text{(statement } i \text{ was ranked above statement } k\text{)}\\
+0 & \text{otherwise.}
+\end{cases}
+\tag{3.1}
+$$
+
+*In words:* $y_{ik} = 1$ means "Sam preferred the first statement of the pair", and $y_{ik} = 0$ means "Sam preferred the second".
+
+```{r ch3-block1, include = FALSE}
+# the paragraph below spells out Sam's ranking of block 1: stop the build if the data ever disagree
+stopifnot(identical(unname(sam_rank[1, ]), c("i3", "i1", "i2")))
+```
+
+In block 1, for example, the three statements are `r format_statement_quoted(id = "i1")`; `r format_statement_quoted(id = "i2")`; and `r format_statement_quoted(id = "i3")`. Sam ranked i3 first, i1 second and i2 last: "I stay relaxed under pressure" is the most like Sam, "I set myself ambitious goals" the least. So Sam preferred i1 to i2 ($y_{12} = 1$), preferred i3 to i1 ($y_{13} = 0$) and preferred i3 to i2 ($y_{23} = 0$). The data name these columns `i1i2`, `i1i3` and `i2i3`. Here are all twelve of Sam's answers:
+
+```{r sam-comparisons}
+#| code-fold: true
+generate_table(
+  df = data.frame(
+    Block = pairs$block, Comparison = pairs$pair,
+    `First statement` = sapply(pairs$first, format_statement),
+    `Second statement` = sapply(pairs$second, format_statement),
+    `Sam preferred` = ifelse(y_sam_block == 1, "the first", "the second"),
+    y = as.integer(y_sam_block), check.names = FALSE
+  ),
+  caption = "Sam's rankings as twelve yes/no answers", align = "cllllc"
+)
+```
+
+#### How many comparisons?
+
+A block of $n$ statements gives
+
+$$
+\binom{n}{2} = \frac{n(n-1)}{2}
+\tag{3.2}
+$$
+
+comparisons: 3 for a triplet, 6 for a block of four, 10 for a block of five. Our questionnaire has 4 triplets, so every respondent gives $4 \times 3 = 12$ yes/no answers.
+
+#### Not every pattern is possible
+
+Three 0/1 answers can form $2^3 = 8$ patterns, but there are only $3! = 6$ ways to rank three statements. The two missing patterns are circular: "i1 beats i2, i2 beats i3, and i3 beats i1" cannot come from any ranking. A real ranking never produces them.
+
+::: {.callout-note collapse="true" title="Technical details"}
+`score_tirt_pattern()` does not check for circular patterns; it will score any vector of 0s and 1s. If your data come from rankings, they cannot occur. rwf has a helper that makes the 0/1 answers from rankings. Give it the place of each statement (1 = first) and set `reverse = FALSE`, because there a *lower* number means *preferred*:
+:::
+
+```{r rank-to-binary}
+sam_places <- t(sapply(1:4, function(b) {
+  it <- statements$id[statements$block == b]
+  match(it, compute_block_ranking(y = y_sam_block, it = it)) # the place (1, 2 or 3) of each statement
+}))
+dimnames(sam_places) <- list(paste("Block", 1:4), c("statement 1", "statement 2", "statement 3"))
+sam_places
+rank_to_binary(mydata = as.data.frame(sam_places), items = 3, reverse = FALSE)
+```
+
+Each row is one block, and the three columns are the comparisons (1st, 2nd), (1st, 3rd) and (2nd, 3rd). They match Sam's twelve answers in the table above.
+
+::: {.callout-warning title="Warning"}
+The fitted model stores the comparisons in **its own order**: `r paste(pair_order, collapse = ", ")`. That is not the block order of the data. The answers given to `score_tirt_pattern()` must follow the model's order. [Chapter 12](#ch12) shows how `score_tirt()` takes care of this by matching names.
+:::
+
+### Chapter 4 · Thurstone's hidden scores {#ch4}
+
+::: {.in-this-chapter}
+In this chapter
+
+- The "utility" behind every choice
+- What loadings and noise mean
+- Two bell curves that decide one comparison
+:::
+
+#### A feeling of "yes, that's me"
+
+When Sam reads "I enjoy working with other people", a feeling of *yes, that's me* pops up, stronger or weaker. Thurstone called this hidden quantity a **utility**. Sam's ranking is simply the order of the three utilities in the block: the statement with the biggest utility goes first.
+
+The utility of statement $i$ for a person with trait levels $\boldsymbol\eta = (\eta_1, \eta_2, \eta_3)$ is modeled as
+
+$$
+t_i \;=\; \mu_i \;+\; \lambda_i\,\eta_{d(i)} \;+\; \varepsilon_i,
+\qquad \varepsilon_i \sim N(0,\; \psi_i^2)
+\tag{4.1}
+$$
+
+and Sam prefers statement $i$ to statement $k$ exactly when
+
+$$
+t_i > t_k .
+\tag{4.2}
+$$
+
+*In words:* a statement's utility is its general attractiveness ($\mu_i$), plus a part that grows with the person's level on the statement's trait ($\lambda_i \eta_{d(i)}$), plus some randomness ($\varepsilon_i$). The bigger utility wins.
+
+| Symbol | Name | In plain words |
+|:---|:---|:---|
+| $t_i$ | utility | how much statement $i$ feels like "me", right now |
+| $\eta_{d(i)}$ | trait level | the person's level on the trait $d(i)$ that statement $i$ measures; this is what we want to find |
+| $\lambda_i$ | loading | how strongly the trait pushes the utility up. Negative for negatively keyed statements: more Teamwork makes "I prefer to work on my own" *less* attractive |
+| $\mu_i$ | mean utility | how attractive the statement is to an average person |
+| $\varepsilon_i$ | noise | mood, wording, attention: everything the traits don't explain |
+| $\psi_i^2$ | uniqueness | how big the noise is |
+
+Here are the loadings and noise variances of our fitted model. The negatively keyed statements have negative loadings, as they should.
+
+```{r statement-parameters}
+#| code-fold: true
+generate_table(
+  df = data.frame(
+    Statement = statements$id, Wording = statements$wording,
+    Trait = mapply(format_tag, trait = statements$trait, key = statements$key),
+    `Loading λ` = format_signed(x = lam_item), `Noise variance ψ²` = format_number(x = psi2[statements$id]),
+    check.names = FALSE
+  ),
+  caption = "Statement parameters of the fitted model", align = "lllrr"
+)
+```
+
+#### Two bell curves decide a comparison
+
+Because of the noise, a utility is not one number but a bell curve of possible values. The figure shows the utilities of the first two statements of block 1, for an average person and for Sam. Sam's low Drive pulls the Drive statement's curve to the left, so the Teamwork statement now usually wins.
+
+```{r utilities-plot, fig.height = 4.4}
+#| code-fold: true
+tau12 <- pars$tau[["i1i2"]]
+sd1 <- sqrt(psi2[["i1"]])
+sd2 <- sqrt(psi2[["i2"]])
+people <- list("An average person (all traits 0)" = c(0, 0, 0), "Sam" = unname(eta_sam))
+p_first <- sapply(people, function(e) pnorm((lam_item[["i1"]] * e[1] - lam_item[["i2"]] * e[2] - tau12) / sqrt(psi2[["i1"]] + psi2[["i2"]])))
+x <- seq(-5.5, 5, length.out = 500)
+dens <- do.call(rbind, lapply(names(people), function(nm) {
+  e <- people[[nm]]
+  rbind(
+    data.frame(
+      who = nm, x = x, d = dnorm(x, 0 + lam_item[["i1"]] * e[1], sd1),
+      s = "i1 · I enjoy working with other people (Teamwork)"
+    ),
+    data.frame(
+      who = nm, x = x, d = dnorm(x, tau12 + lam_item[["i2"]] * e[2], sd2),
+      s = "i2 · I set myself ambitious goals (Drive)"
+    )
+  )
+}))
+dens$who <- factor(dens$who, levels = names(people))
+lab <- data.frame(
+  who = factor(names(people), levels = names(people)), x = -5.3, y = 0.43,
+  l = sprintf("Chance that i1 beats i2: %s", format_number(x = p_first))
+)
+ggplot(dens, aes(x, d, color = s, fill = s)) +
+  geom_area(alpha = 0.12, position = "identity", color = NA) +
+  geom_line(linewidth = 0.9) +
+  geom_text(data = lab, aes(x, y, label = l), inherit.aes = FALSE, hjust = 0, color = ink, size = 3.8) +
+  facet_wrap(~who) +
+  scale_color_manual(values = unname(trait_cols[c("Teamwork", "Drive")])) +
+  scale_fill_manual(values = unname(trait_cols[c("Teamwork", "Drive")])) +
+  scale_y_continuous(limits = c(0, 0.46), expand = expansion(mult = c(0, 0.02))) +
+  guides(color = guide_legend(nrow = 2), fill = "none") +
+  labs(
+    title = "Where the hidden utilities of two block-1 statements are likely to fall",
+    subtitle = "The statement whose utility turns out higher is ranked above the other",
+    x = "utility (hidden 'that's me' feeling)", y = "how likely"
+  )
+```
+
+For an average person the Drive statement is the more attractive one, so i1 beats i2 only `r round(100 * p_first[[1]])`% of the time. For Sam the Drive curve slides left and i1 wins `r round(100 * p_first[[2]])`% of the time. Sam did rank i1 above i2.
+
+::: {.callout-note collapse="true" title="Technical details"}
+Rankings only reveal which utility is *bigger*, never how big a utility is. So some quantities can't be learned from the data and have to be fixed by convention (this is called **identification**). In the fitted model, every trait has variance 1, and the noise variance of the first statement of every block is fixed at 1 (you can see the 1.00s in the table). Only differences in mean utility matter; in the figure we set $\mu_{i1} = 0$.
+:::
+
+### Chapter 5 · The probability of one choice {#ch5}
+
+::: {.in-this-chapter}
+In this chapter
+
+- The formula for the chance of each answer
+- The normal curve's cousin $\Phi$, explained
+- The model in the matrix language that lavaan and the code use
+:::
+
+#### From two bell curves to one number
+
+Statement $i$ beats statement $k$ when $t_i > t_k$. Substituting formula (4.1) and moving the two noise terms to one side:
+
+$$
+P(y_{ik}=1 \mid \boldsymbol\eta)
+= P(t_i > t_k)
+= P\big(\varepsilon_k - \varepsilon_i \;<\; \mu_i - \mu_k + \lambda_i\eta_{d(i)} - \lambda_k\eta_{d(k)}\big).
+\tag{5.1}
+$$
+
+The difference of two independent normal noises is itself normal, and its variance is the sum of the two variances:
+
+$$
+\varepsilon_k - \varepsilon_i \;\sim\; N\big(0,\; \psi_i^2 + \psi_k^2\big).
+\tag{5.2}
+$$
+
+So the chance that $i$ beats $k$ is the chance that a normal variable falls below a certain value. Dividing by its standard deviation turns it into a standard normal, and we get
+
+$$
+\boxed{\;P(y_{ik}=1 \mid \boldsymbol\eta)
+= \Phi\!\left(\frac{\mu_i - \mu_k + \lambda_i\,\eta_{d(i)} - \lambda_k\,\eta_{d(k)}}{\sqrt{\psi_i^2 + \psi_k^2}}\right)\;}
+\tag{5.3}
+$$
+
+*In words:* take the advantage of statement $i$ over statement $k$ for this person, divide it by how noisy the comparison is, and feed the result to $\Phi$, which turns it into a probability.
+
+#### Who is $\Phi$?
+
+$\Phi$ (capital phi) is the **cumulative standard normal distribution**. $\Phi(z)$ is the area under the standard bell curve to the left of $z$:
+
+$$
+\Phi(z) = \int_{-\infty}^{z} \phi(u)\,du,
+\qquad
+\phi(u) = \frac{1}{\sqrt{2\pi}}\,e^{-u^2/2}.
+\tag{5.4}
+$$
+
+```{r phi-curve, fig.height = 4}
+#| code-fold: true
+compute_z <- function(eta) {
+  return((as.numeric(lambda %*% eta) - pars$tau) / sqrt(pars$theta_diag)) # formula (5.6), nu = 0
+}
+z0 <- compute_z(eta = eta_sam)[["i1i2"]]
+xs <- seq(-4, 4, length.out = 400)
+p_left <- ggplot(data.frame(x = xs, d = dnorm(xs)), aes(x, d)) +
+  geom_area(data = function(d) subset(d, x <= z0), fill = "#9dc8f7") +
+  geom_line(color = ink, linewidth = 0.7) +
+  annotate("text",
+    x = -4.3, y = 0.37, hjust = 0, color = ink, size = 3.4,
+    label = sprintf("shaded area\n= Φ(%s) = %s", format_number(x = z0), format_number(x = pnorm(z0)))
+  ) +
+  labs(title = "Φ(z) is the area\nto the left of z", x = "z", y = "φ(z), the bell curve")
+p_right <- ggplot(data.frame(x = xs, p = pnorm(xs)), aes(x, p)) +
+  annotate("segment", x = z0, xend = z0, y = 0, yend = pnorm(z0), color = axis_col) +
+  annotate("segment", x = -4, xend = z0, y = pnorm(z0), yend = pnorm(z0), color = axis_col) +
+  geom_line(color = trait_cols[["Teamwork"]], linewidth = 0.9) +
+  annotate("point", x = z0, y = pnorm(z0), size = 3, color = trait_cols[["Teamwork"]]) +
+  labs(title = "All those areas form\nan S-shaped curve", x = "z", y = "Φ(z), a probability")
+p_left + p_right
+```
+
+The S-curve never goes below 0 or above 1, so $\Phi$ always gives a valid probability. Models that put a straight line through $\Phi$ like this are called **probit** models. The point marked in both panels is Sam's comparison of i1, "I enjoy working with other people" (Teamwork), with i2, "I set myself ambitious goals" (Drive): $z = `r format_number(x = z0)`$, so the chance that Sam puts i1 above i2 is $\Phi(`r format_number(x = z0)`) = `r format_number(x = pnorm(z0))`$.
+
+#### The same formula in lavaan's language
+
+The fitted model and the code describe every comparison $r$ (for "row") with four numbers, which are just new names for the pieces of formula (5.3):
+
+$$
+\begin{gathered}
+\boldsymbol\Lambda_r = \big(\;\ldots,\; \underbrace{+\lambda_i}_{\text{column } d(i)},\; \ldots,\; \underbrace{-\lambda_k}_{\text{column } d(k)},\; \ldots\big),
+\\[6pt]
+\tau_r = \mu_k - \mu_i,
+\qquad
+\theta_r = \psi_i^2 + \psi_k^2,
+\qquad
+\nu_r = 0 .
+\end{gathered}
+\tag{5.5}
+$$
+
+With these names, formula (5.3) becomes
+
+$$
+\boxed{\;p_r(\boldsymbol\eta) = P(y_r = 1 \mid \boldsymbol\eta) = \Phi(z_r),
+\qquad
+z_r = \frac{\boldsymbol\Lambda_r\boldsymbol\eta - (\tau_r - \nu_r)}{\sqrt{\theta_r}}\;}
+\tag{5.6}
+$$
+
+*In words:* $\boldsymbol\Lambda_r\boldsymbol\eta$ is the advantage the person's traits give the first statement over the second, $\tau_r$ (the **threshold**) is the head start of the second statement for an average person, and $\sqrt{\theta_r}$ is the noise of the comparison.
+
+This is, character for character, the line `z <- (as.numeric(L %*% eta) - th) / s` in `score_tirt_pattern()`, with `th` $= \tau_r - \nu_r$ and `s` $= \sqrt{\theta_r}$. Here are the four numbers for each of our twelve comparisons:
+
+```{r model-table}
+#| code-fold: true
+format_loading <- function(v) {
+  return(ifelse(v == 0, "0", format_signed(x = v)))
+}
+pair_tags <- sprintf(
+  "%s%s vs %s%s", # "i1 [Teamwork +] vs i2 [Drive +]", reused in Chapter 6
+  pairs$first, mapply(format_tag, trait = statements[pairs$first, "trait"], key = statements[pairs$first, "key"]),
+  pairs$second, mapply(format_tag, trait = statements[pairs$second, "trait"], key = statements[pairs$second, "key"])
+)
+generate_table(
+  df = data.frame(
+    Comparison = pairs$pair, `First vs second statement` = pair_tags,
+    `Λ: Teamwork` = format_loading(v = lambda[pairs$pair, "trait1"]),
+    `Λ: Drive` = format_loading(v = lambda[pairs$pair, "trait2"]),
+    `Λ: Calm` = format_loading(v = lambda[pairs$pair, "trait3"]),
+    `τ` = format_signed(x = pars$tau[pairs$pair]),
+    `θ` = format_number(x = pars$theta_diag[pairs$pair]),
+    `P(first wins) for an average person` = format_number(x = pnorm(-pars$tau[pairs$pair] / sqrt(pars$theta_diag[pairs$pair]))),
+    check.names = FALSE
+  ),
+  caption = "Every comparison is described by a row of Λ, a threshold τ and a noise variance θ (ν is 0)",
+  align = "llrrrrrr"
+)
+```
+
+Every row of $\boldsymbol\Lambda$ has exactly two non-zero numbers: the loading of the first statement with its own sign, and the loading of the second statement with the sign flipped. For an average person ($\boldsymbol\eta = \mathbf 0$), formula (5.6) reduces to $\Phi(-\tau_r/\sqrt{\theta_r})$, which is the last column.
+
+::: {.callout-note collapse="true" title="Technical details"}
+In the fitted model each comparison has its own threshold $\tau_r$. Taking formula (5.5) literally would force the three thresholds of a triplet to add up ($\tau_{13} = \tau_{12} + \tau_{23}$); thurstonianIRT leaves them free, which is a slightly more general model. The scorer doesn't care: it uses whatever $\tau_r$ it is given.
+:::
+
+#### Two comparisons up close {#two-comparisons}
+
+```{r two-comparisons-setup, include = FALSE}
+# the text of this section hard-codes these signs and Sam's two answers: stop the build if the model ever disagrees
+stopifnot(
+  lambda["i1i2", "trait1"] > 0, lambda["i1i2", "trait2"] < 0, lambda["i1i2", "trait3"] == 0,
+  lambda["i4i5", "trait1"] < 0, lambda["i4i5", "trait2"] < 0, lambda["i4i5", "trait3"] == 0,
+  pars$tau[["i1i2"]] > 0, y_sam_block[["i1i2"]] == 1, y_sam_block[["i4i5"]] == 1,
+  tapply(statements$key < 0, statements$block, sum) == c(0, 1, 1, 1)
+)
+n_sum <- sum(statements[pairs$first, "key"] != statements[pairs$second, "key"]) # pairs with one negative statement
+format_percent <- function(p) {
+  return(sprintf("%.0f%%", 100 * p))
+}
+format_level <- function(x) {
+  return(ifelse(x == 0, "0", sub("^-", "−", ifelse(x == round(x), sprintf("%+.0f", x), sprintf("%+.2f", x)))))
+}
+compute_chance_first <- function(pr, teamwork, drive, calm = 0) { # formula (5.6)
+  return(pnorm((as.numeric(cbind(teamwork, drive, calm) %*% lambda[pr, ]) - pars$tau[[pr]]) / sqrt(pars$theta_diag[[pr]])))
+}
+four <- data.frame(
+  person = c(
+    "More Teamwork than Drive", "More Drive than Teamwork", "High on both", "Low on both",
+    "An average person", "Sam"
+  ),
+  teamwork = c(1, -1, 1, -1, 0, eta_sam[["Teamwork"]]),
+  drive = c(-1, 1, 1, -1, 0, eta_sam[["Drive"]])
+)
+four$p12 <- compute_chance_first(pr = "i1i2", teamwork = four$teamwork, drive = four$drive)
+four$p45 <- compute_chance_first(pr = "i4i5", teamwork = four$teamwork, drive = four$drive)
+lam0 <- lambda[["i1i2", "trait1"]]
+tau0 <- pars$tau[["i1i2"]]
+th0 <- pars$theta_diag[["i1i2"]]
+```
+
+**Why this section is here.** Scoring works backward. We know Sam's answers and want Sam's trait levels, but formula (5.6) goes the other way: from trait levels to the chance of each answer. So the scorer tries out trait levels and keeps the ones that make Sam's actual answers most likely, held back a little by what we knew before Sam answered (Chapters 6 to 9 do this step by step). Before running the formula backward, it pays to watch it work forward. This section does that for two real comparisons. It shows what one answer can, and cannot, tell us about a person, and that turns out to be the reason questionnaires mix positively and negatively keyed statements.
+
+##### The statements
+
+Every statement measures one trait; in psychometric language, it loads on one factor. A statement is **positively keyed** if agreeing with it means *more* of its trait, and **negatively keyed** if agreeing with it means *less*. The sign of its loading $\lambda$ says which. Here are the first two blocks:
+
+```{r two-comparisons-statements}
+#| code-fold: true
+b12 <- statements$id[statements$block %in% 1:2]
+generate_table(
+  df = data.frame(
+    Block = statements[b12, "block"], Statement = b12, Wording = statements[b12, "wording"],
+    `Trait (factor) and keying` = mapply(format_tag, trait = statements[b12, "trait"], key = statements[b12, "key"]),
+    `Loading λ` = format_signed(x = lam_item[b12]), check.names = FALSE
+  ),
+  caption = "The statements of blocks 1 and 2 (+ positively keyed, − negatively keyed)", align = "cllcr"
+)
+```
+
+Ranking a block of three statements gives three comparisons. We take one from each block:
+
+- **i1 against i2.** The first statement, i1, measures Teamwork; the second, i2, measures Drive. Both are positively keyed.
+- **i4 against i5.** The first statement, i4, also measures Teamwork, but it is negatively keyed: the *more* Teamwork a person has, the *less* "I prefer to work on my own" sounds like them. The second statement, i5, measures Drive and is positively keyed.
+
+The third statement of each block (i3 and i6, both Calm) is not part of these two comparisons. In the table of twelve comparisons above, the rows i1i2 and i4i5 have a 0 in the Calm column, so a person's Calm level cannot change the chance of these two answers at all. The third statements take part in the other comparisons of their blocks (i1 against i3 and i2 against i3; i4 against i6 and i5 against i6), which work in exactly the same way.
+
+##### Four people, two comparisons
+
+To find out what an answer tells us, we do what the scorer does: try out different people and watch the chance of the answer move. The table takes four made-up people, plus an average person and Sam, and gives each one's chance of putting the *first* statement above the second, from formula (5.6):
+
+```{r four-people}
+#| code-fold: true
+generate_table(
+  df = data.frame(
+    Person = four$person, Teamwork = format_level(x = four$teamwork), Drive = format_level(x = four$drive),
+    `i1 above i2` = format_percent(p = four$p12), `i4 above i5` = format_percent(p = four$p45), check.names = FALSE
+  ),
+  caption = "Chance of putting the first statement above the second (trait levels in standard deviations: 0 is average; Calm makes no difference here)",
+  align = "lrrrr"
+)
+```
+
+```{r four-people-plot, fig.height = 5.2}
+#| code-fold: true
+format_statement_label <- function(i) {
+  return(sprintf(
+    "%s “%s” (%s %s)", i, statements[i, "wording"], statements[i, "trait"],
+    ifelse(statements[i, "key"] > 0, "+", "−")
+  ))
+}
+panels <- c(
+  i1i2 = paste0(format_statement_label(i = "i1"), "\nagainst ", format_statement_label(i = "i2")),
+  i4i5 = paste0(format_statement_label(i = "i4"), "\nagainst ", format_statement_label(i = "i5"))
+)
+who <- c("more Teamwork", "more Drive", "high on both", "low on both")
+dots <- do.call(rbind, lapply(names(panels), function(pr) {
+  p <- if (pr == "i1i2") four$p12[1:4] else four$p45[1:4]
+  data.frame(panel = panels[[pr]], p = p, y = c(2, 2, 1, 1), who = who, above = c(TRUE, FALSE, TRUE, FALSE))
+}))
+dots$hj <- ifelse(dots$p < 0.1, 0.15, ifelse(dots$p > 0.9, 0.85, 0.5)) # keep labels near the edges inside
+links <- do.call(rbind, lapply(split(dots, list(dots$panel, dots$y), drop = TRUE), function(d) {
+  data.frame(
+    panel = d$panel[1], y = d$y[1], lo = min(d$p), hi = max(d$p),
+    verdict = if (abs(diff(d$p)) > 0.5) "far apart" else "almost the same"
+  )
+}))
+dots$panel <- factor(dots$panel, levels = panels)
+links$panel <- factor(links$panel, levels = panels)
+ggplot() +
+  geom_vline(xintercept = 0.5, color = axis_col, linewidth = 0.4) +
+  geom_segment(data = links, aes(x = lo, xend = hi, y = y, yend = y), color = ink2, linewidth = 1.1) +
+  geom_point(data = dots, aes(p, y), size = 3.6, color = ink) +
+  geom_text(data = dots, aes(p, y, label = who, vjust = ifelse(above, -1.1, 2.0), hjust = hj), size = 3.4, color = ink) +
+  geom_text(data = links, aes(1.05, y, label = verdict), hjust = 0, size = 3.6, color = ink2, fontface = "italic") +
+  facet_wrap(~panel, ncol = 1) +
+  scale_x_continuous(limits = c(0, 1.32), breaks = seq(0, 1, 0.25), labels = scales::percent) +
+  scale_y_continuous(
+    breaks = c(2, 1), limits = c(0.45, 2.55),
+    labels = c("More Teamwork than Drive,\nor more Drive than Teamwork", "High on both,\nor low on both")
+  ) +
+  labs(
+    title = "Chance of putting the first statement on top, for four people",
+    subtitle = "Each gray line joins two people: the longer the line,\nthe better the answer tells them apart",
+    x = "chance that the first statement is put above the second", y = NULL
+  ) +
+  theme(panel.grid.major.y = element_blank())
+```
+
+The picture shows the same four people. In each panel, the upper row joins the first two people of the table and the lower row joins the other two. Read the two panels from top to bottom:
+
+- **i1 against i2** separates the first two people very well (`r format_percent(p = four$p12[1])` against `r format_percent(p = four$p12[2])`), so it can tell someone with more Teamwork than Drive from someone with more Drive than Teamwork. But it can hardly tell "high on both" from "low on both" (`r format_percent(p = four$p12[3])` against `r format_percent(p = four$p12[4])`).
+- **i4 against i5** does the opposite. It separates "high on both" from "low on both" (`r format_percent(p = four$p45[3])` against `r format_percent(p = four$p45[4])`), but hardly the first two people (`r format_percent(p = four$p45[1])` against `r format_percent(p = four$p45[2])`).
+
+##### Why: a difference and a sum
+
+The reason is in formula (5.6). The only part of it that depends on the person is the advantage $\boldsymbol\Lambda_r\boldsymbol\eta$: how much the person's trait levels favor the first statement over the second. For our two comparisons it is
+
+$$
+\begin{aligned}
+\text{i1 against i2:}\quad \boldsymbol\Lambda_r\boldsymbol\eta &= `r format_number(x = lambda["i1i2", "trait1"])`\,\eta_{\text{Teamwork}} - `r format_number(x = abs(lambda["i1i2", "trait2"]))`\,\eta_{\text{Drive}},\\
+\text{i4 against i5:}\quad \boldsymbol\Lambda_r\boldsymbol\eta &= -`r format_number(x = abs(lambda["i4i5", "trait1"]))`\,\eta_{\text{Teamwork}} - `r format_number(x = abs(lambda["i4i5", "trait2"]))`\,\eta_{\text{Drive}}.
+\end{aligned}
+\tag{5.7}
+$$
+
+*In words:*
+
+- In i1 against i2, Teamwork helps the first statement and Drive helps the second. When a person has more of both, the two pushes cancel out. So this comparison reacts to the **difference** between Teamwork and Drive: which of the two is higher.
+- In i4 against i5, more Teamwork makes "I prefer to work on my own" *less* attractive, and more Drive makes "I keep going when things get hard" *more* attractive. Both push against i4, so the pushes add up. This comparison reacts to the **sum** of Teamwork and Drive: how high the person is on both together.
+
+::: {.callout-note title="Remember"}
+Two statements keyed the same way (both + or both −) tell us which of their traits is higher: a difference. Two statements keyed in opposite ways (one +, one −) tell us how high the two traits are together: a sum. (This holds for statements of different traits, as in every block of our questionnaire. Strictly, both are weighted by the loadings, and the threshold and the noise play a part too, but the picture holds.)
+:::
+
+##### What this means for a questionnaire
+
+Differences alone give only **relative** information. They say which trait is higher *within* a person, not how high the person is compared with other people, just like the ipsative scores of Chapter 1. If every statement were positively keyed, every comparison would be a difference, and "high on everything" and "low on everything" would look much alike. The model would still produce scores, but their overall level would be poorly pinned down: the trait estimates would be tangled together, with large errors, and would behave partly like ipsative ones. A negatively keyed statement adds the missing piece, the sum. Knowing the difference and the sum of two numbers is enough to work out both numbers, and in the same way a difference and a sum pin down Teamwork and Drive separately. That is the reason behind Chapter 1's warning that questionnaires which mix positively and negatively keyed statements work much better.
+
+Our questionnaire has both kinds. Block 1 has only positive statements, so its three comparisons are all differences. Each of the other three blocks has one negatively keyed statement, which turns two of the block's three comparisons into sums. In total, `r n_sum` of the `r nrow(pairs)` comparisons are sums and `r nrow(pairs) - n_sum` are differences.
+
+And Sam? Sam put i1 above i2 and i4 above i5. At Sam's final scores (Teamwork `r format_signed(x = eta_sam[["Teamwork"]])`, Drive `r format_signed(x = eta_sam[["Drive"]])`), the chances of those two answers are `r format_percent(p = four$p12[6])` and `r format_percent(p = four$p45[6])`, so both answers fit the scores. The scorer finds those scores by weighing all `r nrow(pairs)` of Sam's answers together, which is the job of Chapters 6 to 9.
+
+##### The three dials
+
+So far we changed the person and kept the comparison fixed. Now we do the opposite. How much an answer tells the scorer depends on how steeply its chance changes with a trait. On a steep curve a small change in Teamwork moves the chance a lot, so the answer says a lot about Teamwork; on a flat curve it says little. Three numbers from the fitted model decide the shape of that curve: the loadings, the threshold and the noise. They stay fixed while a person is scored; only the person's trait levels move. The figure turns one of them at a time for i1 against i2. To keep to one easy-to-read curve, Drive and Calm are held at 0, so along the bottom axis only Teamwork changes, and the only loading that matters is i1's Teamwork loading, $\lambda$ = `r format_number(x = lam0)`.
+
+```{r dials-plot, fig.height = 5.4}
+#| code-fold: true
+tw <- seq(-3, 3, length.out = 241)
+plot_dial <- function(title, variants, y_title = NULL) {
+  df <- do.call(rbind, lapply(names(variants), function(v) {
+    a <- modifyList(list(lam = lam0, tau = tau0, theta = th0), variants[[v]])
+    data.frame(variant = v, teamwork = tw, p = pnorm((a$lam * tw - a$tau) / sqrt(a$theta)))
+  }))
+  df$variant <- factor(df$variant, levels = names(variants))
+  plot <- ggplot(df, aes(teamwork, p, color = variant, linetype = variant, linewidth = variant)) +
+    geom_hline(yintercept = 0.5, color = axis_col, linewidth = 0.4) +
+    geom_line() +
+    annotate("point", x = 0, y = pnorm(-tau0 / sqrt(th0)), size = 2.6, color = ink) +
+    scale_color_manual(values = c(ink, "#2370cd", "#6aabf1")) +
+    scale_linetype_manual(values = c("solid", "solid", "22")) +
+    scale_linewidth_manual(values = c(1.3, 0.9, 0.9)) +
+    scale_y_continuous(limits = c(0, 1), labels = scales::percent) +
+    guides(color = guide_legend(ncol = 1), linetype = guide_legend(ncol = 1), linewidth = guide_legend(ncol = 1)) +
+    labs(title = title, x = "Teamwork level", y = y_title) +
+    theme(plot.title = element_text(size = rel(0.92)))
+  return(plot)
+}
+format_fitted_label <- function(sym, v) {
+  return(sprintf("fitted (%s = %s)", sym, format_number(x = v)))
+}
+p_load <- plot_dial(
+  title = "Loading λ:\ndirection and steepness",
+  variants = setNames(
+    list(list(), list(lam = 2 * lam0), list(lam = -lam0)),
+    c(format_fitted_label(sym = "λ", v = lam0), "loading × 2", "loading × −1")
+  ),
+  y_title = "chance that i1 is put above i2"
+)
+p_tau <- plot_dial(
+  title = "Threshold τ:\nsideways shift",
+  variants = setNames(
+    list(list(), list(tau = tau0 + 1), list(tau = tau0 - 1)),
+    c(format_fitted_label(sym = "threshold", v = tau0), "threshold + 1", "threshold − 1")
+  )
+)
+p_noise <- plot_dial(
+  title = "Noise θ:\nflatness",
+  variants = setNames(
+    list(list(), list(theta = 4 * th0), list(theta = th0 / 4)),
+    c(format_fitted_label(sym = "θ", v = th0), "noise variance × 4", "noise variance ÷ 4")
+  )
+)
+(p_load | p_tau | p_noise) +
+  plot_annotation(
+    title = "Chance that i1 is put above i2 as Teamwork changes,\nturning one dial at a time",
+    subtitle = sprintf("Drive and Calm held at 0. The dot is an average person: %s.", format_percent(p = pnorm(-tau0 / sqrt(th0))))
+  )
+```
+
+- **The loading $\lambda$ sets the direction and the steepness.** A bigger loading makes the chance change faster as Teamwork rises. A negative loading, like that of the negatively keyed i4, turns the curve downhill. In the left panel all three curves cross at Teamwork 0, the average person (the dot): there the loading has nothing to multiply.
+- **The threshold $\tau$ is the second statement's head start.** It slides the curve sideways: with Drive at 0, the 50:50 point sits at Teamwork = $\tau/\lambda$ = `r format_number(x = tau0 / lam0)` (middle panel). For i1 against i2, $\tau$ = `r format_number(x = tau0)` favors i2, so an average person puts i2 above i1 `r format_percent(p = 1 - pnorm(-tau0 / sqrt(th0)))` of the time.
+- **The noise $\theta$ flattens the curve.** The noisier the comparison, the more slowly the chance changes with the trait.
+
+*In words:* the loading decides which way and how fast the chance changes with the trait, the threshold decides where the change happens, and the noise decides how sharp it is.
+
+### Chapter 6 · All the answers together: the likelihood {#ch6}
+
+::: {.in-this-chapter}
+In this chapter
+
+- How twelve probabilities become one number
+- Why we work with logarithms
+- The shortcut hiding in the multiplication
+:::
+
+#### Multiply the chances
+
+Formula (5.6) gives the chance of each single answer. To judge trial trait levels $\boldsymbol\eta$ on *all* of Sam's answers, we multiply the chances of the answers Sam actually gave. If Sam chose the first statement ($y_r = 1$), its chance is $p_r$; if Sam chose the second ($y_r = 0$), it is $1 - p_r$. A compact way to write "pick $p_r$ or $1 - p_r$" is $p_r^{\,y_r}(1-p_r)^{1-y_r}$, so
+
+$$
+L(\boldsymbol\eta) \;=\; \prod_{r=1}^{R} p_r(\boldsymbol\eta)^{\,y_r}\,\big(1-p_r(\boldsymbol\eta)\big)^{1-y_r}.
+\tag{6.1}
+$$
+
+$L(\boldsymbol\eta)$ is the **likelihood**. *In words:* the likelihood of trial trait levels is the probability that a person with those levels would give exactly Sam's answers.
+
+The table compares two candidates: the average person ($\boldsymbol\eta = \mathbf 0$) and Sam's final scores.
+
+```{r likelihood-table}
+#| code-fold: true
+p_avg <- pnorm(compute_z(eta = c(0, 0, 0)))[pairs$pair]
+p_sam <- pnorm(compute_z(eta = unname(eta_sam)))[pairs$pair]
+ans_avg <- ifelse(y_sam_block == 1, p_avg, 1 - p_avg)
+ans_sam <- ifelse(y_sam_block == 1, p_sam, 1 - p_sam)
+lik_avg <- prod(ans_avg)
+lik_sam <- prod(ans_sam)
+generate_table(
+  df = data.frame(
+    Comparison = pairs$pair, `First vs second statement` = pair_tags,
+    `Sam preferred` = ifelse(y_sam_block == 1, "first", "second"),
+    `P(first wins), average` = format_number(x = p_avg), `P(Sam's answer), average` = format_number(x = ans_avg),
+    `P(first wins), Sam's scores` = format_number(x = p_sam), `P(Sam's answer), Sam's scores` = format_number(x = ans_sam),
+    check.names = FALSE
+  ),
+  caption = "The chance of each of Sam's answers under two candidate sets of trait levels", align = "llcrrrr"
+)
+```
+
+```{r likelihood-example, include = FALSE}
+# numbers for the worked example and the reading of the table; the text hard-codes the signs checked here
+tau13 <- pars$tau[["i1i3"]]
+th13 <- pars$theta_diag[["i1i3"]]
+adv13 <- as.numeric(lambda["i1i3", ] %*% eta_sam) # the advantage at Sam's scores
+gain <- ans_sam / ans_avg # how much better Sam's scores explain each answer
+top3 <- names(sort(gain, decreasing = TRUE))[1:3]
+worse <- names(gain)[gain < 1]
+stopifnot(
+  y_sam_block[["i1i3"]] == 0, tau13 < 0, lambda["i1i3", "trait1"] > 0, lambda["i1i3", "trait2"] == 0,
+  lambda["i1i3", "trait3"] < 0, eta_sam[["Teamwork"]] > 0, eta_sam[["Calm"]] > 0,
+  setequal(top3, c("i1i2", "i2i3", "i4i5")), length(worse) >= 1
+)
+```
+
+**How each column is computed.** None of the columns *estimates* scores. Each one takes a given set of trait levels, either the average person or Sam's final scores, and asks how likely Sam's answers are under it. Finding the best trait levels is the job of Chapters 7 to 9; the last two rows below say where Sam's scores come from.
+
+| Column | Formula |
+|:---|:---|
+| **Comparison** | the comparison $r$: the first statement against the second; i1i3 is i1 against i3 |
+| **First vs second statement** | the two statements of comparison $r$, with their trait and keying |
+| **Sam preferred** | Sam's answer $y_r$ (Chapter 3): "first" if $y_r = 1$, "second" if $y_r = 0$ |
+| **P(first wins), average** | $p_r(\mathbf 0) = \Phi\big({-\tau_r} / \sqrt{\theta_r}\big)$: formula (5.6) for the average person, all traits at 0 |
+| **P(Sam's answer), average** | $p_r(\mathbf 0)^{\,y_r}\,\big(1 - p_r(\mathbf 0)\big)^{1-y_r}$: the column before it if Sam preferred the first statement, 1 minus it if the second; one factor of formula (6.1) |
+| **P(first wins), Sam's scores** | $p_r(\hat{\boldsymbol\eta}) = \Phi\big((\boldsymbol\Lambda_r\hat{\boldsymbol\eta} - \tau_r) / \sqrt{\theta_r}\big)$: formula (5.6) at Sam's scores |
+| **P(Sam's answer), Sam's scores** | $p_r(\hat{\boldsymbol\eta})^{\,y_r}\,\big(1 - p_r(\hat{\boldsymbol\eta})\big)^{1-y_r}$: the same rule, at Sam's scores |
+| *Sam's scores $\hat{\boldsymbol\eta}$ (used by the last two columns)* | $\hat{\boldsymbol\eta} = \arg\min_{\boldsymbol\eta} F(\boldsymbol\eta)$ with $F(\boldsymbol\eta) = -\ell(\boldsymbol\eta) + \tfrac12\,\boldsymbol\eta^{\top}\boldsymbol\Psi^{-1}\boldsymbol\eta$, formulas (8.3) and (9.1), found by `score_tirt_pattern()`: Teamwork `r format_signed(x = eta_sam[["Teamwork"]])`, Drive `r format_signed(x = eta_sam[["Drive"]])`, Calm `r format_signed(x = eta_sam[["Calm"]])` |
+| *The likelihood (in the text below)* | $L(\boldsymbol\eta) = \prod_r$ P(Sam's answer): the product of the twelve numbers of a "P(Sam's answer)" column, formula (6.1) |
+
+: How each column of the table above is computed
+
+For example, take i1i3, "I enjoy working with other people" against "I stay relaxed under pressure". Its threshold is $\tau_r = `r format_number(x = tau13)`$ and its noise variance $\theta_r = `r format_number(x = th13)`$, so for the average person $p_r(\mathbf 0) = \Phi(`r format_number(x = -tau13)` / `r format_number(x = sqrt(th13))`) = \Phi(`r format_number(x = -tau13 / sqrt(th13))`) = `r format_number(x = pnorm(-tau13 / sqrt(th13)))`$. Sam preferred the second statement, so the chance of Sam's answer is $1 - `r format_number(x = pnorm(-tau13 / sqrt(th13)))` = `r format_number(x = 1 - pnorm(-tau13 / sqrt(th13)))`$. At Sam's scores the advantage is $\boldsymbol\Lambda_r\hat{\boldsymbol\eta} = `r format_number(x = lambda["i1i3", "trait1"])` \times `r format_number(x = eta_sam[["Teamwork"]])` - `r format_number(x = abs(lambda["i1i3", "trait3"]))` \times `r format_number(x = eta_sam[["Calm"]])` = `r format_number(x = adv13)`$ (Teamwork against Calm), so $p_r(\hat{\boldsymbol\eta}) = \Phi\big((`r format_number(x = adv13)` + `r format_number(x = -tau13)`) / `r format_number(x = sqrt(th13))`\big) = \Phi(`r format_number(x = (adv13 - tau13) / sqrt(th13))`) = `r format_number(x = pnorm((adv13 - tau13) / sqrt(th13)))`$, and the chance of Sam's answer is $`r format_number(x = 1 - pnorm((adv13 - tau13) / sqrt(th13)))`$.
+
+Multiplying the columns of chances for Sam's answers gives a likelihood of `r format_scientific(x = lik_avg)` for the average person and `r format_scientific(x = lik_sam)` for Sam's scores. Sam's twelve answers are **`r round(lik_sam / lik_avg)` times more likely** under Sam's scores than under average scores. Both numbers are tiny, because any particular pattern of twelve answers is unlikely; what matters is how the candidates compare. The biggest gains are in `r paste(paste(top3[1:2], collapse = ", "), "and", top3[3])`: in each of them Sam put a Drive statement below another one, which Sam's low Drive explains much better than an average Drive does. `r if (length(worse) == 1) "One answer" else paste(c("Two", "Three", "Four", "Five")[length(worse) - 1], "answers")` (`r paste(worse, collapse = " and ")`) `r if (length(worse) == 1) "fits" else "fit"` Sam's scores *worse* than the average person's. No set of trait levels explains every answer; the scores are the best compromise.
+
+#### Why logarithms?
+
+Multiplying many small numbers quickly gives numbers too small for a computer to store, and products are awkward to work with. Taking logarithms turns the product into a sum and changes nothing important: whichever $\boldsymbol\eta$ makes $L$ biggest also makes $\log L$ biggest. The **log-likelihood** is
+
+$$
+\boxed{\;\ell(\boldsymbol\eta) = \log L(\boldsymbol\eta) = \sum_{r=1}^{R} \Big[\, y_r \log p_r(\boldsymbol\eta) + (1-y_r)\log\big(1-p_r(\boldsymbol\eta)\big) \Big]\;}
+\tag{6.2}
+$$
+
+For Sam: $\ell(\mathbf 0) = `r format_signed(x = sum(log(ans_avg)))`$ and $\ell(\hat{\boldsymbol\eta}) = `r format_signed(x = sum(log(ans_sam)))`$. Higher (closer to zero) is better.
+
+In R, formula (6.2) is one line. We will build the whole method this way, one formula at a time:
+
+```{r loglik}
+compute_loglik <- function(eta, y) {
+  p <- pnorm(compute_z(eta = eta)) # formula (5.6)
+  return(sum(y * log(p) + (1 - y) * log(1 - p))) # formula (6.2)
+}
+compute_loglik(eta = c(0, 0, 0), y = y_sam)
+```
+
+::: {.callout-warning title="Warning"}
+Multiplying chances is only correct if the answers are **independent** once the trait levels are known. This assumption is called **local independence**, and for triplets it is a shortcut. The three comparisons in a triplet share statements: the noise of i1 appears in both "i1 against i2" and "i1 against i3". So they are not really independent. `score_tirt_pattern()` uses the shortcut, like most TIRT scoring software. [Chapter 13](#ch13) shows what it changes and how to make lavaan use the same shortcut.
+:::
+
+<details class="math"><summary>For the mathematicians: what the shortcut really is</summary>
+
+Formula (6.1) is the exact likelihood only if the $y_r$ are conditionally independent given $\boldsymbol\eta$. Within a triplet the latent comparison variables $y^*_r = \boldsymbol\Lambda_r\boldsymbol\eta - \tau_r + e_r$ have residuals $e_{12} = \varepsilon_1 - \varepsilon_2$, $e_{13} = \varepsilon_1 - \varepsilon_3$ and $e_{23} = \varepsilon_2 - \varepsilon_3$, with $e_{13} = e_{12} + e_{23}$. Their covariance matrix has rank 2, and the exact likelihood of a triplet's three answers is a trivariate normal orthant probability with that singular covariance. The product of the three marginal probabilities is a **composite (pairwise) likelihood**. It has the same flavor of maximizer, but it counts some of the triplet's information twice. See [Appendix B.7](#appendix-b).
+
+</details>
+
+## Part III · From probabilities to scores
+
+### Chapter 7 · What we knew before: the prior {#ch7}
+
+::: {.in-this-chapter}
+In this chapter
+
+- What we know about people before they answer
+- The multivariate normal "hill" and the trait correlations $\boldsymbol\Psi$
+- Why scoring without a prior can go badly wrong
+:::
+
+#### Before Sam answered a single question
+
+Before Sam answered anything, we already knew three things about people: most of them are close to average, very extreme people are rare, and some traits tend to go together. The model expresses this as a **multivariate normal distribution** of trait levels in the population, centered at zero, with covariance matrix $\boldsymbol\Psi$ (capital psi). Because every trait has variance 1, $\boldsymbol\Psi$ is the matrix of **correlations between the traits**, estimated when the model was fitted:
+
+```{r psi-table}
+#| code-fold: true
+psi_named <- pars$Psi
+dimnames(psi_named) <- list(traits, traits)
+generate_table(
+  df = data.frame(Trait = traits, apply(psi_named, 2, format_signed), check.names = FALSE),
+  caption = "Ψ: the correlations between the traits in the population", align = "lrrr"
+)
+```
+
+In this population Teamwork and Drive pull in opposite directions a little (`r format_signed(x = psi_named["Teamwork", "Drive"])`), Teamwork and Calm are almost unrelated (`r format_signed(x = psi_named["Teamwork", "Calm"])`), and Drive and Calm go together a little (`r format_signed(x = psi_named["Drive", "Calm"])`).
+
+The density of the multivariate normal distribution with mean $\mathbf 0$ and covariance $\boldsymbol\Psi$, for $D$ traits, is
+
+$$
+\pi(\boldsymbol\eta) \;=\; \frac{1}{(2\pi)^{D/2}\,|\boldsymbol\Psi|^{1/2}}\,
+\exp\!\Big(-\tfrac12\,\boldsymbol\eta^{\top}\boldsymbol\Psi^{-1}\boldsymbol\eta\Big),
+\tag{7.1}
+$$
+
+and its logarithm is, apart from a constant that never changes,
+
+$$
+\boxed{\;\log \pi(\boldsymbol\eta) = -\tfrac12\,\boldsymbol\eta^{\top}\boldsymbol\Psi^{-1}\boldsymbol\eta + \text{constant}\;}
+\tag{7.2}
+$$
+
+*In words:* the number $\boldsymbol\eta^{\top}\boldsymbol\Psi^{-1}\boldsymbol\eta$ measures **how unusual** a combination of trait levels is, taking the correlations into account (it is the squared **Mahalanobis distance** from the average person). The prior gets lower, and the penalty bigger, the more unusual the combination.
+
+```{r logprior}
+psi_inv <- solve(pars$Psi) # the inverse of Ψ
+compute_logprior <- function(eta) {
+  return(-0.5 * sum(eta * (psi_inv %*% eta))) # formula (7.2), constant dropped
+}
+```
+
+```{r prior-guard, include = FALSE}
+# the reading below the figure names the round hill and the two leaning ones: stop the build if that changes
+stopifnot(abs(psi_named["Teamwork", "Calm"]) < 0.15, psi_named["Teamwork", "Drive"] < -0.15, psi_named["Drive", "Calm"] > 0.15)
+```
+
+```{r prior-maps, fig.height = 4.2}
+#| code-fold: true
+plot_prior_pair <- function(i, j, lim = 3.2) {
+  s <- pars$Psi[c(i, j), c(i, j)]
+  s_inv <- solve(s)
+  g <- expand.grid(a = seq(-lim, lim, length.out = 181), b = seq(-lim, lim, length.out = 181))
+  g$d <- exp(-(s_inv[1, 1] * g$a^2 + 2 * s_inv[1, 2] * g$a * g$b + s_inv[2, 2] * g$b^2) / 2) / (2 * pi * sqrt(det(s)))
+  plot <- ggplot(g, aes(a, b, z = d)) +
+    geom_contour_filled(bins = 7, show.legend = FALSE) +
+    scale_fill_manual(values = blue_ramp[1:7]) +
+    coord_equal(expand = FALSE) +
+    labs(
+      title = sprintf("%s and %s", traits[[i]], traits[[j]]),
+      subtitle = sprintf("correlation %s", format_signed(x = s[1, 2])),
+      x = traits[[i]], y = traits[[j]]
+    )
+  return(plot)
+}
+(plot_prior_pair(i = "trait1", j = "trait2") | plot_prior_pair(i = "trait1", j = "trait3") | plot_prior_pair(i = "trait2", j = "trait3")) +
+  plot_annotation(
+    title = "The prior: how common each combination of trait levels is",
+    subtitle = "Darker = more common. The hills lean along the correlations.",
+    theme = get_page_theme()
+  )
+```
+
+Each panel is a map of two traits seen from above. The darkest patch, in the middle, is the most common combination: both traits average. The color fades as combinations get rarer. Two unrelated traits would give a round hill; Teamwork and Calm, almost unrelated, give an almost round one. Traits that go together give a hill stretched from bottom left to top right, like Drive and Calm: someone with high Drive more often has high Calm too. Traits that pull apart give a hill stretched the other way, like Teamwork and Drive. Because of that stretch, evidence that moves one trait also nudges the traits it is correlated with (point 2 below).
+
+#### Why the prior matters
+
+**1. It stops scores from running away.** Imagine someone who follows a rigid rule: the Teamwork statement on top in every block (at the bottom when it is the negatively keyed "I prefer to work on my own"), and the Drive statement above the Calm statement in every block, whichever way those two are keyed.
+
+```{r runaway-pattern}
+#| code-fold: true
+y_ext_block <- c(
+  i1i2 = 1, i1i3 = 1, i2i3 = 1, i4i5 = 0, i4i6 = 0, i5i6 = 1,
+  i7i8 = 1, i7i9 = 1, i8i9 = 1, i10i11 = 1, i10i12 = 1, i11i12 = 1
+)
+ext_rank <- t(sapply(1:4, function(b) compute_block_ranking(y = y_ext_block, it = statements$id[statements$block == b])))
+generate_table(
+  df = data.frame(
+    Block = 1:4, `Ranked first` = sapply(ext_rank[, 1], format_statement),
+    `Ranked second` = sapply(ext_rank[, 2], format_statement), `Ranked last` = sapply(ext_rank[, 3], format_statement),
+    check.names = FALSE
+  ),
+  caption = "Answers that follow a rigid rule", align = "clll"
+)
+```
+
+```{r runaway-pattern-guard, include = FALSE}
+# the paragraph above describes this pattern in words: stop the build if the pattern and the words ever disagree
+get_place <- function(i) {
+  return(which(ext_rank == i, arr.ind = TRUE)[1, "col"])
+}
+tw_ids <- statements$id[statements$trait == "Teamwork"]
+stopifnot(
+  sapply(tw_ids, get_place) == ifelse(statements[tw_ids, "key"] > 0, 1, 3),
+  statements[tw_ids[statements[tw_ids, "key"] < 0], "wording"] == "I prefer to work on my own",
+  sapply(1:4, function(b) {
+    get_place(i = statements$id[statements$block == b & statements$trait == "Drive"]) <
+      get_place(i = statements$id[statements$block == b & statements$trait == "Calm"])
+  })
+)
+```
+
+There are no best trait levels for these answers. Push the scores out in the direction the lines in the figure below take (Teamwork up fastest, Drive up more slowly, Calm down) and every one of the twelve answers becomes more likely; push further and they become more likely still, without end. So without a prior the "best" scores would be infinitely far out. The prior holds them back.
+
+This is a thought experiment: the scorer always uses the real prior, and here we weaken it on purpose to see what it does. The figure shows this person's scores as the prior gets weaker and weaker (technically, we multiply $\boldsymbol\Psi$ by a growing factor, which makes the prior hill wider and flatter; multiplying by 100 makes it 10 times wider):
+
+```{r runaway-plot, fig.height = 4.4}
+#| code-fold: true
+y_ext <- y_ext_block[pair_order]
+kk <- c(1, 2, 5, 10, 20, 50, 100, 1000, 1e4, 1e5)
+run <- do.call(rbind, lapply(kk, function(k) {
+  e <- score_tirt_pattern(
+    pattern = y_ext, lambda = pars$lambda, theta_diag = pars$theta_diag,
+    tau = pars$tau, Psi = pars$Psi * k
+  )
+  data.frame(k = k, trait = traits[names(e)], score = unname(e))
+}))
+run$trait <- factor(run$trait, levels = traits)
+eta_ext <- subset(run, k == 1)
+ends <- subset(run, k == max(kk))
+ggplot(run, aes(k, score, color = trait)) +
+  geom_hline(yintercept = 0, color = axis_col, linewidth = 0.4) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2.2) +
+  geom_text(data = ends, aes(label = trait), hjust = -0.2, size = 3.8, show.legend = FALSE, color = ink) +
+  scale_x_log10(
+    breaks = c(1, 10, 100, 1000, 1e4, 1e5),
+    labels = c("1× (the real prior)", "10×", "100×", "1,000×", "10,000×", "100,000×"),
+    expand = expansion(mult = c(0.03, 0.22))
+  ) +
+  scale_color_manual(values = trait_cols) +
+  labs(
+    title = "Scores for the rigid-rule answers as the prior gets weaker",
+    subtitle = "The answers are the ones in the table above",
+    x = "Ψ multiplied by … (a weaker and weaker prior)", y = "estimated score"
+  )
+```
+
+```{r runaway-guard, include = FALSE}
+# the paragraph below says how the three lines move: stop the build if they ever move differently
+get_line <- function(tr) {
+  return(run$score[run$trait == tr]) # in order of growing width
+}
+stopifnot(
+  get_line(tr = "Teamwork")[1] > 1, all(diff(get_line(tr = "Teamwork")) > 0), all(diff(get_line(tr = "Drive")) > 0),
+  all(diff(get_line(tr = "Calm")) < 0)
+)
+# the text before the figure says that along the lines' direction every answer gets more likely
+d_far <- sapply(unname(traits), function(tr) ends$score[ends$trait == tr]) # named Teamwork, Drive, Calm
+stopifnot(
+  d_far[["Teamwork"]] > d_far[["Drive"]], d_far[["Drive"]] > 0, d_far[["Calm"]] < 0,
+  ifelse(y_ext == 1, 1, -1) * as.numeric(pars$lambda %*% d_far) > 0
+)
+format_score <- function(d, tr, digits = 2) {
+  return(format_signed(x = d$score[d$trait == tr], d = digits))
+}
+```
+
+With the real prior (the left end of the lines) this person's scores are sensible: Teamwork `r format_score(d = eta_ext, tr = "Teamwork")`, well above average, as the answers say; Drive `r format_score(d = eta_ext, tr = "Drive")`; and Calm `r format_score(d = eta_ext, tr = "Calm")`. As the prior gets weaker, the lines spread apart: Teamwork and Drive rise and Calm falls. With $\boldsymbol\Psi$ multiplied by `r formatC(max(kk), format = "d", big.mark = ",")` (a hill about `r format_number(x = sqrt(max(kk)), d = 0)` times wider than the real one) they are `r format_score(d = ends, tr = "Teamwork", digits = 1)`, `r format_score(d = ends, tr = "Drive", digits = 1)` and `r format_score(d = ends, tr = "Calm", digits = 1)`. Nobody is `r format_number(x = ends$score[ends$trait == "Teamwork"], d = 0)` standard deviations above average on anything; scores like these mean nothing.
+
+**2. Correlated traits help each other.** Because Drive and Calm go together a little, evidence about Drive also nudges Calm, and the other way round.
+
+**3. Noisy evidence is pulled toward the average.** A person who answered only a few comparisons, or answered inconsistently, gets scores closer to 0, which is exactly where we should bet when we know little. This pull is called **shrinkage** ([Chapter 15](#ch15) measures it).
+
+::: {.callout-note title="Remember"}
+The prior is not a fudge factor. It is information about the population, estimated from data, and it is used the same way for everyone. The more comparisons a person answers, the less the prior matters.
+:::
+
+::: {.callout-note collapse="true" title="Technical details"}
+The prior's center is $\mathbf 0$ because thurstonianIRT fixes the trait means at zero (lavaan calls them $\alpha$; here they are `r paste(format_number(x = lavInspect(object = fit$fit, what = "est")$alpha, d = 0), collapse = ", ")`). `score_tirt_pattern()` always uses a zero center; [Chapter 11](#ch11) explains why that matters if you ever use a model with other means.
+:::
+
+### Chapter 8 · The posterior and its peak {#ch8}
+
+::: {.in-this-chapter}
+In this chapter
+
+- Combining answers and prior with Bayes' rule
+- The posterior hill, in a picture
+- MAP, EBM, ML and EAP: four names, sorted out
+:::
+
+#### Bayes' rule
+
+The likelihood says how well trait levels explain the answers; the prior says how plausible they are in the first place. **Bayes' rule** combines them into the **posterior**, the plausibility of trait levels *after* seeing the answers:
+
+$$
+\pi(\boldsymbol\eta \mid \mathbf y) \;=\; \frac{L(\boldsymbol\eta)\;\pi(\boldsymbol\eta)}{P(\mathbf y)}
+\;\;\propto\;\; L(\boldsymbol\eta)\;\pi(\boldsymbol\eta).
+\tag{8.1}
+$$
+
+The denominator $P(\mathbf y)$ does not depend on $\boldsymbol\eta$, so for finding the best $\boldsymbol\eta$ we can ignore it (that is what $\propto$, "proportional to", means). In logarithms, products become sums:
+
+$$
+\boxed{\;\log \pi(\boldsymbol\eta \mid \mathbf y) \;=\; \ell(\boldsymbol\eta) \;-\; \tfrac12\,\boldsymbol\eta^{\top}\boldsymbol\Psi^{-1}\boldsymbol\eta \;+\; \text{constant}\;}
+\tag{8.2}
+$$
+
+*In words:* the plausibility of trait levels after seeing the answers is "how well they explain the answers" plus "how plausible they were before".
+
+```{r logpost}
+compute_logpost <- function(eta, y) {
+  return(compute_loglik(eta = eta, y = y) + compute_logprior(eta = eta)) # formula (8.2), constant dropped
+}
+```
+
+#### The hill, in a picture
+
+With three traits the posterior is a hill in four dimensions, which nobody can draw. We can draw a slice through it: the two figures below keep Calm fixed at Sam's score and show the three ingredients over every combination of Teamwork and Drive. The first is three-dimensional: drag it to turn the hills, and use the buttons to switch between Sam's answers, the prior and both together (the white button is the hill on show). The second shows the same three hills from above, as maps, like the prior in [Chapter 7](#ch7). In both, each hill is drawn relative to its own top (height 1), so compare their shapes and where their tops are, not their heights.
+
+```{r posterior-3d}
+#| code-fold: true
+# the same three ingredients as the flat maps below, drawn as surfaces you can turn (Calm fixed at Sam's score)
+te3 <- seq(-2.8, 3.2, length.out = 71)
+dr3 <- seq(-3.6, 2.4, length.out = 71)
+compute_log_parts <- function(eta_rows) { # log-likelihood and log-prior at each row of eta_rows (Teamwork, Drive, Calm)
+  z <- sweep(sweep(eta_rows %*% t(lambda), 2, pars$tau), 2, sqrt(pars$theta_diag), "/")
+  p <- pnorm(z)
+  y_rows <- matrix(y_sam, nrow(eta_rows), length(y_sam), byrow = TRUE)
+  return(cbind(ll = rowSums(y_rows * log(p) + (1 - y_rows) * log1p(-p)), lp = -0.5 * rowSums((eta_rows %*% psi_inv) * eta_rows)))
+}
+g3 <- expand.grid(e1 = te3, e2 = dr3)
+h3 <- compute_log_parts(eta_rows = cbind(g3$e1, g3$e2, eta_sam[["Calm"]]))
+marks3 <- rbind(c(eta_sam[["Teamwork"]], eta_sam[["Drive"]], eta_sam[["Calm"]]), c(0, 0, eta_sam[["Calm"]]))
+hm3 <- compute_log_parts(eta_rows = marks3)
+hills <- list(
+  list(name = "1. Sam's answers", v = h3[, "ll"], m = hm3[, "ll"]),
+  list(name = "2. The prior", v = h3[, "lp"], m = hm3[, "lp"]),
+  list(name = "3. Both together", v = rowSums(h3), m = rowSums(hm3))
+)
+ramp3 <- blue_ramp[2:8]
+cs3 <- lapply(seq_along(ramp3), function(i) list((i - 1) / (length(ramp3) - 1), ramp3[i]))
+generate_label_3d <- function(x, y, z, text, ax, ay) {
+  return(list(
+    x = x, y = y, z = z, text = text, ax = ax, ay = ay, arrowcolor = ink,
+    font = list(color = ink, size = 13), bgcolor = "rgba(255,255,255,0.85)"
+  ))
+}
+hill3d <- plotly::plot_ly(height = 560)
+for (k in seq_along(hills)) {
+  top <- max(hills[[k]]$v, hills[[k]]$m) # every hill is drawn relative to its own top (height 1)
+  zm <- signif(t(matrix(exp(hills[[k]]$v - top), nrow = length(te3))), 3) # rows = Drive, columns = Teamwork
+  zk <- exp(hills[[k]]$m - top)
+  hills[[k]]$labels <- list(
+    generate_label_3d(x = marks3[1, 1], y = marks3[1, 2], z = zk[1], text = "Sam's score", ax = 50, ay = -40),
+    generate_label_3d(x = 0, y = 0, z = zk[2], text = "average person", ax = -70, ay = -30)
+  )
+  hill3d <- hill3d |>
+    plotly::add_surface(
+      x = te3, y = dr3, z = zm, colorscale = cs3, cmin = 0, cmax = 1, showscale = FALSE,
+      visible = k == 3, name = hills[[k]]$name,
+      contours = list(z = list(show = TRUE, start = 0.25, end = 0.75, size = 0.25, color = "white", width = 2)),
+      hovertemplate = "Teamwork %{x:.2f}<br>Drive %{y:.2f}<br>height %{z:.2f}<extra></extra>"
+    ) |>
+    plotly::add_trace(
+      type = "scatter3d", mode = "markers", x = marks3[, 1], y = marks3[, 2], z = zk, visible = k == 3,
+      marker = list(
+        size = c(6, 5), color = c(ink, "#ffffff"), line = list(color = ink, width = 2),
+        symbol = c("circle", "diamond")
+      ),
+      showlegend = FALSE, hoverinfo = "skip"
+    )
+}
+hill3d |>
+  plotly::layout(
+    title = list(
+      text = "The three hills<br><sup>Calm is fixed at Sam's score.<br>Drag to turn the hills.</sup>",
+      x = 0.02, xanchor = "left", font = list(size = 17)
+    ),
+    font = list(family = "Lato, Helvetica, Arial, sans-serif", color = ink),
+    margin = list(l = 0, r = 0, t = 95, b = 0),
+    updatemenus = list(list(
+      type = "buttons", direction = "right", x = 0.02, y = 1, xanchor = "left", yanchor = "top",
+      active = 2, bgcolor = "#d5dce6", bordercolor = axis_col, # plotly draws the chosen button #F4FAFF, almost white
+      buttons = lapply(seq_along(hills), function(k) {
+        list(
+          label = hills[[k]]$name, method = "update",
+          args = list(
+            list(visible = as.list(rep(seq_along(hills) == k, each = 2))),
+            list("scene.annotations" = hills[[k]]$labels)
+          )
+        )
+      })
+    )),
+    scene = list(
+      xaxis = list(title = "Teamwork", range = range(te3)), yaxis = list(title = "Drive", range = range(dr3)),
+      zaxis = list(title = "height (each hill's top = 1)", range = c(0, 1.12)),
+      aspectmode = "manual", aspectratio = list(x = 1, y = 1, z = 0.55),
+      camera = list(eye = list(x = 1.69, y = -1.81, z = 1.06)), # far enough back for the axis titles to fit on a phone
+      annotations = hills[[3]]$labels
+    )
+  ) |>
+  plotly::config(
+    scrollZoom = FALSE, displaylogo = FALSE,
+    modeBarButtonsToRemove = c("zoom3d", "pan3d", "orbitRotation", "tableRotation", "resetCameraLastSave3d", "hoverClosest3d")
+  )
+```
+
+```{r posterior-maps, fig.height = 4.2}
+#| code-fold: true
+g <- expand.grid(e1 = seq(-2.8, 3.2, length.out = 141), e2 = seq(-3.6, 2.4, length.out = 141))
+eta_grid <- cbind(g$e1, g$e2, eta_sam[["Calm"]])
+z_grid <- sweep(sweep(eta_grid %*% t(lambda), 2, pars$tau), 2, sqrt(pars$theta_diag), "/")
+p_grid <- pnorm(z_grid)
+y_grid <- matrix(y_sam, nrow(eta_grid), length(y_sam), byrow = TRUE)
+ll_g <- rowSums(y_grid * log(p_grid) + (1 - y_grid) * log1p(-p_grid))
+lp_g <- -0.5 * rowSums((eta_grid %*% psi_inv) * eta_grid)
+compute_relative_height <- function(v) {
+  return(exp(v - max(v)))
+}
+surf <- rbind(
+  data.frame(g, h = compute_relative_height(v = ll_g), panel = "1. Sam's answers\n(likelihood)"),
+  data.frame(g, h = compute_relative_height(v = lp_g), panel = "2. What we knew before\n(prior)"),
+  data.frame(g, h = compute_relative_height(v = ll_g + lp_g), panel = "3. Both together\n(posterior)")
+)
+top <- data.frame(e1 = eta_sam[["Teamwork"]], e2 = eta_sam[["Drive"]])
+ggplot(surf, aes(e1, e2)) +
+  geom_raster(aes(fill = h), interpolate = TRUE) +
+  geom_contour(aes(z = h), breaks = c(0.25, 0.5, 0.75), color = "white", linewidth = 0.3, alpha = 0.7) +
+  geom_point(data = top, shape = 21, size = 3.2, fill = ink, color = "white", stroke = 1) +
+  annotate("point", x = 0, y = 0, shape = 3, size = 3, color = ink) +
+  facet_wrap(~panel) +
+  scale_fill_gradientn(colors = blue_ramp, guide = "none") +
+  coord_equal(expand = FALSE) +
+  labs(
+    title = "Slices through the three hills, with Calm fixed at Sam's score",
+    subtitle = "Darker = higher. Cross: the average person.\nDot: Sam's score, the top of the posterior hill.",
+    x = "Teamwork", y = "Drive"
+  )
+```
+
+```{r posterior-top-check, include = FALSE}
+grid_top <- g[which.max(ll_g + lp_g), ]
+```
+
+Read the three panels from left to right. Sam's answers alone (panel 1) favor low Drive but leave a broad region of plausible values. The prior (panel 2) is centered on the average person and leans along the Teamwork–Drive correlation. Their product (panel 3) is a single, compact hill whose top is Sam's score: on the grid the highest point is at Teamwork `r format_signed(x = grid_top$e1)` and Drive `r format_signed(x = grid_top$e2)`, matching the function's `r format_signed(x = eta_sam[["Teamwork"]])` and `r format_signed(x = eta_sam[["Drive"]])` up to the grid spacing.
+
+#### The top of the hill has a name (four, actually)
+
+The top of the posterior hill is the **maximum a posteriori** estimate:
+
+$$
+\boxed{\;\hat{\boldsymbol\eta}_{\text{MAP}} = \arg\max_{\boldsymbol\eta}\; \log \pi(\boldsymbol\eta \mid \mathbf y)\;}
+\tag{8.3}
+$$
+
+lavaan calls the same thing the **empirical Bayes modal** (EBM) estimate: *modal* because the top of a hill is the mode of a distribution, and *empirical Bayes* because the prior ($\boldsymbol\Psi$) was estimated from data rather than chosen by hand. MAP and EBM are two names for the same number. You will meet two relatives:
+
+| Estimate | What it is | Needs | Good | Not so good |
+|:---|:---|:---|:---|:---|
+| **ML**, maximum likelihood | top of the likelihood alone | climbing | no prior assumptions | infinite for extreme patterns (Chapter 7) |
+| **MAP / EBM** | top of the posterior | climbing | fast, always finite; this is `score_tirt_pattern()` | shrunk toward average |
+| **EAP**, expected a posteriori | average of the posterior | integrating over all trait levels | uses the whole hill | slow with several traits |
+
+::: {.callout-note title="Remember"}
+The posterior hill has **exactly one top**. There are no false summits where the climber could get stuck, so the answer does not depend on where the climb starts.
+:::
+
+<details class="math"><summary>For the mathematicians: why there is exactly one top</summary>
+
+$\log\Phi(z)$ and $\log\big(1-\Phi(z)\big)$ are strictly concave in $z$, and $z_r$ is an affine function of $\boldsymbol\eta$, so $\ell(\boldsymbol\eta)$ is concave. The prior term $-\tfrac12\boldsymbol\eta^\top\boldsymbol\Psi^{-1}\boldsymbol\eta$ is strictly concave when $\boldsymbol\Psi$ is positive definite. The log-posterior is therefore strictly concave, with Hessian bounded above by $-\boldsymbol\Psi^{-1}$. It also goes to $-\infty$ in every direction, because $\ell \le 0$ while the prior term goes to $-\infty$. A strictly concave function that goes to $-\infty$ in every direction has exactly one maximizer. The full argument, including the two inequalities behind the concavity of $\log\Phi$, is in [Appendix B.3–B.4](#appendix-b).
+
+</details>
+
+### Chapter 9 · Climbing the hill {#ch9}
+
+::: {.in-this-chapter}
+In this chapter
+
+- Turning "climb the hill" into "roll down the valley"
+- The slope formula, and what it says about surprising answers
+- How BFGS finds the top in about ten steps
+:::
+
+#### From a hill to a valley
+
+Optimization software is usually written to find the *lowest* point of a function, so the code turns the hill upside down and searches for the bottom of a valley. The valley is
+
+$$
+\boxed{\;F(\boldsymbol\eta) \;=\; -\,\ell(\boldsymbol\eta) \;+\; \tfrac12\,\boldsymbol\eta^{\top}\boldsymbol\Psi^{-1}\boldsymbol\eta\;}
+\tag{9.1}
+$$
+
+which is the negative of formula (8.2) without the constant. In the code it is called `nll`. The lowest point of $F$ is the top of the posterior hill.
+
+```{r objective}
+compute_objective <- function(eta, y) {
+  return(-compute_logpost(eta = eta, y = y)) # formula (9.1)
+}
+```
+
+#### Which way is down? The slope
+
+To walk downhill you need to know which way is down: the **gradient**, the vector of slopes in the direction of each trait. For $F$ it is
+
+$$
+\boxed{\;\nabla F(\boldsymbol\eta) \;=\; -\Big(\boldsymbol\Lambda^{\top}\mathbf w \;-\; \boldsymbol\Psi^{-1}\boldsymbol\eta\Big)\;}
+\tag{9.2}
+$$
+
+with one weight per comparison,
+
+$$
+w_r \;=\; \frac{\big(y_r - p_r\big)\,\phi(z_r)}{p_r\,(1-p_r)\,\sqrt{\theta_r}} .
+\tag{9.3}
+$$
+
+*In words:* each comparison pushes on the traits it involves, through its row of $\boldsymbol\Lambda$, with strength $w_r$. The prior pulls every trait back toward average with strength $\boldsymbol\Psi^{-1}\boldsymbol\eta$. Downhill is where the pushes and the pull lead.
+
+```{r gradient}
+compute_gradient <- function(eta, y) {
+  z <- compute_z(eta = eta)
+  p <- pnorm(z)
+  w <- (y - p) * dnorm(z) / (p * (1 - p)) / sqrt(pars$theta_diag) # formula (9.3)
+  return(-(as.numeric(crossprod(lambda, w)) - as.numeric(psi_inv %*% eta))) # formula (9.2)
+}
+```
+
+#### Surprise is what moves the score
+
+The heart of the weight is $y_r - p_r$: what Sam did minus what the current scores expected. An answer the current scores already predict ($p_r$ close to $y_r$) barely pushes; a surprising answer pushes hard. The figure shows the weight for a comparison with noise 1:
+
+```{r surprise-plot, fig.height = 4}
+#| code-fold: true
+zz <- seq(-3, 3, length.out = 300)
+wdf <- rbind(
+  data.frame(z = zz, w = dnorm(zz) / pnorm(zz), who = "Sam chose the first statement (y = 1)"),
+  data.frame(z = zz, w = -dnorm(zz) / (1 - pnorm(zz)), who = "Sam chose the second statement (y = 0)")
+)
+wlab <- data.frame(z = c(1.6, -1.6), w = c(0.75, -0.75), who = unique(wdf$who))
+ggplot(wdf, aes(z, w, color = who)) +
+  geom_hline(yintercept = 0, color = axis_col, linewidth = 0.4) +
+  geom_line(linewidth = 1) +
+  geom_text(data = wlab, aes(label = who), size = 3.6, color = ink) +
+  scale_color_manual(values = duo, guide = "none") +
+  labs(
+    title = "How hard one comparison pushes (the weight w)",
+    subtitle = "Positive = toward the first statement. On the left the current scores\nexpect the second statement to win; on the right, the first.",
+    x = "z: how strongly the current scores favor the first statement", y = "push w"
+  )
+```
+
+If the current scores strongly expect the second statement to win (left) and Sam chose the first, the push is big. If they already expected the first statement to win (right), choosing it pushes almost nothing.
+
+#### The tug of war
+
+At the start of the climb, at the average person, the prior does not pull at all, so the answers win and the scores move. At the top the two forces cancel exactly; that is *why* it is the top:
+
+$$
+\boldsymbol\Lambda^{\top}\mathbf w(\hat{\boldsymbol\eta}) \;=\; \boldsymbol\Psi^{-1}\hat{\boldsymbol\eta}.
+\tag{9.4}
+$$
+
+```{r tug-plot, fig.height = 4.2}
+#| code-fold: true
+compute_forces <- function(eta, y) {
+  z <- compute_z(eta = eta)
+  p <- pnorm(z)
+  w <- (y - p) * dnorm(z) / (p * (1 - p)) / sqrt(pars$theta_diag)
+  push <- as.numeric(crossprod(lambda, w))
+  pull <- -as.numeric(psi_inv %*% eta)
+  return(data.frame(trait = factor(traits, levels = rev(traits)), push = push, pull = pull, net = push + pull))
+}
+tug <- rbind(
+  cbind(moment = "At the start: the average person", compute_forces(eta = c(0, 0, 0), y = y_sam)),
+  cbind(moment = "At the top: Sam's scores", compute_forces(eta = unname(eta_sam), y = y_sam))
+)
+tug$moment <- factor(tug$moment, levels = unique(tug$moment))
+tug_long <- rbind(
+  data.frame(tug[, c("moment", "trait")], force = "Push of the answers", value = tug$push),
+  data.frame(tug[, c("moment", "trait")], force = "Pull of the prior", value = tug$pull)
+)
+tug_long$force <- factor(tug_long$force, levels = c("Push of the answers", "Pull of the prior"))
+ggplot(tug_long, aes(value, trait)) +
+  geom_vline(xintercept = 0, color = axis_col, linewidth = 0.4) +
+  geom_col(aes(fill = force), position = position_dodge(width = 0.72), width = 0.62) +
+  geom_point(data = tug, aes(x = net, y = trait, shape = "Net force"), size = 3, color = ink) +
+  facet_wrap(~moment) +
+  scale_fill_manual(values = duo) +
+  scale_shape_manual(values = 18) +
+  labs(
+    title = "The answers push, the prior pulls",
+    subtitle = "At the top the two are equal and opposite, so the net force is zero",
+    x = "force (positive = toward a higher score)", y = NULL
+  )
+```
+
+```{r tug-numbers, include = FALSE}
+f_top <- compute_forces(eta = unname(eta_sam), y = y_sam)
+```
+
+At the top the largest leftover force is `r formatC(max(abs(f_top$net)), format = "e", digits = 0)`: zero, up to the precision of the climb.
+
+#### How BFGS climbs
+
+The climber used by `score_tirt_pattern()` is called **BFGS**, after Broyden, Fletcher, Goldfarb and Shanno, who published it independently in 1970. Imagine walking down into a valley in thick fog:
+
+1. Start at the average person, $\boldsymbol\eta = \mathbf 0$.
+2. Feel the slope under your feet (the gradient, formula 9.2) and pick a direction that goes downhill.
+3. Walk in that direction until the ground stops going down (a *line search*).
+4. Compare the new slope with the old one. How the slope changed tells you how the valley curves, and BFGS keeps a running picture of that curvature. It uses that picture to choose much better directions than "straight down".
+5. Repeat until a step no longer lowers $F$ by more than a tiny fraction (`reltol = 1e-10`), or until 500 steps have been taken (`maxit = 500`).
+
+Here is Sam's climb. We run the same climber on our own $F$ and $\nabla F$ and record every point where it measured the slope:
+
+```{r climb}
+path <- list()
+compute_gradient_recorded <- function(eta, y) {
+  path[[length(path) + 1]] <<- eta
+  return(compute_gradient(eta = eta, y = y))
+}
+climb <- optim(
+  par = c(0, 0, 0), fn = compute_objective, gr = compute_gradient_recorded,
+  y = y_sam, method = "BFGS",
+  control = list(reltol = 1e-10, maxit = 500)
+)
+climb$par
+climb$counts
+```
+
+The first figure draws the climb on the valley itself, with Calm fixed at Sam's score as in [Chapter 8](#ch8); drag it to turn it. The second shows each of Sam's scores step by step.
+
+```{r path-3d}
+#| code-fold: true
+# Sam's climb drawn on the valley F of formula (9.1), with Calm fixed at Sam's score as in Chapter 8
+steps3 <- do.call(rbind, path) # every point where BFGS measured the slope
+f_bottom <- climb$value
+vt3 <- seq(-0.9, 1.5, length.out = 61)
+vd3 <- seq(-2.3, 0.5, length.out = 61)
+gv3 <- expand.grid(t = vt3, d = vd3)
+f_valley <- apply(cbind(gv3$t, gv3$d, eta_sam[["Calm"]]), 1, compute_objective, y = y_sam) - f_bottom
+f_steps <- apply(steps3, 1, compute_objective, y = y_sam) - f_bottom # each step at its real height (its own Calm)
+f_steps_slice <- apply(cbind(steps3[, 1:2, drop = FALSE], eta_sam[["Calm"]]), 1, compute_objective, y = y_sam) - f_bottom
+cs9 <- lapply(seq_along(ramp3), function(i) list((i - 1) / (length(ramp3) - 1), rev(ramp3)[i])) # darker = lower = more plausible
+n_steps <- nrow(steps3)
+lift <- 0.05 # dots drawn this much higher, or the ones on the floor sink into it
+plotly::plot_ly(height = 560) |>
+  plotly::add_surface(
+    x = vt3, y = vd3, z = signif(t(matrix(f_valley, nrow = length(vt3))), 4), colorscale = cs9, showscale = FALSE,
+    opacity = 0.95, name = "valley",
+    hovertemplate = "Teamwork %{x:.2f}<br>Drive %{y:.2f}<br>F above the bottom %{z:.2f}<extra></extra>"
+  ) |>
+  plotly::add_trace(
+    type = "scatter3d", mode = "lines+markers", x = steps3[, 1], y = steps3[, 2], z = f_steps + lift,
+    text = sprintf("step %d", seq_len(n_steps) - 1), customdata = f_steps, name = "climb",
+    line = list(color = duo[2], width = 7),
+    marker = list(size = 4, color = duo[2], line = list(color = ink, width = 1)),
+    hovertemplate = "%{text}<br>Teamwork %{x:.2f}<br>Drive %{y:.2f}<br>F above the bottom %{customdata:.2f}<extra></extra>",
+    showlegend = FALSE
+  ) |>
+  plotly::layout(
+    title = list(
+      text = "Sam's climb down the valley<br><sup>Calm is fixed at Sam's score.<br>Each dot is a place where BFGS<br>measured the slope. Drag to turn it.</sup>",
+      x = 0.02, xanchor = "left", font = list(size = 17)
+    ),
+    font = list(family = "Lato, Helvetica, Arial, sans-serif", color = ink),
+    margin = list(l = 0, r = 0, t = 95, b = 0),
+    scene = list(
+      xaxis = list(title = "Teamwork", range = range(vt3)), yaxis = list(title = "Drive", range = range(vd3)),
+      zaxis = list(title = "F above the bottom", range = c(0, max(f_valley))),
+      aspectmode = "manual", aspectratio = list(x = 1, y = 1, z = 0.6),
+      camera = list(eye = list(x = 1.98, y = -1.68, z = 1.38)), # far enough back for the axis titles to fit on a phone
+      annotations = list(
+        list(
+          x = steps3[1, 1], y = steps3[1, 2], z = f_steps[1] + lift, text = "start: the average person", ax = -60, ay = -45,
+          arrowcolor = ink, font = list(color = ink, size = 13), bgcolor = "rgba(255,255,255,0.85)"
+        ),
+        list(
+          x = steps3[n_steps, 1], y = steps3[n_steps, 2], z = f_steps[n_steps] + lift, text = "Sam's score: the bottom",
+          ax = 70, ay = 35, arrowcolor = ink, font = list(color = ink, size = 13), bgcolor = "rgba(255,255,255,0.85)"
+        )
+      )
+    )
+  ) |>
+  plotly::config(
+    scrollZoom = FALSE, displaylogo = FALSE,
+    modeBarButtonsToRemove = c("zoom3d", "pan3d", "orbitRotation", "tableRotation", "resetCameraLastSave3d", "hoverClosest3d")
+  )
+```
+
+```{r path-plot, fig.height = 4.2}
+#| code-fold: true
+path_m <- do.call(rbind, path)
+path_df <- data.frame(
+  step = rep(seq_len(nrow(path_m)) - 1, 3),
+  trait = factor(rep(traits, each = nrow(path_m)), levels = traits),
+  value = as.numeric(path_m)
+)
+last <- subset(path_df, step == max(step))
+ggplot(path_df, aes(step, value, color = trait)) +
+  geom_hline(yintercept = 0, color = axis_col, linewidth = 0.4) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2.2) +
+  geom_text(data = last, aes(label = trait), hjust = -0.25, size = 3.8, color = ink, show.legend = FALSE) +
+  scale_color_manual(values = trait_cols) +
+  scale_x_continuous(breaks = 0:max(path_df$step), expand = expansion(mult = c(0.02, 0.2))) +
+  labs(
+    title = "Sam's scores at each step of the climb",
+    subtitle = "Step 0 is the average person; every point is a place\nwhere BFGS measured the slope",
+    x = "step", y = "score"
+  )
+```
+
+The climb measured the slope `r climb$counts[["gradient"]]` times and the height `r climb$counts[["function"]]` times (the extra height measurements belong to the line searches). Almost all of the movement happens in the first three or four steps; the rest is polishing. The valley floor went from $F(\mathbf 0) = `r format_number(x = compute_objective(eta = c(0, 0, 0), y = y_sam))`$ down to $F(\hat{\boldsymbol\eta}) = `r format_number(x = climb$value)`$.
+
+```{r climb-3d-guard, include = FALSE}
+# the sentence below says the dots sit above the fixed-Calm surface (never under it) by at most a little,
+# most at the start, and that the lift is small
+off_slice <- f_steps - f_steps_slice
+stopifnot(
+  all(off_slice > -1e-8), which.max(off_slice) == 1, max(off_slice) < 0.2, all(f_steps > -1e-8),
+  steps3[1, ] == 0, lift < 0.1
+)
+```
+
+In the three-dimensional figure every dot is drawn `r lift` higher than its real height, or the dots on the valley floor would disappear into the surface; pointing at a dot shows its real height. The climb also moves Calm a little, from 0 to `r format_number(x = eta_sam[["Calm"]])`, while the picture keeps Calm fixed at Sam's score, so a dot can sit a little higher still: by at most `r format_number(x = max(off_slice))`, at the start.
+
+::: {.callout-note collapse="true" title="Technical details"}
+R's `optim()` stops BFGS when it "is unable to reduce the value by a factor of `reltol * (abs(val) + reltol)` at a step". `score_tirt_pattern()` asks for `reltol = 1e-10` and `maxit = 500`; both can be changed through its `control` argument. It also asks `optim()` for `hessian = TRUE`, which costs a few extra slope measurements, but it returns only `res$par`: the Hessian and the convergence code are thrown away ([Chapter 14](#ch14) shows how to get standard errors anyway).
+:::
+
+## Part IV · The code, line by line
+
+### Chapter 10 · Inside `score_tirt_pattern()` {#ch10}
+
+::: {.in-this-chapter}
+In this chapter
+
+- The real code, and every line matched to a formula
+- Proof that our formulas *are* the function
+- The safety nets: missing answers, extreme probabilities, the matrix inverse
+:::
+
+#### The real code
+
+This is the function as the rwf package has it (this page runs a copy of rwf's code that the site keeps, so it needs no package that is not on CRAN):
+
+```{r show-score-pattern}
+cat(deparse(score_tirt_pattern), sep = "\n") # the code, without the memory address R prints after it
+```
+
+#### Every line, translated
+
+| Code | Formula | In plain words |
+|:---|:---|:---|
+| `n_traits <- ncol(lambda)` | $D$ | how many traits |
+| `if (is.null(nu)) nu <- rep(0, nrow(lambda))` | $\nu_r = 0$ | intercepts are zero unless given |
+| `obs <- !is.na(pattern)` | | which comparisons were answered |
+| `L <- lambda[obs, , drop = FALSE]` | $\boldsymbol\Lambda$ | keep the rows of the answered comparisons |
+| `y <- as.numeric(pattern[obs])` | $y_r$ | the 0/1 answers |
+| `s <- sqrt(theta_diag[obs])` | $\sqrt{\theta_r}$ | noise of each comparison |
+| `th <- tau[obs] - nu[obs]` | $\tau_r - \nu_r$ | effective threshold |
+| `iPsi <- compute_solve(Psi)` | $\boldsymbol\Psi^{-1}$ | inverse of the trait covariance matrix |
+| `z <- (as.numeric(L %*% eta) - th) / s` | $z_r$, formula (5.6) | how strongly the trial scores favor the first statement |
+| `p <- pmin(pmax(pnorm(z), 1e-15), 1 - 1e-15)` | $p_r = \Phi(z_r)$ | chance that the first statement wins, kept away from exactly 0 and 1 |
+| `ll <- sum(y * log(p) + (1 - y) * log1p(-p))` | $\ell(\boldsymbol\eta)$, formula (6.2) | how well the trial scores explain the answers |
+| `lp <- -0.5 * sum(eta * (iPsi %*% eta))` | $-\tfrac12\boldsymbol\eta^\top\boldsymbol\Psi^{-1}\boldsymbol\eta$, formula (7.2) | how plausible the trial scores are |
+| `-(ll + lp)` | $F(\boldsymbol\eta)$, formula (9.1) | the valley to be minimized |
+| `phi <- stats::dnorm(z)` | $\phi(z_r)$ | height of the bell curve |
+| `w <- (y - p) * phi / (p * (1 - p)) / s` | $w_r$, formula (9.3) | the push of each comparison |
+| `-(as.numeric(crossprod(L, w)) - as.numeric(iPsi %*% eta))` | $\nabla F$, formula (9.2) | the slope |
+| `if (is.null(init)) init <- rep(0, n_traits)` | $\boldsymbol\eta^{(0)} = \mathbf 0$ | start at the average person |
+| `ctrl <- utils::modifyList(list(reltol = 1e-10, maxit = 500), control)` | | stopping rules |
+| `res <- stats::optim(init, nll, gr = gnll, hessian = TRUE, method = "BFGS", control = ctrl)` | formula (8.3) | climb |
+| `setNames(res$par, colnames(lambda))` | $\hat{\boldsymbol\eta}$ | the scores, named by trait |
+
+#### Our formulas *are* the function
+
+We built $F$ and $\nabla F$ from the formulas on this page. The climb above used them, not rwf. If the formulas are right, the results must agree:
+
+```{r same-as-rwf}
+max(abs(climb$par - unname(eta_sam)))
+```
+
+They agree to `r formatC(max(abs(climb$par - unname(eta_sam))), format = "e", digits = 0)`; the last digits differ only because rwf inverts $\boldsymbol\Psi$ with its own routine and uses `log1p()`. We can also check the slope formula (9.2) against a brute-force slope, measured by nudging each trait a tiny bit:
+
+```{r gradient-check}
+compute_numeric_slope <- function(f, eta, y, h = 1e-6) {
+  return(sapply(seq_along(eta), function(d) {
+    e <- replace(eta, d, eta[d] + h)
+    m <- replace(eta, d, eta[d] - h)
+    (f(e, y) - f(m, y)) / (2 * h)
+  }))
+}
+rbind(
+  formula = compute_gradient(eta = c(0.5, -0.5, 0.2), y = y_sam),
+  brute_force = compute_numeric_slope(f = compute_objective, eta = c(0.5, -0.5, 0.2), y = y_sam)
+)
+```
+
+#### Safety net 1: missing answers
+
+If a comparison is missing (`NA`), `obs` drops it, and the score is computed from the remaining comparisons. To watch this happen, we delete three of Sam's twelve answers:
+
+- **i1i2**: Sam put `r format_statement_quoted(id = "i1")` above `r format_statement_quoted(id = "i2")`.
+- **i5i6**: Sam put `r format_statement_quoted(id = "i6")` above `r format_statement_quoted(id = "i5")`.
+- **i10i12**: Sam put `r format_statement_quoted(id = "i10")` above `r format_statement_quoted(id = "i12")`.
+
+We also score a person who answered nothing at all:
+
+```{r missing}
+y_gaps <- y_sam
+y_gaps[c("i1i2", "i5i6", "i10i12")] <- NA # delete three of Sam's answers
+eta_gaps <- score_tirt_pattern(
+  pattern = y_gaps, lambda = pars$lambda, theta_diag = pars$theta_diag,
+  tau = pars$tau, Psi = pars$Psi
+)
+eta_none <- score_tirt_pattern(
+  pattern = rep(NA, 12), lambda = pars$lambda, theta_diag = pars$theta_diag,
+  tau = pars$tau, Psi = pars$Psi
+)
+```
+
+```{r missing-table}
+#| code-fold: true
+generate_table(
+  df = data.frame(
+    Trait = traits, `All 12 answers` = format_signed(x = eta_sam),
+    `The 3 answers deleted` = format_signed(x = eta_gaps), `No answers at all` = format_signed(x = eta_none),
+    check.names = FALSE
+  ),
+  caption = "Sam's scores with and without the three deleted answers", align = "lrrr"
+)
+```
+
+```{r missing-guard, include = FALSE}
+# the paragraph below explains each move by what the deleted answers said: stop the build if any of it changes
+compute_chance_sam <- function(pr) {
+  return(compute_chance_first(pr = pr, teamwork = eta_sam[["Teamwork"]], drive = eta_sam[["Drive"]], calm = eta_sam[["Calm"]]))
+}
+compute_scores_without <- function(pr, psi = pars$Psi) {
+  y <- y_sam
+  y[pr] <- NA
+  return(score_tirt_pattern(
+    pattern = y, lambda = pars$lambda, theta_diag = pars$theta_diag,
+    tau = pars$tau, Psi = psi
+  ))
+}
+via_i10i12 <- compute_scores_without(pr = "i10i12") - eta_sam # i10i12 alone, real correlations
+via_i10i12_diag <- compute_scores_without(pr = "i10i12", psi = diag(3)) -
+  score_tirt_pattern(
+    pattern = y_sam, lambda = pars$lambda, theta_diag = pars$theta_diag,
+    tau = pars$tau, Psi = diag(3)
+  ) # the same without correlations
+share_i10i12 <- via_i10i12[[2]] / (eta_gaps[[2]] - eta_sam[["Drive"]])
+stopifnot(
+  y_sam_block[c("i1i2", "i5i6", "i10i12")] == c(1, 0, 1),
+  eta_gaps[[1]] < eta_sam[["Teamwork"]], eta_gaps[[2]] > eta_sam[["Drive"]], eta_gaps[[3]] > eta_sam[["Calm"]],
+  compute_chance_sam(pr = "i10i12") < 0.25, 1 - compute_chance_sam(pr = "i5i6") > 0.75, all(eta_none == 0),
+  lambda["i10i12", "trait2"] == 0, via_i10i12[[1]] < 0, via_i10i12[[3]] > 0, share_i10i12 > 0.25, share_i10i12 < 0.42,
+  via_i10i12_diag[[2]] < via_i10i12[[2]] / 3,
+  psi_named["Drive", "Calm"] > 0, psi_named["Teamwork", "Drive"] < 0
+)
+```
+
+Every comparison is a win for one trait and a loss for another: in i10i12, for example, Teamwork won and Calm lost. Each score moves the way its deleted wins and losses say it should:
+
+- **Teamwork** won two of the deleted comparisons (i1i2 and i10i12). Without them it drops, from `r format_signed(x = eta_sam[["Teamwork"]])` to `r format_signed(x = eta_gaps[[1]])`.
+- **Drive** lost both of its deleted comparisons (i1i2 and i5i6). Without them it rises, from `r format_signed(x = eta_sam[["Drive"]])` to `r format_signed(x = eta_gaps[[2]])`. About a third of that rise comes from i10i12, a comparison Drive was not even part of: without it, Calm rises and Teamwork falls, and because Drive goes with Calm and against Teamwork ([Chapter 7](#ch7)), both pull Drive up.
+- **Calm** won one (i5i6) and lost one (i10i12), and the loss counted more. That answer was a surprise: even at Sam's scores from all twelve answers, formula (5.6) gives only a `r format_percent(p = compute_chance_sam(pr = "i10i12"))` chance of putting "I share the credit with my team" above "I take setbacks calmly", and surprising answers push hardest ([Chapter 9](#ch9)). The win was expected (a `r format_percent(p = 1 - compute_chance_sam(pr = "i5i6"))` chance by the same formula) and had pushed little. So Calm rises, from `r format_signed(x = eta_sam[["Calm"]])` to `r format_signed(x = eta_gaps[[3]])`.
+
+So deleting answers does not simply pull every score toward 0; each score moves according to what the deleted answers said. With no answers at all there is nothing but the prior, whose top is the average person: all zeros. That is the right answer, not a bug.
+
+#### Safety net 2: probabilities that are exactly 0 or 1
+
+$\log 0 = -\infty$ would break the arithmetic, so the code keeps every probability between $10^{-15}$ and $1 - 10^{-15}$. The clip only acts when $|z_r| > `r format_number(x = -qnorm(1e-15))`$, i.e. when the trial scores are absurdly far from anything realistic; at every sensible score it changes nothing. The code also uses `log1p(-p)` for $\log(1-p)$, which stays accurate when $p$ is tiny.
+
+#### Safety net 3: the matrix inverse
+
+The prior needs $\boldsymbol\Psi^{-1}$. rwf computes it with its own small function, `compute_solve()`, which does **Gauss–Jordan elimination**, the method taught in school for solving equations: write $\boldsymbol\Psi$ next to the identity matrix and apply row operations until the left side becomes the identity; the right side is then the inverse. At every step it swaps in the row with the largest available pivot ("partial pivoting"), which keeps rounding errors small. The result is the same as R's `solve()`:
+
+```{r compute-solve}
+max(abs(compute_solve(a = pars$Psi) - solve(pars$Psi)))
+```
+
+::: {.callout-warning title="Warning"}
+$\boldsymbol\Psi$ must be **positive definite**: a genuine covariance matrix, with no trait an exact combination of others. If it is singular, `compute_solve()` stops with "matrix is singular". If it is *almost* singular, $\boldsymbol\Psi^{-1}$ has huge entries, the prior pulls very hard in some directions, and the scores become unstable.
+:::
+
+### Chapter 11 · Where the ingredients come from: `extract_tirt_params()` {#ch11}
+
+::: {.in-this-chapter}
+In this chapter
+
+- The five ingredients, and where lavaan keeps them
+- Why everything is matched by name
+- What the extraction leaves behind
+:::
+
+`score_tirt_pattern()` does not know about lavaan. It needs five plain R objects, and `extract_tirt_params()` gets them from a fitted model:
+
+```{r show-extract}
+cat(deparse(extract_tirt_params), sep = "\n") # the code, without the memory address R prints after it
+```
+
+| Ingredient | Symbol | Where lavaan keeps it | Size here |
+|:---|:---|:---|:---|
+| `lambda` | $\boldsymbol\Lambda$ | `lavInspect(fit, "est")$lambda` | `r nrow(lambda)` comparisons × `r ncol(lambda)` traits |
+| `theta_diag` | $\theta_r$ | the diagonal of `$theta` | `r length(pars$theta_diag)` numbers |
+| `tau` | $\tau_r$ | `$tau`, rows named like `i1i2|t1` | `r length(pars$tau)` numbers |
+| `nu` | $\nu_r$ | `$nu`, zero here | `r length(pars$nu)` numbers |
+| `Psi` | $\boldsymbol\Psi$ | `$psi` | `r nrow(pars$Psi)` × `r ncol(pars$Psi)` |
+
+Everything is lined up **by name** with the rows of $\boldsymbol\Lambda$. lavaan names a threshold `i1i2|t1` ("the first threshold of i1i2"); the function cuts off everything from the `|` so that it becomes `i1i2` and can be matched.
+
+#### Reading the ingredients
+
+The scorer uses one noise variance per comparison, $\theta_r$. lavaan keeps them on the diagonal of $\boldsymbol\Theta$, a 12 × 12 table of the comparisons' noise variances (on the diagonal) and covariances (off it). Those twelve numbers are not free: the noise variance of a comparison is the sum of the noise variances of its two statements, $\theta_r = \psi_i^2 + \psi_k^2$ (formula 5.5). The cells off the diagonal say how the noises of two comparisons that share a statement go together: each holds $\pm\psi^2$ of the shared statement. Those cells are also where each statement's noise variance $\psi^2$ can be read back from, which is how the table in [Chapter 4](#ch4) was filled. The table adds them up for all twelve comparisons:
+
+```{r theta-check}
+#| code-fold: true
+generate_table(
+  df = data.frame(
+    Comparison = pairs$pair, `First vs second statement` = pair_tags,
+    `ψ² of first` = format_number(x = psi2[pairs$first]), `ψ² of second` = format_number(x = psi2[pairs$second]),
+    `Sum of the two` = format_number(x = psi2[pairs$first] + psi2[pairs$second]),
+    `θ stored by lavaan` = format_number(x = pars$theta_diag[pairs$pair]), check.names = FALSE
+  ),
+  caption = "The noise variance of a comparison is the sum of the noise variances of its two statements", align = "llrrrr"
+)
+```
+
+```{r theta-check-guard, include = FALSE}
+# the paragraph below says the sums match exactly and the 1.00s are the first statements: stop the build if not
+stopifnot(
+  max(abs(psi2[pairs$first] + psi2[pairs$second] - pars$theta_diag[pairs$pair])) < 1e-8,
+  abs(psi2[statements$id[!duplicated(statements$block)]] - 1) < 1e-8,
+  abs(psi2[statements$id[duplicated(statements$block)]] - 1) > 0.005
+)
+```
+
+The last two columns agree in every row, so the `theta_diag` that `extract_tirt_params()` hands to the scorer is exactly formula (5.5). The 1.00s belong to the first statement of each block (i1, i4, i7 and i10), whose noise variance is fixed at 1 to set the scale ([Chapter 4](#ch4)).
+
+::: {.callout-warning title="Warning"}
+The extraction keeps only what the scorer uses, and the scorer quietly assumes three things that are true for thurstonianIRT's lavaan fits but not for every model:
+
+- **Only the diagonal of $\boldsymbol\Theta$ is used.** The correlations between comparisons that share a statement are dropped; this is the local-independence shortcut of Chapter 6.
+- **The trait means are zero.** lavaan's $\alpha$ is not extracted, and the prior is always centered at $\mathbf 0$. Here $\alpha$ is zero; for a model with non-zero trait means the scores would be off.
+- **There is one group.** A multi-group fit stores a list of matrices per group, which this function does not handle.
+:::
+
+::: {.callout-tip title="Tip"}
+Check the fit before you score. A model with impossible estimates (negative variances, correlations above 1) gives meaningless scores without any error message. rwf's `check_heywood(fit$fit)` screens for these problems.
+:::
+
+### Chapter 12 · Scoring everybody: `score_tirt()` {#ch12}
+
+::: {.in-this-chapter}
+In this chapter
+
+- Scoring a whole data set in one call
+- The name-matching that protects you, and when it can't
+:::
+
+`score_tirt()` takes a matrix with one row per person and one column per comparison, lines the columns up with the rows of $\boldsymbol\Lambda$, and calls `score_tirt_pattern()` for every row:
+
+```{r show-score-tirt}
+cat(deparse(score_tirt), sep = "\n") # the code, without the memory address R prints after it
+```
+
+```{r score-all}
+y_all <- as.matrix(triplets) # block order; score_tirt() reorders by name
+t_rwf <- system.time(
+  scores_all <- score_tirt(
+    patterns = y_all,
+    lambda = pars$lambda, theta_diag = pars$theta_diag,
+    tau = pars$tau, Psi = pars$Psi
+  )
+)[["elapsed"]]
+head(round(scores_all, 3))
+```
+
+All `r n_resp` respondents were scored in `r format_number(x = t_rwf)` seconds.
+
+#### Matching by name saves you…
+
+Because the data columns have names, their order doesn't matter. Shuffle them, and the scores are identical:
+
+```{r shuffle}
+set.seed(1)
+scores_shuffled <- score_tirt(
+  patterns = y_all[, sample(ncol(y_all))], lambda = pars$lambda, theta_diag = pars$theta_diag,
+  tau = pars$tau, Psi = pars$Psi
+)
+identical(scores_all, scores_shuffled)
+```
+
+A missing column is caught with a clear error:
+
+```{r missing-column}
+tryCatch(
+  score_tirt(
+    patterns = y_all[, -1], lambda = pars$lambda, theta_diag = pars$theta_diag,
+    tau = pars$tau, Psi = pars$Psi
+  ),
+  error = function(e) conditionMessage(e)
+)
+```
+
+#### …unless there are no names
+
+Remove the names, and `score_tirt()` can only assume the columns are already in the model's order. It warns you, and then gives wrong scores, because our data are in block order and the model is not:
+
+```{r unnamed}
+msg <- NULL
+scores_unnamed <- withCallingHandlers(
+  score_tirt(
+    patterns = unname(y_all), lambda = pars$lambda, theta_diag = pars$theta_diag,
+    tau = pars$tau, Psi = pars$Psi
+  ),
+  warning = function(w) {
+    msg <<- conditionMessage(w)
+    invokeRestart("muffleWarning")
+  }
+)
+msg
+max(abs(scores_unnamed - scores_all))
+```
+
+::: {.callout-warning title="Warning"}
+Never ignore that warning. And remember that `score_tirt_pattern()`, the one-person function, **never** checks names: it assumes the answers are already in the order of the rows of `lambda`. Feed it `pattern[rownames(pars$lambda)]`.
+:::
+
+## Part V · Trust, but verify
+
+### Chapter 13 · Does it agree with lavaan and thurstonianIRT? {#ch13}
+
+::: {.in-this-chapter}
+In this chapter
+
+- thurstonianIRT hands the scoring to lavaan
+- rwf matches lavaan exactly, if lavaan uses the same shortcut
+- What lavaan does by default with triplets, and why it differs
+:::
+
+#### thurstonianIRT asks lavaan
+
+For a model fitted with lavaan, thurstonianIRT's `predict()` does no scoring of its own. It is a thin wrapper around `lavaan::lavPredict()`:
+
+```{r show-predict-lavaan}
+cat(deparse(thurstonianIRT:::predict_lavaan), sep = "\n") # the code, without the memory address R prints after it
+```
+
+and `lavPredict()` uses `method = "EBM"` by default (the same MAP estimate as rwf's) for models like this one. Its EBM code is in `lavaan:::lav_predict_eta_ebm_ml()`. It minimizes
+
+$$
+\tfrac12\,(\boldsymbol\eta - \boldsymbol\alpha)^\top\boldsymbol\Psi^{-1}(\boldsymbol\eta - \boldsymbol\alpha) \;-\; \sum_r \log P(y_r \mid \boldsymbol\eta),
+$$
+
+which, with $\boldsymbol\alpha = \mathbf 0$, is our $F(\boldsymbol\eta)$, formula (9.1). The differences are in the climbing: lavaan also starts at $\mathbf 0$ and uses BFGS, but it measures slopes by nudging instead of with formula (9.2), and it stops earlier (`reltol = 1e-8`). `score_tirt_pattern()` is, in effect, a stripped-down copy of this one lavaan function, specialized to TIRT models.
+
+#### Same shortcut, same answers
+
+The lavaan version used here (`r as.character(packageVersion("lavaan"))`) has an argument `local_independence`. With `local_independence = TRUE`, lavaan makes the same shortcut as rwf (Chapter 6):
+
+```{r lavaan-li}
+t_li <- system.time(lav_li <- lavPredict(object = fit$fit, local_independence = TRUE))[["elapsed"]]
+max(abs(scores_all - lav_li[, colnames(scores_all)]))
+```
+
+```{r slope-at-solutions, include = FALSE}
+y_lav <- y_all[, pair_order]
+compute_slope_size <- function(eta_rows) {
+  return(sapply(seq_len(nrow(eta_rows)), function(i) sqrt(sum(compute_gradient(eta = as.numeric(eta_rows[i, ]), y = y_lav[i, ])^2))))
+}
+slope_rwf <- median(compute_slope_size(eta_rows = scores_all))
+slope_lav <- median(compute_slope_size(eta_rows = lav_li[, colnames(scores_all)]))
+```
+
+Across all `r n_resp` respondents, the largest difference is `r format_number(x = max(abs(scores_all - lav_li[, colnames(scores_all)])), d = 4)`. Which of the two is closer to the true top? At the top the slope is zero, so we measure the slope (formula 9.2) at both answers. The median slope is `r formatC(slope_rwf, format = "e", digits = 1)` at rwf's scores and `r formatC(slope_lav, format = "e", digits = 1)` at lavaan's. rwf stops closer to the top, thanks to its exact slope formula and stricter stopping rule. The tiny differences are lavaan stopping a little early.
+
+#### lavaan's default does something else
+
+Without `local_independence = TRUE`, lavaan tries to do better than the shortcut. It looks for groups of comparisons whose noises are correlated (here, the three comparisons of each triplet) and scores each group *jointly*, with a multivariate normal probability instead of a product.
+
+```{r lavaan-default}
+lav_warning <- NULL
+t_def <- system.time(lav_def <- withCallingHandlers(lavPredict(object = fit$fit),
+  warning = function(w) {
+    lav_warning <<- conditionMessage(w)
+    invokeRestart("muffleWarning")
+  }
+))[["elapsed"]]
+cat(strwrap(gsub("\\s+", " ", lav_warning), width = 90), sep = "\n")
+```
+
+The warning is the clue. For a triplet, the three comparison noises are $\varepsilon_1-\varepsilon_2$, $\varepsilon_1-\varepsilon_3$ and $\varepsilon_2-\varepsilon_3$, and the middle one is the sum of the other two. Three noises built from only two independent pieces cannot have a positive definite covariance matrix; in exact arithmetic its smallest eigenvalue is 0. (The eigenvalues of a covariance matrix say how much the noises spread in different directions. Here one direction has no spread at all, because the middle noise minus the other two is always exactly 0, and a matrix with a zero eigenvalue is not positive definite.) lavaan checks each group with a **Cholesky decomposition**, a test that fails for such matrices when they are exact, and falls back to the shortcut for the groups that fail. But a computer keeps only about 16 significant digits of every number, so the matrix it tests differs from the exact one in the last digits, and those last digits decide the test. Here is what happens to the four triplets of our questionnaire:
+
+```{r block-check}
+#| code-fold: true
+blk <- do.call(rbind, lapply(1:4, function(b) {
+  it <- statements$id[statements$block == b]
+  pr <- c(paste0(it[1], it[2]), paste0(it[1], it[3]), paste0(it[2], it[3]))
+  tk <- theta_full[pr, pr]
+  data.frame(
+    block = b, statements = paste(sapply(it, function(i) paste0(i, format_tag(trait = statements[i, "trait"], key = statements[i, "key"]))), collapse = " "),
+    ev = min(eigen(tk, symmetric = TRUE, only.values = TRUE)$values),
+    ok = !inherits(try(chol(tk), silent = TRUE), "try-error")
+  )
+}))
+generate_table(
+  df = data.frame(
+    Block = blk$block, Statements = blk$statements,
+    `Smallest eigenvalue (exactly 0 in theory)` = sub("^-", "−", format_scientific(x = blk$ev)),
+    `Passes lavaan's Cholesky test?` = ifelse(blk$ok, "yes, so scored jointly", "no, so scored with the shortcut"),
+    check.names = FALSE
+  ),
+  caption = "How lavaan's default treats each triplet in this model", align = "clrl"
+)
+```
+
+```{r default-diffs, include = FALSE}
+d_def <- abs(scores_all - lav_def[, colnames(scores_all)])
+n_def <- sum(apply(d_def, 1, max) > 0.05)
+# the paragraph below reads the table: one block passes, the eigenvalues have both signs, a positive one can still fail
+format_blocks <- function(b) {
+  return(paste(if (length(b) > 1) "blocks" else "block", knitr::combine_words(b, oxford_comma = FALSE)))
+}
+stopifnot(sum(blk$ok) == 1, any(blk$ev > 0), any(blk$ev < 0), any(blk$ev > 0 & !blk$ok))
+```
+
+In plain words: lavaan's default treats `r format_blocks(b = blk$block[blk$ok])` differently from the other three blocks, by chance. In theory all four eigenvalues are 0 and all four tests fail. In the computer the eigenvalues are tiny numbers of either sign; `r format_blocks(b = blk$block[blk$ok])` passes and `r format_blocks(b = blk$block[!blk$ok])` fail. Even a slightly positive eigenvalue is no guarantee (`r format_blocks(b = blk$block[blk$ev > 0 & !blk$ok])`): at this size the eigenvalue calculation and the Cholesky test each make rounding errors of their own, and the two need not agree. Nothing about `r format_blocks(b = blk$block[blk$ok])` is special: its last digits happened to fall the right way, and another model, or another computer, could pass a different block.
+
+So lavaan's default scores some blocks jointly and others with the shortcut, by accident. Against rwf, the largest difference is `r format_number(x = max(d_def))`, and `r n_def` of the `r n_resp` respondents differ by more than 0.05 on at least one trait. The default is also much slower: timed while this page was built, it took `r format_number(x = t_def, d = 1)` seconds against `r format_number(x = t_li, d = 1)` for `local_independence = TRUE` and `r format_number(x = t_rwf, d = 1)` for rwf.
+
+```{r agreement-plot, fig.height = 5.6}
+#| code-fold: true
+cmp_df <- rbind(
+  data.frame(
+    panel = "lavaan with\nlocal_independence = TRUE", trait = rep(traits, each = n_resp),
+    lav = as.numeric(lav_li[, names(traits)]), rwf = as.numeric(scores_all[, names(traits)])
+  ),
+  data.frame(
+    panel = "lavaan default\n(local_independence = FALSE)", trait = rep(traits, each = n_resp),
+    lav = as.numeric(lav_def[, names(traits)]), rwf = as.numeric(scores_all[, names(traits)])
+  )
+)
+cmp_df$panel <- factor(cmp_df$panel, levels = unique(cmp_df$panel))
+cmp_df$trait <- factor(cmp_df$trait, levels = traits)
+ggplot(cmp_df, aes(lav, rwf, fill = trait)) +
+  geom_abline(slope = 1, intercept = 0, color = axis_col, linewidth = 0.5) +
+  geom_point(shape = 21, color = "white", stroke = 0.4, size = 2.1, alpha = 0.9) +
+  facet_wrap(~panel) +
+  scale_fill_manual(values = trait_cols) +
+  coord_equal() +
+  labs(
+    title = sprintf("rwf scores against lavaan scores for the %d respondents", n_resp),
+    subtitle = "Points on the gray line agree exactly",
+    x = "lavaan score", y = "rwf score"
+  )
+```
+
+::: {.callout-note title="Remember"}
+To compare rwf with lavaan or thurstonianIRT, ask them to make the same shortcut: `lavPredict(object = fit$fit, local_independence = TRUE)` or `predict(object = fit, local_independence = TRUE)`. Then they agree to about 0.0003. The default `predict()` gives different numbers for triplet designs, and which blocks it scores jointly depends on rounding.
+:::
+
+::: {.callout-note collapse="true" title="Technical details"}
+Scoring each triplet jointly is, in principle, more faithful to the model: the product of three marginal probabilities treats two independent pieces of noise as if they were three. But for triplets the joint covariance matrix is singular by construction, so a robust joint version has to work with the two independent differences per block, not with the three comparisons. lavaan's default does neither consistently, which is why its output for triplets is hard to reproduce.
+:::
+
+### Chapter 14 · How sure are we? Standard errors {#ch14}
+
+::: {.in-this-chapter}
+In this chapter
+
+- Reading uncertainty from the shape of the hilltop
+- A small function that adds standard errors
+:::
+
+#### A sharp peak or a gentle dome?
+
+The top of the hill tells us the most plausible scores. The *shape* of the top tells us how sure we can be. A sharp peak means that only scores very close to the top are plausible; a gentle dome means that a wide range is almost as plausible. The curvature of the valley at its lowest point is measured by the **Hessian**, the matrix of second derivatives:
+
+$$
+\mathbf H = \nabla^2 F(\hat{\boldsymbol\eta})
+= \boldsymbol\Lambda^{\top}\,\mathbf C\,\boldsymbol\Lambda \;+\; \boldsymbol\Psi^{-1},
+\qquad
+\mathbf C = \operatorname{diag}\!\Big(\frac{c_r}{\theta_r}\Big),
+\tag{14.1}
+$$
+
+where $c_r > 0$ is how sharply comparison $r$ bends the valley (its formula is in [Appendix B.3](#appendix-b)). Near the top, the posterior hill looks like a multivariate normal bell with covariance $\mathbf H^{-1}$, so the **standard error** of each score is
+
+$$
+\operatorname{SE}(\hat\eta_d) = \sqrt{\big(\mathbf H^{-1}\big)_{dd}} .
+\tag{14.2}
+$$
+
+*In words:* a sharply curved valley floor means small standard errors. Every answered comparison adds curvature, and so does the prior; more comparisons, sharper peak.
+
+`score_tirt_pattern()` does not return standard errors, but formula (14.1) is short:
+
+```{r se-helper}
+compute_tirt_hessian <- function(eta, y, lambda, theta_diag, tau, psi, nu = NULL) {
+  if (is.null(nu)) nu <- rep(0, nrow(lambda))
+  obs <- !is.na(y)
+  lambda_obs <- lambda[obs, , drop = FALSE]
+  y <- y[obs]
+  s <- sqrt(theta_diag[obs])
+  z <- (as.numeric(lambda_obs %*% eta) - (tau[obs] - nu[obs])) / s
+  p <- pnorm(z)
+  f <- dnorm(z)
+  c_r <- y * f * (z * p + f) / p^2 + (1 - y) * f * (f - z * (1 - p)) / (1 - p)^2 # Appendix B.3
+  return(crossprod(lambda_obs * (c_r / s^2), lambda_obs) + solve(psi)) # formula (14.1)
+}
+compute_tirt_se <- function(eta, ...) {
+  return(sqrt(diag(solve(compute_tirt_hessian(eta = eta, ...))))) # formula (14.2)
+}
+
+se_sam <- compute_tirt_se(
+  eta = unname(eta_sam),
+  y = y_sam, lambda = pars$lambda, theta_diag = pars$theta_diag,
+  tau = pars$tau, psi = pars$Psi
+)
+```
+
+lavaan can compute the same standard errors, and with the same shortcut they agree:
+
+```{r se-compare}
+#| code-fold: true
+se_lav <- attr(lavPredict(object = fit$fit, se = "standard", local_independence = TRUE), "se")[[1]][1, ]
+se_num <- sqrt(diag(solve(optimHess(par = unname(eta_sam), fn = compute_objective, gr = compute_gradient, y = y_sam))))
+generate_table(
+  df = data.frame(
+    Trait = traits, `Sam's score` = format_signed(x = eta_sam),
+    `SE, formula (14.1)` = format_number(x = se_sam, d = 3), `SE, lavaan` = format_number(x = se_lav[names(traits)], d = 3),
+    `SE, brute-force curvature` = format_number(x = se_num, d = 3),
+    `Rough 95% range` = sprintf("%s to %s", format_signed(x = eta_sam - 1.96 * se_sam), format_signed(x = eta_sam + 1.96 * se_sam)),
+    check.names = FALSE
+  ),
+  caption = "Sam's scores with standard errors, computed three ways", align = "lrrrrl"
+)
+```
+
+Sam's Drive is below average, but the rough 95% range runs from `r format_signed(x = eta_sam[["Drive"]] - 1.96 * se_sam[2])` to `r format_signed(x = eta_sam[["Drive"]] + 1.96 * se_sam[2])`. With only twelve comparisons, scores are rough. Longer questionnaires narrow the range.
+
+::: {.callout-warning title="Warning"}
+These standard errors inherit the local-independence shortcut. Because the shortcut counts some of each triplet's information twice, they are, if anything, a little too small. [Chapter 15](#ch15) checks how much.
+:::
+
+### Chapter 15 · Does it find the truth? A simulation {#ch15}
+
+::: {.in-this-chapter}
+In this chapter
+
+- Inventing people whose true traits we know
+- How close the scores get, and the pull toward average
+- Do the error bars contain the truth as often as they should?
+:::
+
+With real people we never know the true trait levels, so we can never check a score. With invented people we can. We create 2,000 pretend respondents with known trait levels drawn from the prior, let each of them answer the questionnaire exactly as the fitted model says people answer (formula 4.1, with fresh random noise for every statement), and then score them as if we knew nothing.
+
+```{r simulate}
+set.seed(2026)
+n_sim <- 2000
+eta_true <- matrix(rnorm(n_sim * 3), n_sim) %*% chol(pars$Psi) # true traits, drawn from the prior
+colnames(eta_true) <- colnames(lambda)
+eps <- sapply(statements$id, function(i) rnorm(n_sim, sd = sqrt(psi2[[i]]))) # noise of every statement
+first <- sub("^(i[0-9]+)i[0-9]+$", "\\1", pair_order)
+second <- sub("^i[0-9]+(i[0-9]+)$", "\\1", pair_order)
+y_star <- eta_true %*% t(lambda) - matrix(pars$tau, n_sim, length(pars$tau), byrow = TRUE) + (eps[, first] - eps[, second])
+y_sim <- (y_star > 0) * 1
+colnames(y_sim) <- pair_order
+scores_sim <- score_tirt(
+  patterns = y_sim, lambda = pars$lambda, theta_diag = pars$theta_diag,
+  tau = pars$tau, Psi = pars$Psi
+)
+se_sim <- t(sapply(seq_len(n_sim), function(i) {
+  compute_tirt_se(
+    eta = scores_sim[i, ],
+    y = y_sim[i, ], lambda = pars$lambda,
+    theta_diag = pars$theta_diag, tau = pars$tau, psi = pars$Psi
+  )
+}))
+```
+
+The table compares the 2,000 scores with the true trait levels, one row per trait. Its columns answer three questions:
+
+- **Are people put in the right order?** Look at *Correlation with the truth*: 1 would be perfect, 0 useless.
+- **Are the scores pulled toward average?** Look at the *Slope* (how much the estimate rises, on average, when the true trait rises by 1) and the two *SD* columns. Without any pull the slope would be 1 and the estimates would spread at least as much as the true traits; smaller numbers mean the scores are squeezed toward 0.
+- **Are the error bars honest?** *Typical error (RMSE)* is the typical distance between the scores and the truth; *Average SE* is how far the scorer thinks they are ([Chapter 14](#ch14)). The two should be about the same, and the truth should fall inside ±1.96 SE about 95% of the time (last column).
+
+```{r sim-table}
+#| code-fold: true
+sim_stats <- data.frame(
+  Trait = traits,
+  `Correlation with the truth` = format_number(x = diag(cor(eta_true, scores_sim))),
+  `Slope (estimate on truth)` = format_number(x = sapply(1:3, function(d) coef(lm(scores_sim[, d] ~ eta_true[, d]))[[2]])),
+  `SD of true traits` = format_number(x = apply(eta_true, 2, sd)),
+  `SD of estimates` = format_number(x = apply(scores_sim, 2, sd)),
+  `Typical error (RMSE)` = format_number(x = sqrt(colMeans((scores_sim - eta_true)^2))),
+  `Average SE` = format_number(x = colMeans(se_sim)),
+  `Truth inside ±1.96 SE` = sprintf("%s%%", format_number(x = 100 * colMeans(abs(scores_sim - eta_true) <= 1.96 * se_sim), d = 1)),
+  check.names = FALSE
+)
+generate_table(df = sim_stats, caption = "How well 2,000 simulated respondents are recovered", align = "lrrrrrrr")
+```
+
+```{r sim-plot, fig.height = 4.3}
+#| code-fold: true
+sim_df <- data.frame(
+  trait = factor(rep(traits, each = n_sim), levels = traits),
+  truth = as.numeric(eta_true), est = as.numeric(scores_sim)
+)
+ann <- data.frame(
+  trait = factor(traits, levels = traits), x = -3.3, y = 2.9,
+  l = sprintf("r = %s, slope = %s", sim_stats[[2]], sim_stats[[3]])
+)
+ggplot(sim_df, aes(truth, est)) +
+  geom_abline(slope = 1, intercept = 0, color = axis_col, linewidth = 0.6) +
+  geom_point(aes(color = trait), alpha = 0.22, size = 0.9, show.legend = FALSE) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, color = ink, linewidth = 0.8) +
+  geom_text(data = ann, aes(x, y, label = l), hjust = 0, size = 3.6, color = ink) +
+  facet_wrap(~trait) +
+  scale_color_manual(values = trait_cols) +
+  coord_equal(xlim = c(-3.5, 3.5), ylim = c(-3.5, 3.5)) +
+  labs(
+    title = "Estimated against true trait levels",
+    subtitle = "Gray line: perfect recovery. Black line: what the scorer actually does.",
+    x = "true trait level", y = "estimated score",
+    caption = "Simulated respondents (2,000) answering according to the fitted model"
+  )
+```
+
+Three lessons:
+
+1. **The scores track the truth, but loosely.** Correlations near `r format_number(x = mean(diag(cor(eta_true, scores_sim))))` are what twelve comparisons can deliver. More blocks would do better.
+2. **The scores are shrunk toward average.** The black lines are flatter than the gray ones (slopes around `r format_number(x = mean(sapply(1:3, function(d) coef(lm(scores_sim[, d] ~ eta_true[, d]))[[2]])))`), and the estimates spread less than the true traits (standard deviation about `r format_number(x = mean(apply(scores_sim, 2, sd)))` instead of 1). This is the prior at work (Chapter 7): high scorers are estimated noticeably lower and low scorers noticeably higher; someone truly 2 standard deviations above average gets a score of about `r format_number(x = mean(sapply(1:3, function(d) sum(coef(lm(scores_sim[, d] ~ eta_true[, d])) * c(1, 2)))), d = 1)` on average. That is the price of never getting absurd scores.
+3. **The error bars are slightly too narrow.** A ±1.96 SE band should contain the truth 95% of the time; here it does about `r format_number(x = 100 * mean(abs(scores_sim - eta_true) <= 1.96 * se_sim), d = 1)`% of the time. Two things contribute: the local-independence shortcut counts some information twice (Chapter 6), and the hill is not exactly bell-shaped.
+
+::: {.callout-note collapse="true" title="Technical details"}
+The simulated answers come from the fitted model itself, including its free thresholds. Because the three thresholds of a triplet need not add up exactly ([Chapter 5](#ch5)), the model can, very rarely, produce a circular pattern; in this simulation it happens for `r sum(sapply(split(statements$id, statements$block), function(it) { m <- y_sim[, c(paste0(it[1], it[2]), paste0(it[1], it[3]), paste0(it[2], it[3]))]; sum((m[, 1] == 1 & m[, 2] == 0 & m[, 3] == 1) | (m[, 1] == 0 & m[, 2] == 1 & m[, 3] == 0)) }))` of the `r format(4 * n_sim, big.mark = ",")` simulated triplets. The scorer handles them like any other pattern.
+:::
+
+### Chapter 16 · Reading the scores {#ch16}
+
+::: {.in-this-chapter}
+In this chapter
+
+- What a score of 0, 1 or −1.2 means
+- What scores can and can't be used for
+:::
+
+**The scale.** A score is a position on the trait scale of the model: 0 is the average person in the population the model was fitted on, and the traits have a standard deviation of 1 there. A Drive of −1.2 means "about 1.2 standard deviations below that population's average".
+
+**Estimates spread less than people do.** Because of shrinkage, the `r n_resp` scores in our data have standard deviations of `r paste(format_number(x = apply(scores_all, 2, sd)), collapse = ", ")` (Teamwork, Drive, Calm), not 1. Don't read that as "these people are unusually similar". It's the scorer being careful.
+
+**Scores are estimates.** Sam's ±`r format_number(x = mean(se_sam), d = 2)` standard errors (Chapter 14) are typical for this short questionnaire. Two people whose scores differ by 0.3 cannot be told apart. Differences of a whole standard deviation start to mean something.
+
+**Scores belong to a model.** The same answers scored with another fitted model, or another version of the same model, give different numbers. Keep the fitted parameters together with the scores.
+
+**Reports usually rescale.** Percentiles, stens or a 1–100 scale are transformations applied *after* `score_tirt_pattern()`. They change how the numbers look, not what they mean.
+
+::: {.callout-note title="Remember"}
+A TIRT score answers "where on this trait is the person most plausibly located, given their answers and what we know about people?" It does not answer "where exactly is this person?" No questionnaire answers that.
+:::
+
+## Part VI · Two lists of ten
+
+### Chapter 17 · Ten things to remember {#ch17}
+
+1. **A ranking is a set of comparisons.** A block of $n$ statements gives $n(n-1)/2$ yes/no answers; $y_r = 1$ means the *first* statement of the pair won.
+2. **Every comparison has a probit probability:** $p_r = \Phi(z_r)$ with $z_r = (\boldsymbol\Lambda_r\boldsymbol\eta - \tau_r + \nu_r)/\sqrt{\theta_r}$.
+3. **Loadings set direction and strength, thresholds set the head start, noise flattens.** Negatively keyed statements have negative loadings, and they matter: a pair of positive statements sees which of two traits is higher (a difference), a pair with a negative statement sees how high both are together (a sum), and a questionnaire needs both.
+4. **The likelihood multiplies the chances** of the answers given, assuming local independence, a shortcut for triplets.
+5. **The prior $N(\mathbf 0, \boldsymbol\Psi)$ is population knowledge.** It keeps scores finite and lets correlated traits inform each other.
+6. **The score is the top of the posterior hill:** the MAP estimate, which lavaan calls EBM.
+7. **The hill has exactly one top,** and BFGS reaches it in about ten steps from the average person.
+8. **At the top, the push of the answers equals the pull of the prior.**
+9. **Missing comparisons are simply left out;** no answers at all gives the average person.
+10. **rwf equals lavaan when lavaan makes the same shortcut** (`local_independence = TRUE`), to about 0.0003.
+
+### Chapter 18 · Ten ways to get it wrong {#ch18}
+
+1. **Answers in the wrong order.** `score_tirt_pattern()` trusts the order of `pattern`; use `pattern[rownames(pars$lambda)]`, or `score_tirt()` with named columns.
+2. **Coding 1 the wrong way round.** 1 must mean "the first statement of the pair was preferred". Flipping it turns every score upside down.
+3. **Feeding places instead of comparisons.** The function wants 0/1 comparisons, not the places 1, 2, 3; convert with `rank_to_binary(..., reverse = FALSE)` first (Chapter 3).
+4. **Mixing ingredients from different fits.** $\boldsymbol\Lambda$, $\tau$, $\theta$ and $\boldsymbol\Psi$ must all come from the same model.
+5. **A bad $\boldsymbol\Psi$.** A singular one stops the function; a nearly singular one gives unstable scores (Chapter 10).
+6. **Expecting the default `predict()` to match.** For triplet designs, compare with `predict(object = fit, local_independence = TRUE)` (Chapter 13).
+7. **Treating scores as exact.** Use standard errors (Chapter 14) before calling two people different.
+8. **Forgetting shrinkage.** Extreme groups look less extreme than they are (Chapter 15).
+9. **Scoring a broken fit.** Run `check_heywood()` first (Chapter 11).
+10. **Assuming convergence is checked.** The function does not return `optim()`'s convergence code. For ordinary data the climb converges in a handful of steps. If you change `control`, or use very unusual parameters, check it yourself by running `optim()` as in Chapter 9.
+
+## Appendices
+
+### Appendix A · Every formula on one page {#appendix-a}
+
+**Data.** Statement $i$ measures trait $d(i)$. For a pair $(i,k)$ in the same block, $y_{ik} = 1$ if $i$ was ranked above $k$, else 0.
+
+**Utilities.** $t_i = \mu_i + \lambda_i\eta_{d(i)} + \varepsilon_i$, $\;\varepsilon_i \sim N(0, \psi_i^2)$; $\;y_{ik} = 1 \iff t_i > t_k$.
+
+**One comparison.**
+$$
+\begin{gathered}
+p_r(\boldsymbol\eta) = \Phi(z_r),\qquad z_r = \frac{\boldsymbol\Lambda_r\boldsymbol\eta - (\tau_r - \nu_r)}{\sqrt{\theta_r}},\\[6pt]
+\boldsymbol\Lambda_r = (\ldots, +\lambda_i, \ldots, -\lambda_k, \ldots),\quad \tau_r = \mu_k - \mu_i,\quad \theta_r = \psi_i^2 + \psi_k^2 .
+\end{gathered}
+$$
+
+**Log-likelihood** (local independence).
+$$
+\ell(\boldsymbol\eta) = \sum_r \big[ y_r\log p_r(\boldsymbol\eta) + (1-y_r)\log(1-p_r(\boldsymbol\eta)) \big].
+$$
+
+**Log-prior.** $\log\pi(\boldsymbol\eta) = -\tfrac12\boldsymbol\eta^\top\boldsymbol\Psi^{-1}\boldsymbol\eta + \text{const}$.
+
+**Objective (minimized).** $F(\boldsymbol\eta) = -\ell(\boldsymbol\eta) + \tfrac12\boldsymbol\eta^\top\boldsymbol\Psi^{-1}\boldsymbol\eta$, $\qquad\hat{\boldsymbol\eta} = \arg\min F$.
+
+**Gradient.**
+$$
+\nabla F(\boldsymbol\eta) = -\big(\boldsymbol\Lambda^\top\mathbf w - \boldsymbol\Psi^{-1}\boldsymbol\eta\big),\qquad
+w_r = \frac{(y_r - p_r)\,\phi(z_r)}{p_r(1-p_r)\sqrt{\theta_r}} .
+$$
+
+**Hessian and standard errors.**
+$$
+\begin{gathered}
+\mathbf H = \boldsymbol\Lambda^\top\operatorname{diag}\!\Big(\frac{c_r}{\theta_r}\Big)\boldsymbol\Lambda + \boldsymbol\Psi^{-1},\qquad
+\operatorname{SE}(\hat\eta_d) = \sqrt{(\mathbf H^{-1})_{dd}},\\[6pt]
+c_r = y_r\frac{\phi(z_r)\big(z_r\Phi(z_r) + \phi(z_r)\big)}{\Phi(z_r)^2} + (1-y_r)\frac{\phi(z_r)\big(\phi(z_r) - z_r(1-\Phi(z_r))\big)}{\big(1-\Phi(z_r)\big)^2} .
+\end{gathered}
+$$
+
+**Climbing.** BFGS from $\boldsymbol\eta^{(0)} = \mathbf 0$, `reltol = 1e-10`, `maxit = 500`.
+
+### Appendix B · The derivations {#appendix-b}
+
+**B.1 The probability of a comparison.** With $t_i = \mu_i + \lambda_i\eta_{d(i)} + \varepsilon_i$ and independent $\varepsilon_i \sim N(0,\psi_i^2)$,
+$$
+P(t_i > t_k \mid \boldsymbol\eta) = P\big(\varepsilon_k - \varepsilon_i < \mu_i - \mu_k + \lambda_i\eta_{d(i)} - \lambda_k\eta_{d(k)}\big)
+= \Phi\!\left(\frac{\mu_i - \mu_k + \lambda_i\eta_{d(i)} - \lambda_k\eta_{d(k)}}{\sqrt{\psi_i^2+\psi_k^2}}\right),
+$$
+since $\varepsilon_k - \varepsilon_i \sim N(0, \psi_i^2 + \psi_k^2)$. With $\boldsymbol\Lambda_r\boldsymbol\eta = \lambda_i\eta_{d(i)} - \lambda_k\eta_{d(k)}$, $\tau_r = \mu_k - \mu_i$ and $\theta_r = \psi_i^2+\psi_k^2$ this is $\Phi\big((\boldsymbol\Lambda_r\boldsymbol\eta - \tau_r)/\sqrt{\theta_r}\big)$. Equivalently, in lavaan's threshold form: $y_r^* = \nu_r + \boldsymbol\Lambda_r\boldsymbol\eta + e_r$, $e_r \sim N(0,\theta_r)$, and $y_r = 1 \iff y_r^* > \tau_r$.
+
+**B.2 The gradient.** Let $g(z; y) = y\log\Phi(z) + (1-y)\log(1-\Phi(z))$. Using $\Phi' = \phi$,
+$$
+g'(z) = y\,\frac{\phi(z)}{\Phi(z)} - (1-y)\,\frac{\phi(z)}{1-\Phi(z)} = \frac{\phi(z)\,\big(y - \Phi(z)\big)}{\Phi(z)\,\big(1-\Phi(z)\big)} .
+$$
+Since $z_r$ is affine in $\boldsymbol\eta$ with $\partial z_r/\partial\boldsymbol\eta = \boldsymbol\Lambda_r^\top/\sqrt{\theta_r}$, the chain rule gives $\nabla\ell = \sum_r g'(z_r)\,\boldsymbol\Lambda_r^\top/\sqrt{\theta_r} = \boldsymbol\Lambda^\top\mathbf w$ with $w_r = g'(z_r)/\sqrt{\theta_r}$. For a symmetric $\boldsymbol\Psi$, $\nabla\big(\tfrac12\boldsymbol\eta^\top\boldsymbol\Psi^{-1}\boldsymbol\eta\big) = \boldsymbol\Psi^{-1}\boldsymbol\eta$. Hence $\nabla F = -\big(\boldsymbol\Lambda^\top\mathbf w - \boldsymbol\Psi^{-1}\boldsymbol\eta\big)$.
+
+**B.3 The Hessian, and why it is positive definite.** Differentiating $\phi/\Phi$ and $\phi/(1-\Phi)$ with $\phi'(z) = -z\phi(z)$:
+$$
+\frac{d}{dz}\frac{\phi}{\Phi} = -\frac{\phi\,(z\Phi + \phi)}{\Phi^2},\qquad
+\frac{d}{dz}\frac{\phi}{1-\Phi} = \frac{\phi\,\big(\phi - z(1-\Phi)\big)}{(1-\Phi)^2},
+$$
+so $g''(z) = -c(z)$ with
+$$
+c(z) = y\,\frac{\phi(z)\big(z\Phi(z)+\phi(z)\big)}{\Phi(z)^2} + (1-y)\,\frac{\phi(z)\big(\phi(z)-z(1-\Phi(z))\big)}{\big(1-\Phi(z)\big)^2}.
+$$
+Both brackets are positive. Let $h(z) = \phi(z) + z\Phi(z)$. Then $h'(z) = -z\phi(z) + \Phi(z) + z\phi(z) = \Phi(z) > 0$ and $h(z)\to 0$ as $z\to-\infty$, so $h > 0$. The second bracket is $\phi(z) - z\big(1-\Phi(z)\big) = h(-z) > 0$. Therefore $c(z) > 0$, and
+$$
+\nabla^2 F(\boldsymbol\eta) = \sum_r \frac{c(z_r)}{\theta_r}\,\boldsymbol\Lambda_r^\top\boldsymbol\Lambda_r + \boldsymbol\Psi^{-1} \;\succeq\; \boldsymbol\Psi^{-1} \;\succ\; 0 .
+$$
+
+**B.4 Exactly one minimizer.** By B.3, $F$ is strictly convex. Because $\ell \le 0$ (it is a sum of logarithms of probabilities), $F(\boldsymbol\eta) \ge \tfrac12\boldsymbol\eta^\top\boldsymbol\Psi^{-1}\boldsymbol\eta \ge \tfrac{1}{2\lambda_{\max}(\boldsymbol\Psi)}\|\boldsymbol\eta\|^2 \to \infty$, so $F$ is coercive and has a minimizer; strict convexity makes it unique. These statements are about the exact formula. The code's clip of $p_r$ to $[10^{-15}, 1-10^{-15}]$ changes $F$ only where some $|z_r| > `r format_number(x = -qnorm(1e-15))`$, far from any realistic score.
+
+**B.5 Standard errors (Laplace approximation).** A second-order Taylor expansion of the log-posterior around its maximum gives
+$$
+\log\pi(\boldsymbol\eta\mid\mathbf y) \approx \log\pi(\hat{\boldsymbol\eta}\mid\mathbf y) - \tfrac12(\boldsymbol\eta-\hat{\boldsymbol\eta})^\top\mathbf H(\boldsymbol\eta-\hat{\boldsymbol\eta}),
+$$
+i.e. $\boldsymbol\eta\mid\mathbf y \approx N\big(\hat{\boldsymbol\eta}, \mathbf H^{-1}\big)$ with $\mathbf H = \nabla^2F(\hat{\boldsymbol\eta})$. The standard errors are the square roots of the diagonal of $\mathbf H^{-1}$. lavaan's EBM standard errors are the same quantity, computed from a numerical Hessian.
+
+**B.6 Relation to lavaan's EBM objective.** For each person, `lavaan:::lav_predict_eta_ebm_ml()` minimizes $\tfrac12(\boldsymbol\eta - \boldsymbol\mu)^\top\mathbf V^{-1}(\boldsymbol\eta - \boldsymbol\mu) - \sum_r\log f(y_r\mid\boldsymbol\eta)$, where $\boldsymbol\mu$ and $\mathbf V$ are the model-implied mean and covariance of the traits (here $\mathbf 0$ and $\boldsymbol\Psi$). Under local independence, $\log f(y_r\mid\boldsymbol\eta)$ is the univariate probit term of B.2, so the objective is $F$. lavaan starts at $\mathbf 0$, runs BFGS with a numerical gradient, `reltol = 1e-8` and `fnscale = 1.1` (a rescaling that does not move the minimizer).
+
+**B.7 Why the shortcut double-counts within a triplet.** For a triplet $(1,2,3)$, the comparison residuals are $e_{12} = \varepsilon_1-\varepsilon_2$, $e_{13} = \varepsilon_1-\varepsilon_3$ and $e_{23} = \varepsilon_2-\varepsilon_3$. In matrix form $\mathbf e = \mathbf A\boldsymbol\varepsilon$ with
+$$
+\begin{gathered}
+\mathbf A = \begin{pmatrix} 1 & -1 & 0\\ 1 & 0 & -1\\ 0 & 1 & -1 \end{pmatrix},\\[6pt]
+\boldsymbol\Theta_{\text{block}} = \mathbf A\,\operatorname{diag}(\psi_1^2,\psi_2^2,\psi_3^2)\,\mathbf A^\top
+= \begin{pmatrix} \psi_1^2+\psi_2^2 & \psi_1^2 & -\psi_2^2\\ \psi_1^2 & \psi_1^2+\psi_3^2 & \psi_3^2\\ -\psi_2^2 & \psi_3^2 & \psi_2^2+\psi_3^2 \end{pmatrix}.
+\end{gathered}
+$$
+The second row of $\mathbf A$ is the sum of the other two, so $\operatorname{rank}\boldsymbol\Theta_{\text{block}} = 2$ and $\det\boldsymbol\Theta_{\text{block}} = 0$. The same identity holds for the $\boldsymbol\Lambda$ rows ($\boldsymbol\Lambda_{13} = \boldsymbol\Lambda_{12} + \boldsymbol\Lambda_{23}$), so given $\boldsymbol\eta$ the three latent comparisons satisfy $y^*_{13} = y^*_{12} + y^*_{23}$ up to the thresholds. Two independent sources of noise generate three answers. The product of three marginal probabilities treats them as three independent sources, which overstates the information. That is also why the block covariance fails, or only accidentally passes, the Cholesky check in Chapter 13.
+
+### Appendix C · Glossary {#appendix-c}
+
+| Term | Meaning |
+|:---|:---|
+| **BFGS** | Broyden–Fletcher–Goldfarb–Shanno: a hill-climbing (valley-descending) algorithm that learns the curvature as it goes |
+| **block, triplet** | a group of statements ranked together; a triplet has three |
+| **Cholesky decomposition** | writing a positive definite matrix as $\mathbf R^\top\mathbf R$; it fails for matrices that are not positive definite, so it doubles as a test |
+| **comparison** | one yes/no answer derived from a ranking: did the first statement of the pair win? |
+| **EAP** | expected a posteriori: the average of the posterior |
+| **EBM** | empirical Bayes modal: lavaan's name for the MAP estimate |
+| **forced choice** | a format in which statements are ranked against each other instead of rated one by one |
+| **Gauss–Jordan elimination** | solving linear equations (or inverting a matrix) by row operations; what `compute_solve()` does |
+| **gradient** | the vector of slopes of a function in every direction |
+| **Hessian** | the matrix of second derivatives; it measures curvature |
+| **identification** | fixing some quantities by convention because the data cannot determine them |
+| **ipsative** | scores with a fixed total per person; good for comparing a person's traits, not for comparing people |
+| **likelihood** | the probability of the observed answers, seen as a function of the trait levels |
+| **loading ($\lambda$)** | how strongly a trait changes a statement's utility; negative for negatively keyed statements |
+| **local independence** | the assumption that answers are independent once the trait levels are known |
+| **Mahalanobis distance** | distance from the average that takes correlations into account; $\boldsymbol\eta^\top\boldsymbol\Psi^{-1}\boldsymbol\eta$ is its square |
+| **MAP** | maximum a posteriori: the top of the posterior; what `score_tirt_pattern()` returns |
+| **ML** | maximum likelihood: the top of the likelihood alone |
+| **positive definite** | a symmetric matrix with only positive eigenvalues; every proper covariance matrix is one |
+| **posterior** | plausibility of trait levels after seeing the answers: likelihood times prior |
+| **prior** | plausibility of trait levels before seeing the answers; here $N(\mathbf 0, \boldsymbol\Psi)$ |
+| **probit** | a model that turns a linear score into a probability with $\Phi$ |
+| **$\Phi$, $\phi$** | the cumulative standard normal distribution and the standard normal density |
+| **$\boldsymbol\Psi$ (Psi)** | the covariance (here, correlation) matrix of the traits |
+| **shrinkage** | the prior's pull of uncertain scores toward the average |
+| **standard error** | the typical size of the error of an estimate |
+| **threshold ($\tau$)** | the head start of the second statement of a comparison for an average person |
+| **$\theta$ (theta)** | the noise variance of a comparison |
+| **utility** | the hidden "that's me" value of a statement; the bigger one wins |
+
+### Appendix D · References {#appendix-d}
+
+- Brown, A., & Maydeu-Olivares, A. (2011). Item response modeling of forced-choice questionnaires. *Educational and Psychological Measurement, 71*(3), 460–502. <https://doi.org/10.1177/0013164410375112>
+- Brown, A., & Maydeu-Olivares, A. (2012). Fitting a Thurstonian IRT model to forced-choice data using Mplus. *Behavior Research Methods, 44*(4), 1135–1147. <https://doi.org/10.3758/s13428-012-0217-x>
+- Bürkner, P.-C. (2019). thurstonianIRT: Thurstonian IRT models in R. *Journal of Open Source Software, 4*(42), 1662. <https://doi.org/10.21105/joss.01662>
+- Bürkner, P.-C., Schulte, N., & Holling, H. (2019). On the statistical and practical limitations of Thurstonian IRT models. *Educational and Psychological Measurement, 79*(5), 827–854. <https://doi.org/10.1177/0013164419832063>
+- Fletcher, R. (1970). A new approach to variable metric algorithms. *The Computer Journal, 13*(3), 317–322. <https://doi.org/10.1093/comjnl/13.3.317>
+- Maydeu-Olivares, A., & Böckenholt, U. (2005). Structural equation modeling of paired-comparison and ranking data. *Psychological Methods, 10*(3), 285–304. <https://doi.org/10.1037/1082-989X.10.3.285>
+- Nocedal, J., & Wright, S. J. (2006). *Numerical optimization* (2nd ed.). Springer. <https://doi.org/10.1007/978-0-387-40065-5>
+- Rosseel, Y. (2012). lavaan: An R package for structural equation modeling. *Journal of Statistical Software, 48*(2), 1–36. <https://doi.org/10.18637/jss.v048.i02>
+- Thurstone, L. L. (1927). A law of comparative judgment. *Psychological Review, 34*(4), 273–286. <https://doi.org/10.1037/h0070288>
+
+### Appendix E · Software used {#appendix-e}
+
+Built with R `r getRversion()`, rwf's code as the site keeps it (`R/code_rwf.R`), thurstonianIRT `r as.character(packageVersion("thurstonianIRT"))` and lavaan `r as.character(packageVersion("lavaan"))`. The three-dimensional figures in Chapters 8 and 9 are drawn with plotly `r as.character(packageVersion("plotly"))`. The numbers on this page are recomputed every time it is rendered. If a future version of one of these packages changes its behavior, the text will show the new numbers, but the sentences around them may need a second look.
+
+## Acknowledgments
+
+The example data, `triplets`, are the simulated answers that come with the R package thurstonianIRT by Paul-Christian Bürkner (Bürkner, 2019), and [Chapter 13](#ch13) prints its function `predict_lavaan()`. thurstonianIRT is free software under the GNU General Public License (version 3 or later), as this site is. The model is fitted, and the scores are checked, with lavaan by Yves Rosseel and its other authors (Rosseel, 2012), free software under the GNU General Public License (version 2 or later).
