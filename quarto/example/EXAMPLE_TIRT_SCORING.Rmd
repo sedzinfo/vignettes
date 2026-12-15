@@ -80,6 +80,60 @@ get_page_theme <- function(base_size = 13) {
 theme_set(get_page_theme())
 
 ##########################################################################################
+# PLOTLY CHARTS
+##########################################################################################
+# the interactive charts share one look: the page font, a title with a smaller subtitle under it,
+# gray axes, and buttons that show which one is chosen
+plotly_font <- list(family = "Lato, Helvetica, Arial, sans-serif", color = ink)
+get_plotly_title <- function(title, subtitle) {
+  # the title hangs from the top of the chart; the chart's top margin must leave it room (about 47 px
+  # with one subtitle line, 69 with two, 91 with three). On phones the site's _mobile.html wraps the
+  # title at the title's font size, the subtitle too, so subtitle lines (split with <br>) are kept to
+  # 38 characters or fewer
+  return(list(
+    text = sprintf("%s<br><sup>%s</sup>", title, subtitle), x = 0.02, xanchor = "left",
+    yref = "container", y = 1, yanchor = "top", pad = list(t = 12), font = list(size = 17)
+  ))
+}
+get_plotly_axis <- function(title, ...) {
+  axis <- list(
+    title = list(text = title, font = list(color = ink2)), tickfont = list(color = ink2),
+    gridcolor = grid_col, linecolor = axis_col, showline = TRUE, zeroline = FALSE
+  )
+  return(modifyList(axis, list(...)))
+}
+get_plotly_buttons <- function(labels, visible, layouts = NULL, active = 0, direction = "right") {
+  # buttons in the top left corner of the plot, in a row (direction "right") or a column ("down"):
+  # button k shows the traces where visible[[k]] is TRUE and, when layouts is given, changes the layout
+  # with layouts[[k]]. Plotly draws the chosen button #F4FAFF, almost white, whatever bgcolor says, so
+  # the other buttons get a darker color, or nobody could tell which one is chosen
+  buttons <- lapply(seq_along(labels), function(k) {
+    args <- list(list(visible = as.list(visible[[k]])))
+    if (!is.null(layouts)) args[[2]] <- layouts[[k]]
+    return(list(label = labels[[k]], method = "update", args = args))
+  })
+  return(list(list(
+    type = "buttons", direction = direction, x = 0.02, y = 1, xanchor = "left", yanchor = "top",
+    active = active, bgcolor = "#d5dce6", bordercolor = axis_col, buttons = buttons
+  )))
+}
+tools_2d <- c("select2d", "lasso2d", "hoverClosestCartesian", "hoverCompareCartesian", "toggleSpikelines")
+tools_3d <- c("zoom3d", "pan3d", "orbitRotation", "tableRotation", "resetCameraLastSave3d", "hoverClosest3d")
+finish_plotly <- function(chart, tools_to_remove = tools_2d) {
+  # the last step of every chart: the mode bar without the plotly logo and without tools nothing here
+  # needs; then build the chart once, drop plotly's second copy of every number ("attrs"), and keep one
+  # hover template per trace, which plotly for R would repeat for every point
+  chart <- plotly::config(chart, scrollZoom = FALSE, displaylogo = FALSE, modeBarButtonsToRemove = tools_to_remove)
+  built <- plotly::plotly_build(chart)
+  built$x$attrs <- NULL
+  for (k in seq_along(built$x$data)) {
+    template <- built$x$data[[k]]$hovertemplate
+    if (length(unique(template)) == 1) built$x$data[[k]]$hovertemplate <- template[[1]]
+  }
+  return(built)
+}
+
+##########################################################################################
 # SMALL FORMATTING HELPERS
 ##########################################################################################
 format_number <- function(x, d = 2) {
@@ -1210,22 +1264,48 @@ run <- do.call(rbind, lapply(kk, function(k) {
 run$trait <- factor(run$trait, levels = traits)
 eta_ext <- subset(run, k == 1)
 ends <- subset(run, k == max(kk))
-ggplot(run, aes(k, score, color = trait)) +
-  geom_hline(yintercept = 0, color = axis_col, linewidth = 0.4) +
-  geom_line(linewidth = 0.9) +
-  geom_point(size = 2.2) +
-  geom_text(data = ends, aes(label = trait), hjust = -0.2, size = 3.8, show.legend = FALSE, color = ink) +
-  scale_x_log10(
-    breaks = c(1, 10, 100, 1000, 1e4, 1e5),
-    labels = c("1× (the real prior)", "10×", "100×", "1,000×", "10,000×", "100,000×"),
-    expand = expansion(mult = c(0.03, 0.22))
-  ) +
-  scale_color_manual(values = trait_cols) +
-  labs(
-    title = "Scores for the rigid-rule answers as the prior gets weaker",
-    subtitle = "The answers are the ones in the table above",
-    x = "Ψ multiplied by … (a weaker and weaker prior)", y = "estimated score"
+plot_trait_lines <- function(x, y, trait, x_end = max(x), x_hover_format = "") {
+  # one line per trait, named at its right end instead of in a legend; pointing at the chart shows the
+  # three values at that place. x_end is where the lines end, in the axis's units (log10(x) on a log axis);
+  # x_hover_format is how the top of the hover box writes x (a d3 format; "" writes it as plotly chooses)
+  chart <- plotly::plot_ly()
+  for (tr in levels(trait)) {
+    keep <- trait == tr
+    chart <- chart |>
+      plotly::add_trace(
+        type = "scatter", mode = "lines+markers", x = x[keep], y = y[keep], name = tr,
+        line = list(color = trait_cols[[tr]], width = 2.5), marker = list(color = trait_cols[[tr]], size = 8),
+        hovertemplate = paste0(tr, " %{y:.2f}<extra></extra>"), xhoverformat = x_hover_format
+      )
+  }
+  names_at_end <- lapply(which(x == max(x)), function(i) {
+    return(list(
+      x = x_end, y = y[i], text = as.character(trait[i]), xanchor = "left", xshift = 8, showarrow = FALSE,
+      font = list(color = ink, size = 13)
+    ))
+  })
+  chart <- chart |>
+    plotly::layout(
+      font = plotly_font, showlegend = FALSE, hovermode = "x unified", annotations = names_at_end,
+      margin = list(l = 60, r = 20, t = 61, b = 55) # plotly widens the x axis to fit the names
+    )
+  return(chart)
+}
+runaway <- plot_trait_lines(
+  x = run$k, y = run$score, trait = run$trait, x_end = log10(max(kk)), x_hover_format = "," # 1,000, not 1000
+) |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "Scores for the rigid-rule answers as the prior gets weaker",
+      subtitle = "For the answers in the table above"
+    ),
+    xaxis = get_plotly_axis(
+      title = "Ψ multiplied by … (1 is the real prior)", type = "log",
+      tickvals = 10^(0:5), tickformat = "~s" # 1, 10, 100, 1k, 10k, 100k
+    ),
+    yaxis = get_plotly_axis(title = "estimated score", zeroline = TRUE, zerolinecolor = axis_col)
   )
+finish_plotly(chart = runaway)
 ```
 
 ```{r runaway-guard, include = FALSE}
@@ -1289,7 +1369,7 @@ $$
 \tag{8.2}
 $$
 
-*In words:* the plausibility of trait levels after seeing the answers is "how well they explain the answers" plus "how plausible they were before".
+*In words:* the plausibility of trait levels after seeing the answers is "how well they explain the answers" plus "how plausible they were before". It is a plus because formula (8.2) is written in logarithms, which turn multiplying into adding ([Chapter 6](#ch6)); the hills below show plain heights, so there the two are multiplied, as in formula (8.1).
 
 ```{r logpost}
 compute_logpost <- function(eta, y) {
@@ -1299,7 +1379,13 @@ compute_logpost <- function(eta, y) {
 
 #### The hill, in a picture
 
-With three traits the posterior is a hill in four dimensions, which nobody can draw. We can draw a slice through it: the two figures below keep Calm fixed at Sam's score and show the three ingredients over every combination of Teamwork and Drive. The first is three-dimensional: drag it to turn the hills, and use the buttons to switch between Sam's answers, the prior and both together (the white button is the hill on show). The second shows the same three hills from above, as maps, like the prior in [Chapter 7](#ch7). In both, each hill is drawn relative to its own top (height 1), so compare their shapes and where their tops are, not their heights.
+The three hills below are all built the same way. Picture a floor on which every point is one guess about Sam's trait levels: walking left or right changes the guess for Teamwork, walking forward or back changes the guess for Drive. A picture can show only two traits at once, so Calm is held at one value all over the floor: Calm at Sam's score, which `score_tirt_pattern()` has already found. The pictures do not find the score; they show why it is where it is. Each hill gives every point of the floor a height: the better the guess, the higher the hill above it. What "better" means is different for each hill:
+
+1. **Sam's answers** (the likelihood, [Chapter 6](#ch6)). Imagine a person with the guessed trait levels. Take the chance that this person would give each of Sam's twelve answers ([Chapter 5](#ch5)) and multiply the twelve chances. The better a guess explains Sam's answers, the higher this hill. It knows nothing about people in general.
+2. **The prior**, what we knew before ([Chapter 7](#ch7)). How common people with the guessed trait levels are, before anyone looks at the answers. This hill is highest around the average person and gets lower the more unusual the guess. It is a little stretched, because Teamwork and Drive pull slightly apart: high Teamwork with low Drive is more common than high Teamwork with high Drive. It is the same for everyone, whatever they answered.
+3. **Both together** (the posterior, formula (8.1)). At every point of the floor, multiply the heights of hills 1 and 2. If either height is close to zero, so is the product: a guess ends up high only if it explains the answers well *and* describes a common kind of person. The top of this hill is Sam's score.
+
+The three hills are on different scales, and the real heights of hills 1 and 3 are tiny numbers (Chapter 6), so every hill is drawn as a share of its own top: the top has height 1, and a point with height 0.5 is half as high. Compare where the tops are and how wide the hills are, not how tall they look. The first figure is three-dimensional: drag it to turn the hills, and use the buttons to switch between them (the white button is the hill on show). The second shows the same three hills from above, as maps, like the prior in [Chapter 7](#ch7).
 
 ```{r posterior-3d}
 #| code-fold: true
@@ -1354,27 +1440,18 @@ for (k in seq_along(hills)) {
       showlegend = FALSE, hoverinfo = "skip"
     )
 }
-hill3d |>
+hill3d <- hill3d |>
   plotly::layout(
-    title = list(
-      text = "The three hills<br><sup>Calm is fixed at Sam's score.<br>Drag to turn the hills.</sup>",
-      x = 0.02, xanchor = "left", font = list(size = 17)
+    title = get_plotly_title(
+      title = "The three hills", subtitle = "Calm is fixed at Sam's score.<br>Drag to turn the hills."
     ),
-    font = list(family = "Lato, Helvetica, Arial, sans-serif", color = ink),
+    font = plotly_font,
     margin = list(l = 0, r = 0, t = 95, b = 0),
-    updatemenus = list(list(
-      type = "buttons", direction = "right", x = 0.02, y = 1, xanchor = "left", yanchor = "top",
-      active = 2, bgcolor = "#d5dce6", bordercolor = axis_col, # plotly draws the chosen button #F4FAFF, almost white
-      buttons = lapply(seq_along(hills), function(k) {
-        list(
-          label = hills[[k]]$name, method = "update",
-          args = list(
-            list(visible = as.list(rep(seq_along(hills) == k, each = 2))),
-            list("scene.annotations" = hills[[k]]$labels)
-          )
-        )
-      })
-    )),
+    updatemenus = get_plotly_buttons( # each button shows one hill (a surface and its two marks) and its labels
+      labels = sapply(hills, function(h) h$name),
+      visible = lapply(seq_along(hills), function(k) rep(seq_along(hills) == k, each = 2)),
+      layouts = lapply(hills, function(h) list("scene.annotations" = h$labels)), active = 2
+    ),
     scene = list(
       xaxis = list(title = "Teamwork", range = range(te3)), yaxis = list(title = "Drive", range = range(dr3)),
       zaxis = list(title = "height (each hill's top = 1)", range = c(0, 1.12)),
@@ -1382,11 +1459,8 @@ hill3d |>
       camera = list(eye = list(x = 1.69, y = -1.81, z = 1.06)), # far enough back for the axis titles to fit on a phone
       annotations = hills[[3]]$labels
     )
-  ) |>
-  plotly::config(
-    scrollZoom = FALSE, displaylogo = FALSE,
-    modeBarButtonsToRemove = c("zoom3d", "pan3d", "orbitRotation", "tableRotation", "resetCameraLastSave3d", "hoverClosest3d")
   )
+finish_plotly(chart = hill3d, tools_to_remove = tools_3d)
 ```
 
 ```{r posterior-maps, fig.height = 4.2}
@@ -1403,7 +1477,7 @@ compute_relative_height <- function(v) {
 }
 surf <- rbind(
   data.frame(g, h = compute_relative_height(v = ll_g), panel = "1. Sam's answers\n(likelihood)"),
-  data.frame(g, h = compute_relative_height(v = lp_g), panel = "2. What we knew before\n(prior)"),
+  data.frame(g, h = compute_relative_height(v = lp_g), panel = "2. The prior\n(what we knew before)"),
   data.frame(g, h = compute_relative_height(v = ll_g + lp_g), panel = "3. Both together\n(posterior)")
 )
 top <- data.frame(e1 = eta_sam[["Teamwork"]], e2 = eta_sam[["Drive"]])
@@ -1426,7 +1500,59 @@ ggplot(surf, aes(e1, e2)) +
 grid_top <- g[which.max(ll_g + lp_g), ]
 ```
 
-Read the three panels from left to right. Sam's answers alone (panel 1) favor low Drive but leave a broad region of plausible values. The prior (panel 2) is centered on the average person and leans along the Teamwork–Drive correlation. Their product (panel 3) is a single, compact hill whose top is Sam's score: on the grid the highest point is at Teamwork `r format_signed(x = grid_top$e1)` and Drive `r format_signed(x = grid_top$e2)`, matching the function's `r format_signed(x = eta_sam[["Teamwork"]])` and `r format_signed(x = eta_sam[["Drive"]])` up to the grid spacing.
+Read the three panels from left to right. Sam's answers alone (panel 1) favor low Drive but leave a broad region of plausible values. The prior (panel 2) is centered on the average person and stretched from top left to bottom right, because Teamwork and Drive pull slightly apart ([Chapter 7](#ch7)). Their product (panel 3) is a single, compact hill whose top is Sam's score. The maps are computed at many points a small step apart; the highest of these points is at Teamwork `r format_signed(x = grid_top$e1)` and Drive `r format_signed(x = grid_top$e2)`, and `score_tirt_pattern()` gives `r format_signed(x = eta_sam[["Teamwork"]])` and `r format_signed(x = eta_sam[["Drive"]])`. The small difference comes only from the step between the points.
+
+**Three guesses, followed through the hills.** The table takes three points of the floor: the average person; the top of hill 1, the guess on this floor that explains Sam's answers best; and Sam's score. Rows 1 and 2 give each height as a share of that hill's top, as in the figures. Row 3 is simply row 1 times row 2; the table does not stretch it to a top of 1, as the figures do.
+
+```{r hills-table}
+#| code-fold: true
+# three points of the floor (Calm at Sam's score) and their heights on hills 1 and 2, each as a share of
+# its hill's top on this floor; hill 3 is the product of the two
+calm_sam <- eta_sam[["Calm"]]
+compute_floor_loglik <- function(td) { # hill 1 on the log scale; td = c(Teamwork, Drive)
+  return(compute_loglik(eta = c(td, calm_sam), y = y_sam))
+}
+compute_floor_logprior <- function(td) { # hill 2 on the log scale
+  return(compute_logprior(eta = c(td, calm_sam)))
+}
+top_answers <- optim(par = c(0, 0), fn = function(td) -compute_floor_loglik(td = td), method = "BFGS")
+top_prior <- optim(par = c(0, 0), fn = function(td) -compute_floor_logprior(td = td), method = "BFGS")
+guesses <- rbind(average = c(0, 0), top_answers = top_answers$par, sam = unname(eta_sam[c("Teamwork", "Drive")]))
+h_answers <- exp(apply(guesses, 1, compute_floor_loglik) - compute_floor_loglik(td = top_answers$par))
+h_prior <- exp(apply(guesses, 1, compute_floor_logprior) - compute_floor_logprior(td = top_prior$par))
+h_both <- h_answers * h_prior
+columns <- sapply(rownames(guesses), function(g) { # where the guess is, then its three heights
+  where <- paste(format_signed(x = guesses[g, ]), collapse = ", ")
+  return(c(where, format_number(x = c(h_answers[[g]], h_prior[[g]], h_both[[g]]))))
+})
+colnames(columns) <- c("The average person", "The top of hill 1", "Sam's score")
+generate_table(
+  df = data.frame(
+    ` ` = c("Where: Teamwork, Drive", "1. Sam's answers", "2. The prior", "3. Both together: 1 × 2"), columns,
+    check.names = FALSE
+  ),
+  caption = "Three guesses about Sam and their height on each hill (Calm at Sam's score)", align = "lrrr"
+)
+```
+
+```{r hills-table-guard, include = FALSE}
+# the text below reads the table in words: stop the build if the numbers ever read differently
+on_floor <- exp( # hill 1 times hill 2 at every point of the 3D chart's floor
+  h3[, "ll"] - compute_floor_loglik(td = top_answers$par) + h3[, "lp"] - compute_floor_logprior(td = top_prior$par)
+)
+stopifnot(
+  top_answers$convergence == 0, top_prior$convergence == 0,
+  sqrt(sum(top_prior$par^2)) < 0.1, # the prior is highest around the average person
+  compute_logprior(eta = c(1, -1, 0)) > compute_logprior(eta = c(1, 1, 0)), # high Teamwork, low Drive: more common
+  h_prior[["average"]] > 0.99, h_answers[["average"]] < 0.05, # as common as people get, but explains the answers badly
+  max(h3[, "ll"]) <= compute_floor_loglik(td = top_answers$par) + 1e-6, # no point of the floor explains them better
+  top_answers$par[2] < -1.5, h_prior[["top_answers"]] < 0.1, # a Drive so low that such people are rare
+  h_answers[["sam"]] > 0.4, h_answers[["sam"]] < 0.6, h_prior[["sam"]] > 0.3, # about half the height; fairly common
+  which.max(h_both) == 3, max(on_floor) <= h_both[["sam"]] * (1 + 1e-6) # the largest product anywhere on the floor
+)
+```
+
+The average person is as common as people get (`r format_number(x = h_prior[["average"]])` on the prior) but explains Sam's answers badly (`r format_number(x = h_answers[["average"]])`), so the product is small. The top of hill 1 explains the answers better than any other guess on the floor (`r format_number(x = h_answers[["top_answers"]])`), but its Drive is so low that such people are rare (`r format_number(x = h_prior[["top_answers"]])`), so the product is small too. Sam's score reaches about half the height of hill 1's top (`r format_number(x = h_answers[["sam"]])`) and describes a fairly common person (`r format_number(x = h_prior[["sam"]])`); its product, `r format_number(x = h_both[["sam"]])`, is the largest anywhere on the floor (panel 3 of the maps shows the whole floor), so Sam's score is the top of hill 3. (The figures divide every height of hill 3 by this `r format_number(x = h_both[["sam"]])`, which is why its top is drawn at 1 and the average person's `r format_number(x = h_both[["average"]])` at about `r format_number(x = h_both[["average"]] / h_both[["sam"]])`.) Sam's score is the best compromise between explaining the answers and describing a common kind of person.
 
 #### The top of the hill has a name (four, actually)
 
@@ -1611,7 +1737,7 @@ climb$par
 climb$counts
 ```
 
-The first figure draws the climb on the valley itself, with Calm fixed at Sam's score as in [Chapter 8](#ch8); drag it to turn it. The second shows each of Sam's scores step by step.
+The first figure draws the climb on the valley itself, with Calm fixed at Sam's score as in [Chapter 8](#ch8); drag it to turn it. The second shows each of Sam's three scores step by step; point at a step to read them.
 
 ```{r path-3d}
 #| code-fold: true
@@ -1627,7 +1753,7 @@ f_steps_slice <- apply(cbind(steps3[, 1:2, drop = FALSE], eta_sam[["Calm"]]), 1,
 cs9 <- lapply(seq_along(ramp3), function(i) list((i - 1) / (length(ramp3) - 1), rev(ramp3)[i])) # darker = lower = more plausible
 n_steps <- nrow(steps3)
 lift <- 0.05 # dots drawn this much higher, or the ones on the floor sink into it
-plotly::plot_ly(height = 560) |>
+climb3d <- plotly::plot_ly(height = 560) |>
   plotly::add_surface(
     x = vt3, y = vd3, z = signif(t(matrix(f_valley, nrow = length(vt3))), 4), colorscale = cs9, showscale = FALSE,
     opacity = 0.95, name = "valley",
@@ -1642,11 +1768,11 @@ plotly::plot_ly(height = 560) |>
     showlegend = FALSE
   ) |>
   plotly::layout(
-    title = list(
-      text = "Sam's climb down the valley<br><sup>Calm is fixed at Sam's score.<br>Each dot is a place where BFGS<br>measured the slope. Drag to turn it.</sup>",
-      x = 0.02, xanchor = "left", font = list(size = 17)
+    title = get_plotly_title(
+      title = "Sam's climb down the valley",
+      subtitle = "Calm is fixed at Sam's score.<br>Each dot is a place where BFGS<br>measured the slope. Drag to turn it."
     ),
-    font = list(family = "Lato, Helvetica, Arial, sans-serif", color = ink),
+    font = plotly_font,
     margin = list(l = 0, r = 0, t = 95, b = 0),
     scene = list(
       xaxis = list(title = "Teamwork", range = range(vt3)), yaxis = list(title = "Drive", range = range(vd3)),
@@ -1660,15 +1786,13 @@ plotly::plot_ly(height = 560) |>
         ),
         list(
           x = steps3[n_steps, 1], y = steps3[n_steps, 2], z = f_steps[n_steps] + lift, text = "Sam's score: the bottom",
-          ax = 70, ay = 35, arrowcolor = ink, font = list(color = ink, size = 13), bgcolor = "rgba(255,255,255,0.85)"
+          ax = 100, ay = -20, # to the right and a little up: lower down it covered the axis numbers on phones
+          arrowcolor = ink, font = list(color = ink, size = 13), bgcolor = "rgba(255,255,255,0.85)"
         )
       )
     )
-  ) |>
-  plotly::config(
-    scrollZoom = FALSE, displaylogo = FALSE,
-    modeBarButtonsToRemove = c("zoom3d", "pan3d", "orbitRotation", "tableRotation", "resetCameraLastSave3d", "hoverClosest3d")
   )
+finish_plotly(chart = climb3d, tools_to_remove = tools_3d)
 ```
 
 ```{r path-plot, fig.height = 4.2}
@@ -1679,19 +1803,17 @@ path_df <- data.frame(
   trait = factor(rep(traits, each = nrow(path_m)), levels = traits),
   value = as.numeric(path_m)
 )
-last <- subset(path_df, step == max(step))
-ggplot(path_df, aes(step, value, color = trait)) +
-  geom_hline(yintercept = 0, color = axis_col, linewidth = 0.4) +
-  geom_line(linewidth = 0.9) +
-  geom_point(size = 2.2) +
-  geom_text(data = last, aes(label = trait), hjust = -0.25, size = 3.8, color = ink, show.legend = FALSE) +
-  scale_color_manual(values = trait_cols) +
-  scale_x_continuous(breaks = 0:max(path_df$step), expand = expansion(mult = c(0.02, 0.2))) +
-  labs(
-    title = "Sam's scores at each step of the climb",
-    subtitle = "Step 0 is the average person; every point is a place\nwhere BFGS measured the slope",
-    x = "step", y = "score"
+climb_steps <- plot_trait_lines(x = path_df$step, y = path_df$value, trait = path_df$trait) |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "Sam's scores at each step of the climb",
+      subtitle = "Step 0 is the average person.<br>At each point BFGS measured the slope."
+    ),
+    margin = list(t = 83),
+    xaxis = get_plotly_axis(title = "step", tickvals = 0:max(path_df$step)),
+    yaxis = get_plotly_axis(title = "score", zeroline = TRUE, zerolinecolor = axis_col)
   )
+finish_plotly(chart = climb_steps)
 ```
 
 The climb measured the slope `r climb$counts[["gradient"]]` times and the height `r climb$counts[["function"]]` times (the extra height measurements belong to the line searches). Almost all of the movement happens in the first three or four steps; the rest is polishing. The valley floor went from $F(\mathbf 0) = `r format_number(x = compute_objective(eta = c(0, 0, 0), y = y_sam))`$ down to $F(\hat{\boldsymbol\eta}) = `r format_number(x = climb$value)`$.
@@ -2116,31 +2238,57 @@ In plain words: lavaan's default treats `r format_blocks(b = blk$block[blk$ok])`
 
 So lavaan's default scores some blocks jointly and others with the shortcut, by accident. Against rwf, the largest difference is `r format_number(x = max(d_def))`, and `r n_def` of the `r n_resp` respondents differ by more than 0.05 on at least one trait. The default is also much slower: timed while this page was built, it took `r format_number(x = t_def, d = 1)` seconds against `r format_number(x = t_li, d = 1)` for `local_independence = TRUE` and `r format_number(x = t_rwf, d = 1)` for rwf.
 
+The figure compares the two sets of scores respondent by respondent. The buttons switch between lavaan's default and `local_independence = TRUE`; pointing at a dot shows the respondent and both scores.
+
 ```{r agreement-plot, fig.height = 5.6}
 #| code-fold: true
-cmp_df <- rbind(
-  data.frame(
-    panel = "lavaan with\nlocal_independence = TRUE", trait = rep(traits, each = n_resp),
-    lav = as.numeric(lav_li[, names(traits)]), rwf = as.numeric(scores_all[, names(traits)])
-  ),
-  data.frame(
-    panel = "lavaan default\n(local_independence = FALSE)", trait = rep(traits, each = n_resp),
-    lav = as.numeric(lav_def[, names(traits)]), rwf = as.numeric(scores_all[, names(traits)])
-  )
+settings <- list( # lavaan's scores with each setting; the names are the labels of the buttons
+  "lavaan default<br>(local_independence = FALSE)" = lav_def,
+  "lavaan with<br>local_independence = TRUE" = lav_li
 )
-cmp_df$panel <- factor(cmp_df$panel, levels = unique(cmp_df$panel))
-cmp_df$trait <- factor(cmp_df$trait, levels = traits)
-ggplot(cmp_df, aes(lav, rwf, fill = trait)) +
-  geom_abline(slope = 1, intercept = 0, color = axis_col, linewidth = 0.5) +
-  geom_point(shape = 21, color = "white", stroke = 0.4, size = 2.1, alpha = 0.9) +
-  facet_wrap(~panel) +
-  scale_fill_manual(values = trait_cols) +
-  coord_equal() +
-  labs(
-    title = sprintf("rwf scores against lavaan scores for the %d respondents", n_resp),
-    subtitle = "Points on the gray line agree exactly",
-    x = "lavaan score", y = "rwf score"
+agreement <- plotly::plot_ly()
+for (setting in names(settings)) {
+  for (tr in names(traits)) {
+    est_lav <- settings[[setting]][, tr]
+    est_rwf <- scores_all[, tr]
+    agreement <- agreement |>
+      plotly::add_trace(
+        type = "scatter", mode = "markers", x = est_lav, y = est_rwf, name = traits[[tr]],
+        visible = setting == names(settings)[1], customdata = seq_len(n_resp),
+        text = format_signed(x = est_rwf - est_lav, d = 4), # the difference, for the hover box
+        marker = list(
+          color = trait_cols[[traits[[tr]]]], size = 8, opacity = 0.9, line = list(color = "white", width = 1)
+        ),
+        hovertemplate = paste0(
+          "respondent %{customdata}<br>lavaan %{x:.3f}<br>rwf %{y:.3f}<br>rwf − lavaan %{text}",
+          "<extra>", traits[[tr]], "</extra>"
+        )
+      )
+  }
+}
+agreement <- agreement |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = sprintf("rwf scores against lavaan scores for the %d respondents", n_resp),
+      subtitle = "Points on the gray line agree exactly.<br>The buttons choose lavaan's setting."
+    ),
+    font = plotly_font, hovermode = "closest", margin = list(l = 60, r = 20, t = 83, b = 55),
+    # equal units on both axes, so that the gray line runs at 45 degrees; "domain" makes plotly narrow the
+    # plot to a square instead of widening the ranges, and "left" keeps the buttons in its empty top left corner
+    xaxis = get_plotly_axis(
+      title = "lavaan score", range = c(-2.1, 2.1), constrain = "domain", constraintoward = "left"
+    ),
+    yaxis = get_plotly_axis(title = "rwf score", range = c(-2.1, 2.1), scaleanchor = "x", constrain = "domain"),
+    shapes = list(list( # the gray line: rwf = lavaan
+      type = "line", x0 = -5, y0 = -5, x1 = 5, y1 = 5, layer = "below", line = list(color = axis_col, width = 1.5)
+    )),
+    updatemenus = get_plotly_buttons( # one under the other: the top left corner is empty, the top right is not
+      labels = names(settings),
+      visible = lapply(names(settings), function(st) rep(names(settings) == st, each = length(traits))),
+      direction = "down"
+    )
   )
+finish_plotly(chart = agreement)
 ```
 
 ::: {.callout-note title="Remember"}
@@ -2289,36 +2437,67 @@ sim_stats <- data.frame(
 generate_table(df = sim_stats, caption = "How well 2,000 simulated respondents are recovered", align = "lrrrrrrr")
 ```
 
-```{r sim-plot, fig.height = 4.3}
+```{r sim-plot, fig.height = 5.6}
 #| code-fold: true
-sim_df <- data.frame(
-  trait = factor(rep(traits, each = n_sim), levels = traits),
-  truth = as.numeric(eta_true), est = as.numeric(scores_sim)
-)
-ann <- data.frame(
-  trait = factor(traits, levels = traits), x = -3.3, y = 2.9,
-  l = sprintf("r = %s, slope = %s", sim_stats[[2]], sim_stats[[3]])
-)
-ggplot(sim_df, aes(truth, est)) +
-  geom_abline(slope = 1, intercept = 0, color = axis_col, linewidth = 0.6) +
-  geom_point(aes(color = trait), alpha = 0.22, size = 0.9, show.legend = FALSE) +
-  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, color = ink, linewidth = 0.8) +
-  geom_text(data = ann, aes(x, y, label = l), hjust = 0, size = 3.6, color = ink) +
-  facet_wrap(~trait) +
-  scale_color_manual(values = trait_cols) +
-  coord_equal(xlim = c(-3.5, 3.5), ylim = c(-3.5, 3.5)) +
-  labs(
-    title = "Estimated against true trait levels",
-    subtitle = "Gray line: perfect recovery. Black line: what the scorer actually does.",
-    x = "true trait level", y = "estimated score",
-    caption = "Simulated respondents (2,000) answering according to the fitted model"
+recovery <- plotly::plot_ly()
+for (d in 1:3) {
+  recovery <- recovery |>
+    plotly::add_trace(
+      type = "scatter", mode = "markers", x = eta_true[, d], y = scores_sim[, d],
+      name = traits[[d]], visible = d == 1, marker = list(color = trait_cols[[traits[[d]]]], size = 5, opacity = 0.35),
+      hovertemplate = "true %{x:.2f}<br>estimated %{y:.2f}<extra></extra>"
+    )
+}
+sim_layouts <- lapply(1:3, function(d) { # each trait's own black line and numbers, shown by its button
+  b <- coef(lm(scores_sim[, d] ~ eta_true[, d])) # intercept and slope of the black line
+  return(list(
+    shapes = list(
+      list(type = "line", x0 = -9, y0 = -9, x1 = 9, y1 = 9, line = list(color = axis_col, width = 2)), # the gray line
+      list(
+        type = "line", x0 = -9, y0 = b[[1]] - 9 * b[[2]], x1 = 9, y1 = b[[1]] + 9 * b[[2]],
+        line = list(color = ink, width = 2)
+      )
+    ),
+    annotations = list(list(
+      x = 3.4, y = -3.4, xanchor = "right", yanchor = "bottom", showarrow = FALSE, bgcolor = "rgba(255,255,255,0.85)",
+      text = sprintf(
+        "r = %s, slope = %s", sim_stats[["Correlation with the truth"]][d], sim_stats[["Slope (estimate on truth)"]][d]
+      ),
+      font = list(color = ink, size = 13)
+    ))
+  ))
+})
+recovery <- recovery |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "Estimated against true trait levels",
+      subtitle = sprintf(
+        paste0(
+          "%s simulated respondents, answering<br>according to the fitted model.",
+          "<br>Gray line: perfect recovery.<br>Black line: what the scorer does."
+        ),
+        format(n_sim, big.mark = ",")
+      )
+    ),
+    font = plotly_font, showlegend = FALSE, hovermode = "closest", margin = list(l = 60, r = 20, t = 127, b = 55),
+    # equal units on both axes; "domain" makes plotly narrow the plot to a square instead of widening the
+    # ranges, and "left" keeps the buttons in its empty top left corner
+    xaxis = get_plotly_axis(
+      title = "true trait level", range = c(-3.5, 3.5), constrain = "domain", constraintoward = "left"
+    ),
+    yaxis = get_plotly_axis(title = "estimated score", range = c(-3.5, 3.5), scaleanchor = "x", constrain = "domain"),
+    shapes = sim_layouts[[1]]$shapes, annotations = sim_layouts[[1]]$annotations,
+    updatemenus = get_plotly_buttons(
+      labels = unname(traits), visible = lapply(1:3, function(d) 1:3 == d), layouts = sim_layouts
+    )
   )
+finish_plotly(chart = recovery)
 ```
 
 Three lessons:
 
 1. **The scores track the truth, but loosely.** Correlations near `r format_number(x = mean(diag(cor(eta_true, scores_sim))))` are what twelve comparisons can deliver. More blocks would do better.
-2. **The scores are shrunk toward average.** The black lines are flatter than the gray ones (slopes around `r format_number(x = mean(sapply(1:3, function(d) coef(lm(scores_sim[, d] ~ eta_true[, d]))[[2]])))`), and the estimates spread less than the true traits (standard deviation about `r format_number(x = mean(apply(scores_sim, 2, sd)))` instead of 1). This is the prior at work (Chapter 7): high scorers are estimated noticeably lower and low scorers noticeably higher; someone truly 2 standard deviations above average gets a score of about `r format_number(x = mean(sapply(1:3, function(d) sum(coef(lm(scores_sim[, d] ~ eta_true[, d])) * c(1, 2)))), d = 1)` on average. That is the price of never getting absurd scores.
+2. **The scores are shrunk toward average.** For every trait the black line is flatter than the gray one (the buttons switch traits; slopes around `r format_number(x = mean(sapply(1:3, function(d) coef(lm(scores_sim[, d] ~ eta_true[, d]))[[2]])))`), and the estimates spread less than the true traits (standard deviation about `r format_number(x = mean(apply(scores_sim, 2, sd)))` instead of 1). This is the prior at work (Chapter 7): high scorers are estimated noticeably lower and low scorers noticeably higher; someone truly 2 standard deviations above average gets a score of about `r format_number(x = mean(sapply(1:3, function(d) sum(coef(lm(scores_sim[, d] ~ eta_true[, d])) * c(1, 2)))), d = 1)` on average. That is the price of never getting absurd scores.
 3. **The error bars are slightly too narrow.** A ±1.96 SE band should contain the truth 95% of the time; here it does about `r format_number(x = 100 * mean(abs(scores_sim - eta_true) <= 1.96 * se_sim), d = 1)`% of the time. Two things contribute: the local-independence shortcut counts some information twice (Chapter 6), and the hill is not exactly bell-shaped.
 
 ::: {.callout-note collapse="true" title="Technical details"}
