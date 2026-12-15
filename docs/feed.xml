@@ -2111,29 +2111,51 @@ run &lt;- do.call(rbind, lapply(kk, function(k) {
 run$trait &lt;- factor(run$trait, levels = traits)
 eta_ext &lt;- subset(run, k == 1)
 ends &lt;- subset(run, k == max(kk))
-ggplot(run, aes(k, score, color = trait)) +
-  geom_hline(yintercept = 0, color = axis_col, linewidth = 0.4) +
-  geom_line(linewidth = 0.9) +
-  geom_point(size = 2.2) +
-  geom_text(data = ends, aes(label = trait), hjust = -0.2, size = 3.8, show.legend = FALSE, color = ink) +
-  scale_x_log10(
-    breaks = c(1, 10, 100, 1000, 1e4, 1e5),
-    labels = c("1× (the real prior)", "10×", "100×", "1,000×", "10,000×", "100,000×"),
-    expand = expansion(mult = c(0.03, 0.22))
-  ) +
-  scale_color_manual(values = trait_cols) +
-  labs(
-    title = "Scores for the rigid-rule answers as the prior gets weaker",
-    subtitle = "The answers are the ones in the table above",
-    x = "Ψ multiplied by … (a weaker and weaker prior)", y = "estimated score"
-  )</code></pre></div></div>
+plot_trait_lines &lt;- function(x, y, trait, x_end = max(x), x_hover_format = "") {
+  # one line per trait, named at its right end instead of in a legend; pointing at the chart shows the
+  # three values at that place. x_end is where the lines end, in the axis's units (log10(x) on a log axis);
+  # x_hover_format is how the top of the hover box writes x (a d3 format; "" writes it as plotly chooses)
+  chart &lt;- plotly::plot_ly()
+  for (tr in levels(trait)) {
+    keep &lt;- trait == tr
+    chart &lt;- chart |&gt;
+      plotly::add_trace(
+        type = "scatter", mode = "lines+markers", x = x[keep], y = y[keep], name = tr,
+        line = list(color = trait_cols[[tr]], width = 2.5), marker = list(color = trait_cols[[tr]], size = 8),
+        hovertemplate = paste0(tr, " %{y:.2f}&lt;extra&gt;&lt;/extra&gt;"), xhoverformat = x_hover_format
+      )
+  }
+  names_at_end &lt;- lapply(which(x == max(x)), function(i) {
+    return(list(
+      x = x_end, y = y[i], text = as.character(trait[i]), xanchor = "left", xshift = 8, showarrow = FALSE,
+      font = list(color = ink, size = 13)
+    ))
+  })
+  chart &lt;- chart |&gt;
+    plotly::layout(
+      font = plotly_font, showlegend = FALSE, hovermode = "x unified", annotations = names_at_end,
+      margin = list(l = 60, r = 20, t = 61, b = 55) # plotly widens the x axis to fit the names
+    )
+  return(chart)
+}
+runaway &lt;- plot_trait_lines(
+  x = run$k, y = run$score, trait = run$trait, x_end = log10(max(kk)), x_hover_format = "," # 1,000, not 1000
+) |&gt;
+  plotly::layout(
+    title = get_plotly_title(
+      title = "Scores for the rigid-rule answers as the prior gets weaker",
+      subtitle = "For the answers in the table above"
+    ),
+    xaxis = get_plotly_axis(
+      title = "Ψ multiplied by … (1 is the real prior)", type = "log",
+      tickvals = 10^(0:5), tickformat = "~s" # 1, 10, 100, 1k, 10k, 100k
+    ),
+    yaxis = get_plotly_axis(title = "estimated score", zeroline = TRUE, zerolinecolor = axis_col)
+  )
+finish_plotly(chart = runaway)</code></pre></div></div>
 </details>
 <div class="cell-output-display">
-<div>
-<figure class="figure">
-<p><img alt="Runaway plot – Why the prior matters" src="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING_files/figure-html/runaway-plot-1.png" class="img-fluid figure-img" style="width:100.0%"></p>
-</figure>
-</div>
+<p><a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html">Interactive chart: Scores for the rigid-rule answers as the prior gets weaker For the answers in the table above</a></p>
 </div>
 </div>
 <p>With the real prior (the left end of the lines) this person’s scores are sensible: Teamwork 1.27, well above average, as the answers say; Drive −0.01; and Calm −0.63. As the prior gets weaker, the lines spread apart: Teamwork and Drive rise and Calm falls. With <span class="math inline">\(\boldsymbol\Psi\)</span> multiplied by 100,000 (a hill about 316 times wider than the real one) they are 22.3, 15.8 and −11.8. Nobody is 22 standard deviations above average on anything; scores like these mean nothing.</p>
@@ -2193,7 +2215,7 @@ ggplot(run, aes(k, score, color = trait)) +
 \boxed{\;\log \pi(\boldsymbol\eta \mid \mathbf y) \;=\; \ell(\boldsymbol\eta) \;-\; \tfrac12\,\boldsymbol\eta^{\top}\boldsymbol\Psi^{-1}\boldsymbol\eta \;+\; \text{constant}\;}
 \tag{8.2}
 \]</span></p>
-<p><em>In words:</em> the plausibility of trait levels after seeing the answers is “how well they explain the answers” plus “how plausible they were before”.</p>
+<p><em>In words:</em> the plausibility of trait levels after seeing the answers is “how well they explain the answers” plus “how plausible they were before”. It is a plus because formula (8.2) is written in logarithms, which turn multiplying into adding (<a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html#ch6">Chapter 6</a>); the hills below show plain heights, so there the two are multiplied, as in formula (8.1).</p>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
@@ -2205,7 +2227,13 @@ ggplot(run, aes(k, score, color = trait)) +
 </section>
 <section id="the-hill-in-a-picture" class="level4">
 <h4 class="anchored" data-anchor-id="the-hill-in-a-picture">The hill, in a picture</h4>
-<p>With three traits the posterior is a hill in four dimensions, which nobody can draw. We can draw a slice through it: the two figures below keep Calm fixed at Sam’s score and show the three ingredients over every combination of Teamwork and Drive. The first is three-dimensional: drag it to turn the hills, and use the buttons to switch between Sam’s answers, the prior and both together (the white button is the hill on show). The second shows the same three hills from above, as maps, like the prior in <a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html#ch7">Chapter 7</a>. In both, each hill is drawn relative to its own top (height 1), so compare their shapes and where their tops are, not their heights.</p>
+<p>The three hills below are all built the same way. Picture a floor on which every point is one guess about Sam’s trait levels: walking left or right changes the guess for Teamwork, walking forward or back changes the guess for Drive. A picture can show only two traits at once, so Calm is held at one value all over the floor: Calm at Sam’s score, which <code>score_tirt_pattern()</code> has already found. The pictures do not find the score; they show why it is where it is. Each hill gives every point of the floor a height: the better the guess, the higher the hill above it. What “better” means is different for each hill:</p>
+<ol type="1">
+<li><strong>Sam’s answers</strong> (the likelihood, <a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html#ch6">Chapter 6</a>). Imagine a person with the guessed trait levels. Take the chance that this person would give each of Sam’s twelve answers (<a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html#ch5">Chapter 5</a>) and multiply the twelve chances. The better a guess explains Sam’s answers, the higher this hill. It knows nothing about people in general.</li>
+<li><strong>The prior</strong>, what we knew before (<a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html#ch7">Chapter 7</a>). How common people with the guessed trait levels are, before anyone looks at the answers. This hill is highest around the average person and gets lower the more unusual the guess. It is a little stretched, because Teamwork and Drive pull slightly apart: high Teamwork with low Drive is more common than high Teamwork with high Drive. It is the same for everyone, whatever they answered.</li>
+<li><strong>Both together</strong> (the posterior, formula (8.1)). At every point of the floor, multiply the heights of hills 1 and 2. If either height is close to zero, so is the product: a guess ends up high only if it explains the answers well <em>and</em> describes a common kind of person. The top of this hill is Sam’s score.</li>
+</ol>
+<p>The three hills are on different scales, and the real heights of hills 1 and 3 are tiny numbers (Chapter 6), so every hill is drawn as a share of its own top: the top has height 1, and a point with height 0.5 is half as high. Compare where the tops are and how wide the hills are, not how tall they look. The first figure is three-dimensional: drag it to turn the hills, and use the buttons to switch between them (the white button is the hill on show). The second shows the same three hills from above, as maps, like the prior in <a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html#ch7">Chapter 7</a>.</p>
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
@@ -2260,27 +2288,18 @@ for (k in seq_along(hills)) {
       showlegend = FALSE, hoverinfo = "skip"
     )
 }
-hill3d |&gt;
+hill3d &lt;- hill3d |&gt;
   plotly::layout(
-    title = list(
-      text = "The three hills&lt;br&gt;&lt;sup&gt;Calm is fixed at Sam's score.&lt;br&gt;Drag to turn the hills.&lt;/sup&gt;",
-      x = 0.02, xanchor = "left", font = list(size = 17)
+    title = get_plotly_title(
+      title = "The three hills", subtitle = "Calm is fixed at Sam's score.&lt;br&gt;Drag to turn the hills."
     ),
-    font = list(family = "Lato, Helvetica, Arial, sans-serif", color = ink),
+    font = plotly_font,
     margin = list(l = 0, r = 0, t = 95, b = 0),
-    updatemenus = list(list(
-      type = "buttons", direction = "right", x = 0.02, y = 1, xanchor = "left", yanchor = "top",
-      active = 2, bgcolor = "#d5dce6", bordercolor = axis_col, # plotly draws the chosen button #F4FAFF, almost white
-      buttons = lapply(seq_along(hills), function(k) {
-        list(
-          label = hills[[k]]$name, method = "update",
-          args = list(
-            list(visible = as.list(rep(seq_along(hills) == k, each = 2))),
-            list("scene.annotations" = hills[[k]]$labels)
-          )
-        )
-      })
-    )),
+    updatemenus = get_plotly_buttons( # each button shows one hill (a surface and its two marks) and its labels
+      labels = sapply(hills, function(h) h$name),
+      visible = lapply(seq_along(hills), function(k) rep(seq_along(hills) == k, each = 2)),
+      layouts = lapply(hills, function(h) list("scene.annotations" = h$labels)), active = 2
+    ),
     scene = list(
       xaxis = list(title = "Teamwork", range = range(te3)), yaxis = list(title = "Drive", range = range(dr3)),
       zaxis = list(title = "height (each hill's top = 1)", range = c(0, 1.12)),
@@ -2288,11 +2307,8 @@ hill3d |&gt;
       camera = list(eye = list(x = 1.69, y = -1.81, z = 1.06)), # far enough back for the axis titles to fit on a phone
       annotations = hills[[3]]$labels
     )
-  ) |&gt;
-  plotly::config(
-    scrollZoom = FALSE, displaylogo = FALSE,
-    modeBarButtonsToRemove = c("zoom3d", "pan3d", "orbitRotation", "tableRotation", "resetCameraLastSave3d", "hoverClosest3d")
-  )</code></pre></div></div>
+  )
+finish_plotly(chart = hill3d, tools_to_remove = tools_3d)</code></pre></div></div>
 </details>
 <div class="cell-output-display">
 <p><a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html">Interactive chart: The three hills Calm is fixed at Sam&#x27;s score. Drag to turn the hills.</a></p>
@@ -2313,7 +2329,7 @@ compute_relative_height &lt;- function(v) {
 }
 surf &lt;- rbind(
   data.frame(g, h = compute_relative_height(v = ll_g), panel = "1. Sam's answers\n(likelihood)"),
-  data.frame(g, h = compute_relative_height(v = lp_g), panel = "2. What we knew before\n(prior)"),
+  data.frame(g, h = compute_relative_height(v = lp_g), panel = "2. The prior\n(what we knew before)"),
   data.frame(g, h = compute_relative_height(v = ll_g + lp_g), panel = "3. Both together\n(posterior)")
 )
 top &lt;- data.frame(e1 = eta_sam[["Teamwork"]], e2 = eta_sam[["Drive"]])
@@ -2339,7 +2355,80 @@ ggplot(surf, aes(e1, e2)) +
 </div>
 </div>
 </div>
-<p>Read the three panels from left to right. Sam’s answers alone (panel 1) favor low Drive but leave a broad region of plausible values. The prior (panel 2) is centered on the average person and leans along the Teamwork–Drive correlation. Their product (panel 3) is a single, compact hill whose top is Sam’s score: on the grid the highest point is at Teamwork 0.29 and Drive −1.20, matching the function’s 0.30 and −1.21 up to the grid spacing.</p>
+<p>Read the three panels from left to right. Sam’s answers alone (panel 1) favor low Drive but leave a broad region of plausible values. The prior (panel 2) is centered on the average person and stretched from top left to bottom right, because Teamwork and Drive pull slightly apart (<a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html#ch7">Chapter 7</a>). Their product (panel 3) is a single, compact hill whose top is Sam’s score. The maps are computed at many points a small step apart; the highest of these points is at Teamwork 0.29 and Drive −1.20, and <code>score_tirt_pattern()</code> gives 0.30 and −1.21. The small difference comes only from the step between the points.</p>
+<p><strong>Three guesses, followed through the hills.</strong> The table takes three points of the floor: the average person; the top of hill 1, the guess on this floor that explains Sam’s answers best; and Sam’s score. Rows 1 and 2 give each height as a share of that hill’s top, as in the figures. Row 3 is simply row 1 times row 2; the table does not stretch it to a top of 1, as the figures do.</p>
+<div class="cell">
+<details class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb31"><pre><code class="language-r"># three points of the floor (Calm at Sam's score) and their heights on hills 1 and 2, each as a share of
+# its hill's top on this floor; hill 3 is the product of the two
+calm_sam &lt;- eta_sam[["Calm"]]
+compute_floor_loglik &lt;- function(td) { # hill 1 on the log scale; td = c(Teamwork, Drive)
+  return(compute_loglik(eta = c(td, calm_sam), y = y_sam))
+}
+compute_floor_logprior &lt;- function(td) { # hill 2 on the log scale
+  return(compute_logprior(eta = c(td, calm_sam)))
+}
+top_answers &lt;- optim(par = c(0, 0), fn = function(td) -compute_floor_loglik(td = td), method = "BFGS")
+top_prior &lt;- optim(par = c(0, 0), fn = function(td) -compute_floor_logprior(td = td), method = "BFGS")
+guesses &lt;- rbind(average = c(0, 0), top_answers = top_answers$par, sam = unname(eta_sam[c("Teamwork", "Drive")]))
+h_answers &lt;- exp(apply(guesses, 1, compute_floor_loglik) - compute_floor_loglik(td = top_answers$par))
+h_prior &lt;- exp(apply(guesses, 1, compute_floor_logprior) - compute_floor_logprior(td = top_prior$par))
+h_both &lt;- h_answers * h_prior
+columns &lt;- sapply(rownames(guesses), function(g) { # where the guess is, then its three heights
+  where &lt;- paste(format_signed(x = guesses[g, ]), collapse = ", ")
+  return(c(where, format_number(x = c(h_answers[[g]], h_prior[[g]], h_both[[g]]))))
+})
+colnames(columns) &lt;- c("The average person", "The top of hill 1", "Sam's score")
+generate_table(
+  df = data.frame(
+    ` ` = c("Where: Teamwork, Drive", "1. Sam's answers", "2. The prior", "3. Both together: 1 × 2"), columns,
+    check.names = FALSE
+  ),
+  caption = "Three guesses about Sam and their height on each hill (Calm at Sam's score)", align = "lrrr"
+)</code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<table class="table table-sm table-striped small caption-top">
+<caption>Three guesses about Sam and their height on each hill (Calm at Sam's score)</caption>
+<thead>
+<tr class="header">
+<th style="text-align: left;" data-quarto-table-cell-role="th"></th>
+<th style="text-align: right;" data-quarto-table-cell-role="th">The average person</th>
+<th style="text-align: right;" data-quarto-table-cell-role="th">The top of hill 1</th>
+<th style="text-align: right;" data-quarto-table-cell-role="th">Sam's score</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Where: Teamwork, Drive</td>
+<td style="text-align: right;">0.00, 0.00</td>
+<td style="text-align: right;">0.34, −2.19</td>
+<td style="text-align: right;">0.30, −1.21</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1. Sam's answers</td>
+<td style="text-align: right;">0.02</td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">0.49</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">2. The prior</td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">0.04</td>
+<td style="text-align: right;">0.38</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">3. Both together: 1 × 2</td>
+<td style="text-align: right;">0.02</td>
+<td style="text-align: right;">0.04</td>
+<td style="text-align: right;">0.19</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<p>The average person is as common as people get (1.00 on the prior) but explains Sam’s answers badly (0.02), so the product is small. The top of hill 1 explains the answers better than any other guess on the floor (1.00), but its Drive is so low that such people are rare (0.04), so the product is small too. Sam’s score reaches about half the height of hill 1’s top (0.49) and describes a fairly common person (0.38); its product, 0.19, is the largest anywhere on the floor (panel 3 of the maps shows the whole floor), so Sam’s score is the top of hill 3. (The figures divide every height of hill 3 by this 0.19, which is why its top is drawn at 1 and the average person’s 0.02 at about 0.08.) Sam’s score is the best compromise between explaining the answers and describing a common kind of person.</p>
 </section>
 <section id="the-top-of-the-hill-has-a-name-four-actually" class="level4">
 <h4 class="anchored" data-anchor-id="the-top-of-the-hill-has-a-name-four-actually">The top of the hill has a name (four, actually)</h4>
@@ -2432,7 +2521,7 @@ For the mathematicians: why there is exactly one top
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb31"><pre><code class="language-r">compute_objective &lt;- function(eta, y) {
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb32"><pre><code class="language-r">compute_objective &lt;- function(eta, y) {
   return(-compute_logpost(eta = eta, y = y)) # formula (9.1)
 }</code></pre></div></div>
 </details>
@@ -2454,7 +2543,7 @@ w_r \;=\; \frac{\big(y_r - p_r\big)\,\phi(z_r)}{p_r\,(1-p_r)\,\sqrt{\theta_r}} .
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb32"><pre><code class="language-r">compute_gradient &lt;- function(eta, y) {
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb33"><pre><code class="language-r">compute_gradient &lt;- function(eta, y) {
   z &lt;- compute_z(eta = eta)
   p &lt;- pnorm(z)
   w &lt;- (y - p) * dnorm(z) / (p * (1 - p)) / sqrt(pars$theta_diag) # formula (9.3)
@@ -2469,7 +2558,7 @@ w_r \;=\; \frac{\big(y_r - p_r\big)\,\phi(z_r)}{p_r\,(1-p_r)\,\sqrt{\theta_r}} .
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb33"><pre><code class="language-r">zz &lt;- seq(-3, 3, length.out = 300)
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb34"><pre><code class="language-r">zz &lt;- seq(-3, 3, length.out = 300)
 wdf &lt;- rbind(
   data.frame(z = zz, w = dnorm(zz) / pnorm(zz), who = "Sam chose the first statement (y = 1)"),
   data.frame(z = zz, w = -dnorm(zz) / (1 - pnorm(zz)), who = "Sam chose the second statement (y = 0)")
@@ -2506,7 +2595,7 @@ ggplot(wdf, aes(z, w, color = who)) +
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb34"><pre><code class="language-r">compute_forces &lt;- function(eta, y) {
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb35"><pre><code class="language-r">compute_forces &lt;- function(eta, y) {
   z &lt;- compute_z(eta = eta)
   p &lt;- pnorm(z)
   w &lt;- (y - p) * dnorm(z) / (p * (1 - p)) / sqrt(pars$theta_diag)
@@ -2561,7 +2650,7 @@ ggplot(tug_long, aes(value, trait)) +
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb35"><pre><code class="language-r">path &lt;- list()
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb36"><pre><code class="language-r">path &lt;- list()
 compute_gradient_recorded &lt;- function(eta, y) {
   path[[length(path) + 1]] &lt;&lt;- eta
   return(compute_gradient(eta = eta, y = y))
@@ -2578,18 +2667,18 @@ climb$par</code></pre></div></div>
 </div>
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb37"><pre><code class="language-r">climb$counts</code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb38"><pre><code class="language-r">climb$counts</code></pre></div></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>function gradient 
       32       10 </code></pre>
 </div>
 </div>
-<p>The first figure draws the climb on the valley itself, with Calm fixed at Sam’s score as in <a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html#ch8">Chapter 8</a>; drag it to turn it. The second shows each of Sam’s scores step by step.</p>
+<p>The first figure draws the climb on the valley itself, with Calm fixed at Sam’s score as in <a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html#ch8">Chapter 8</a>; drag it to turn it. The second shows each of Sam’s three scores step by step; point at a step to read them.</p>
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb39"><pre><code class="language-r"># Sam's climb drawn on the valley F of formula (9.1), with Calm fixed at Sam's score as in Chapter 8
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb40"><pre><code class="language-r"># Sam's climb drawn on the valley F of formula (9.1), with Calm fixed at Sam's score as in Chapter 8
 steps3 &lt;- do.call(rbind, path) # every point where BFGS measured the slope
 f_bottom &lt;- climb$value
 vt3 &lt;- seq(-0.9, 1.5, length.out = 61)
@@ -2601,7 +2690,7 @@ f_steps_slice &lt;- apply(cbind(steps3[, 1:2, drop = FALSE], eta_sam[["Calm"]]),
 cs9 &lt;- lapply(seq_along(ramp3), function(i) list((i - 1) / (length(ramp3) - 1), rev(ramp3)[i])) # darker = lower = more plausible
 n_steps &lt;- nrow(steps3)
 lift &lt;- 0.05 # dots drawn this much higher, or the ones on the floor sink into it
-plotly::plot_ly(height = 560) |&gt;
+climb3d &lt;- plotly::plot_ly(height = 560) |&gt;
   plotly::add_surface(
     x = vt3, y = vd3, z = signif(t(matrix(f_valley, nrow = length(vt3))), 4), colorscale = cs9, showscale = FALSE,
     opacity = 0.95, name = "valley",
@@ -2616,11 +2705,11 @@ plotly::plot_ly(height = 560) |&gt;
     showlegend = FALSE
   ) |&gt;
   plotly::layout(
-    title = list(
-      text = "Sam's climb down the valley&lt;br&gt;&lt;sup&gt;Calm is fixed at Sam's score.&lt;br&gt;Each dot is a place where BFGS&lt;br&gt;measured the slope. Drag to turn it.&lt;/sup&gt;",
-      x = 0.02, xanchor = "left", font = list(size = 17)
+    title = get_plotly_title(
+      title = "Sam's climb down the valley",
+      subtitle = "Calm is fixed at Sam's score.&lt;br&gt;Each dot is a place where BFGS&lt;br&gt;measured the slope. Drag to turn it."
     ),
-    font = list(family = "Lato, Helvetica, Arial, sans-serif", color = ink),
+    font = plotly_font,
     margin = list(l = 0, r = 0, t = 95, b = 0),
     scene = list(
       xaxis = list(title = "Teamwork", range = range(vt3)), yaxis = list(title = "Drive", range = range(vd3)),
@@ -2634,15 +2723,13 @@ plotly::plot_ly(height = 560) |&gt;
         ),
         list(
           x = steps3[n_steps, 1], y = steps3[n_steps, 2], z = f_steps[n_steps] + lift, text = "Sam's score: the bottom",
-          ax = 70, ay = 35, arrowcolor = ink, font = list(color = ink, size = 13), bgcolor = "rgba(255,255,255,0.85)"
+          ax = 100, ay = -20, # to the right and a little up: lower down it covered the axis numbers on phones
+          arrowcolor = ink, font = list(color = ink, size = 13), bgcolor = "rgba(255,255,255,0.85)"
         )
       )
     )
-  ) |&gt;
-  plotly::config(
-    scrollZoom = FALSE, displaylogo = FALSE,
-    modeBarButtonsToRemove = c("zoom3d", "pan3d", "orbitRotation", "tableRotation", "resetCameraLastSave3d", "hoverClosest3d")
-  )</code></pre></div></div>
+  )
+finish_plotly(chart = climb3d, tools_to_remove = tools_3d)</code></pre></div></div>
 </details>
 <div class="cell-output-display">
 <p><a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html">Interactive chart: Sam&#x27;s climb down the valley Calm is fixed at Sam&#x27;s score. Each dot is a place where BFGS measured the slope. Drag to turn it.</a></p>
@@ -2651,32 +2738,26 @@ plotly::plot_ly(height = 560) |&gt;
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb40"><pre><code class="language-r">path_m &lt;- do.call(rbind, path)
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb41"><pre><code class="language-r">path_m &lt;- do.call(rbind, path)
 path_df &lt;- data.frame(
   step = rep(seq_len(nrow(path_m)) - 1, 3),
   trait = factor(rep(traits, each = nrow(path_m)), levels = traits),
   value = as.numeric(path_m)
 )
-last &lt;- subset(path_df, step == max(step))
-ggplot(path_df, aes(step, value, color = trait)) +
-  geom_hline(yintercept = 0, color = axis_col, linewidth = 0.4) +
-  geom_line(linewidth = 0.9) +
-  geom_point(size = 2.2) +
-  geom_text(data = last, aes(label = trait), hjust = -0.25, size = 3.8, color = ink, show.legend = FALSE) +
-  scale_color_manual(values = trait_cols) +
-  scale_x_continuous(breaks = 0:max(path_df$step), expand = expansion(mult = c(0.02, 0.2))) +
-  labs(
-    title = "Sam's scores at each step of the climb",
-    subtitle = "Step 0 is the average person; every point is a place\nwhere BFGS measured the slope",
-    x = "step", y = "score"
-  )</code></pre></div></div>
+climb_steps &lt;- plot_trait_lines(x = path_df$step, y = path_df$value, trait = path_df$trait) |&gt;
+  plotly::layout(
+    title = get_plotly_title(
+      title = "Sam's scores at each step of the climb",
+      subtitle = "Step 0 is the average person.&lt;br&gt;At each point BFGS measured the slope."
+    ),
+    margin = list(t = 83),
+    xaxis = get_plotly_axis(title = "step", tickvals = 0:max(path_df$step)),
+    yaxis = get_plotly_axis(title = "score", zeroline = TRUE, zerolinecolor = axis_col)
+  )
+finish_plotly(chart = climb_steps)</code></pre></div></div>
 </details>
 <div class="cell-output-display">
-<div>
-<figure class="figure">
-<p><img alt="Path plot – How BFGS climbs" src="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING_files/figure-html/path-plot-1.png" class="img-fluid figure-img" style="width:100.0%"></p>
-</figure>
-</div>
+<p><a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html">Interactive chart: Sam&#x27;s scores at each step of the climb Step 0 is the average person. At each point BFGS measured the slope.</a></p>
 </div>
 </div>
 <p>The climb measured the slope 10 times and the height 32 times (the extra height measurements belong to the line searches). Almost all of the movement happens in the first three or four steps; the rest is polishing. The valley floor went from <span class="math inline">\(F(\mathbf 0) = 11.30\)</span> down to <span class="math inline">\(F(\hat{\boldsymbol\eta}) = 8.71\)</span>.</p>
@@ -2718,7 +2799,7 @@ ggplot(path_df, aes(step, value, color = trait)) +
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb41"><pre><code class="language-r">cat(deparse(score_tirt_pattern), sep = "\n") # the code, without the memory address R prints after it</code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb42"><pre><code class="language-r">cat(deparse(score_tirt_pattern), sep = "\n") # the code, without the memory address R prints after it</code></pre></div></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>function (pattern, lambda, theta_diag, tau, Psi, nu = NULL, init = NULL, 
@@ -2883,7 +2964,7 @@ ggplot(path_df, aes(step, value, color = trait)) +
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb43"><pre><code class="language-r">max(abs(climb$par - unname(eta_sam)))</code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb44"><pre><code class="language-r">max(abs(climb$par - unname(eta_sam)))</code></pre></div></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>[1] 1.08728e-10</code></pre>
@@ -2893,7 +2974,7 @@ ggplot(path_df, aes(step, value, color = trait)) +
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb45"><pre><code class="language-r">compute_numeric_slope &lt;- function(f, eta, y, h = 1e-6) {
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb46"><pre><code class="language-r">compute_numeric_slope &lt;- function(f, eta, y, h = 1e-6) {
   return(sapply(seq_along(eta), function(d) {
     e &lt;- replace(eta, d, eta[d] + h)
     m &lt;- replace(eta, d, eta[d] - h)
@@ -2924,7 +3005,7 @@ brute_force 1.190673 2.510628 -0.3230577</code></pre>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb47"><pre><code class="language-r">y_gaps &lt;- y_sam
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb48"><pre><code class="language-r">y_gaps &lt;- y_sam
 y_gaps[c("i1i2", "i5i6", "i10i12")] &lt;- NA # delete three of Sam's answers
 eta_gaps &lt;- score_tirt_pattern(
   pattern = y_gaps, lambda = pars$lambda, theta_diag = pars$theta_diag,
@@ -2939,7 +3020,7 @@ eta_none &lt;- score_tirt_pattern(
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb48"><pre><code class="language-r">generate_table(
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb49"><pre><code class="language-r">generate_table(
   df = data.frame(
     Trait = traits, `All 12 answers` = format_signed(x = eta_sam),
     `The 3 answers deleted` = format_signed(x = eta_gaps), `No answers at all` = format_signed(x = eta_none),
@@ -3000,7 +3081,7 @@ eta_none &lt;- score_tirt_pattern(
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb49"><pre><code class="language-r">max(abs(compute_solve(a = pars$Psi) - solve(pars$Psi)))</code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb50"><pre><code class="language-r">max(abs(compute_solve(a = pars$Psi) - solve(pars$Psi)))</code></pre></div></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>[1] 2.220446e-16</code></pre>
@@ -3035,7 +3116,7 @@ eta_none &lt;- score_tirt_pattern(
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb51"><pre><code class="language-r">cat(deparse(extract_tirt_params), sep = "\n") # the code, without the memory address R prints after it</code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb52"><pre><code class="language-r">cat(deparse(extract_tirt_params), sep = "\n") # the code, without the memory address R prints after it</code></pre></div></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>function (fit_lavaan_obj) 
@@ -3121,7 +3202,7 @@ eta_none &lt;- score_tirt_pattern(
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb53"><pre><code class="language-r">generate_table(
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb54"><pre><code class="language-r">generate_table(
   df = data.frame(
     Comparison = pairs$pair, `First vs second statement` = pair_tags,
     `ψ² of first` = format_number(x = psi2[pairs$first]), `ψ² of second` = format_number(x = psi2[pairs$second]),
@@ -3292,7 +3373,7 @@ eta_none &lt;- score_tirt_pattern(
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb54"><pre><code class="language-r">cat(deparse(score_tirt), sep = "\n") # the code, without the memory address R prints after it</code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb55"><pre><code class="language-r">cat(deparse(score_tirt), sep = "\n") # the code, without the memory address R prints after it</code></pre></div></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>function (patterns, lambda, theta_diag, tau, Psi, nu = NULL) 
@@ -3319,7 +3400,7 @@ eta_none &lt;- score_tirt_pattern(
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb56"><pre><code class="language-r">y_all &lt;- as.matrix(triplets) # block order; score_tirt() reorders by name
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb57"><pre><code class="language-r">y_all &lt;- as.matrix(triplets) # block order; score_tirt() reorders by name
 t_rwf &lt;- system.time(
   scores_all &lt;- score_tirt(
     patterns = y_all,
@@ -3346,7 +3427,7 @@ head(round(scores_all, 3))</code></pre></div></div>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb58"><pre><code class="language-r">set.seed(1)
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb59"><pre><code class="language-r">set.seed(1)
 scores_shuffled &lt;- score_tirt(
   patterns = y_all[, sample(ncol(y_all))], lambda = pars$lambda, theta_diag = pars$theta_diag,
   tau = pars$tau, Psi = pars$Psi
@@ -3361,7 +3442,7 @@ identical(scores_all, scores_shuffled)</code></pre></div></div>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb60"><pre><code class="language-r">tryCatch(
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb61"><pre><code class="language-r">tryCatch(
   score_tirt(
     patterns = y_all[, -1], lambda = pars$lambda, theta_diag = pars$theta_diag,
     tau = pars$tau, Psi = pars$Psi
@@ -3380,7 +3461,7 @@ identical(scores_all, scores_shuffled)</code></pre></div></div>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb62"><pre><code class="language-r">msg &lt;- NULL
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb63"><pre><code class="language-r">msg &lt;- NULL
 scores_unnamed &lt;- withCallingHandlers(
   score_tirt(
     patterns = unname(y_all), lambda = pars$lambda, theta_diag = pars$theta_diag,
@@ -3398,7 +3479,7 @@ msg</code></pre></div></div>
 </div>
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb64"><pre><code class="language-r">max(abs(scores_unnamed - scores_all))</code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb65"><pre><code class="language-r">max(abs(scores_unnamed - scores_all))</code></pre></div></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>[1] 2.093689</code></pre>
@@ -3438,7 +3519,7 @@ msg</code></pre></div></div>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb66"><pre><code class="language-r">cat(deparse(thurstonianIRT:::predict_lavaan), sep = "\n") # the code, without the memory address R prints after it</code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb67"><pre><code class="language-r">cat(deparse(thurstonianIRT:::predict_lavaan), sep = "\n") # the code, without the memory address R prints after it</code></pre></div></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>function (object, newdata = NULL, ...) 
@@ -3473,7 +3554,7 @@ msg</code></pre></div></div>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb68"><pre><code class="language-r">t_li &lt;- system.time(lav_li &lt;- lavPredict(object = fit$fit, local_independence = TRUE))[["elapsed"]]
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb69"><pre><code class="language-r">t_li &lt;- system.time(lav_li &lt;- lavPredict(object = fit$fit, local_independence = TRUE))[["elapsed"]]
 max(abs(scores_all - lav_li[, colnames(scores_all)]))</code></pre></div></div>
 </details>
 <div class="cell-output cell-output-stdout">
@@ -3488,7 +3569,7 @@ max(abs(scores_all - lav_li[, colnames(scores_all)]))</code></pre></div></div>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb70"><pre><code class="language-r">lav_warning &lt;- NULL
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb71"><pre><code class="language-r">lav_warning &lt;- NULL
 t_def &lt;- system.time(lav_def &lt;- withCallingHandlers(lavPredict(object = fit$fit),
   warning = function(w) {
     lav_warning &lt;&lt;- conditionMessage(w)
@@ -3507,7 +3588,7 @@ definite; for the indicators involved, the factor scores ignore the residual cov
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb72"><pre><code class="language-r">blk &lt;- do.call(rbind, lapply(1:4, function(b) {
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb73"><pre><code class="language-r">blk &lt;- do.call(rbind, lapply(1:4, function(b) {
   it &lt;- statements$id[statements$block == b]
   pr &lt;- c(paste0(it[1], it[2]), paste0(it[1], it[3]), paste0(it[2], it[3]))
   tk &lt;- theta_full[pr, pr]
@@ -3568,40 +3649,61 @@ generate_table(
 </div>
 </div>
 <p>In plain words: lavaan’s default treats block 2 differently from the other three blocks, by chance. In theory all four eigenvalues are 0 and all four tests fail. In the computer the eigenvalues are tiny numbers of either sign; block 2 passes and blocks 1, 3 and 4 fail. Even a slightly positive eigenvalue is no guarantee (blocks 1 and 4): at this size the eigenvalue calculation and the Cholesky test each make rounding errors of their own, and the two need not agree. Nothing about block 2 is special: its last digits happened to fall the right way, and another model, or another computer, could pass a different block.</p>
-<p>So lavaan’s default scores some blocks jointly and others with the shortcut, by accident. Against rwf, the largest difference is 0.24, and 113 of the 200 respondents differ by more than 0.05 on at least one trait. The default is also much slower: timed while this page was built, it took 6.9 seconds against 0.3 for <code>local_independence = TRUE</code> and 0.1 for rwf.</p>
+<p>So lavaan’s default scores some blocks jointly and others with the shortcut, by accident. Against rwf, the largest difference is 0.24, and 113 of the 200 respondents differ by more than 0.05 on at least one trait. The default is also much slower: timed while this page was built, it took 6.8 seconds against 0.3 for <code>local_independence = TRUE</code> and 0.1 for rwf.</p>
+<p>The figure compares the two sets of scores respondent by respondent. The buttons switch between lavaan’s default and <code>local_independence = TRUE</code>; pointing at a dot shows the respondent and both scores.</p>
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb73"><pre><code class="language-r">cmp_df &lt;- rbind(
-  data.frame(
-    panel = "lavaan with\nlocal_independence = TRUE", trait = rep(traits, each = n_resp),
-    lav = as.numeric(lav_li[, names(traits)]), rwf = as.numeric(scores_all[, names(traits)])
-  ),
-  data.frame(
-    panel = "lavaan default\n(local_independence = FALSE)", trait = rep(traits, each = n_resp),
-    lav = as.numeric(lav_def[, names(traits)]), rwf = as.numeric(scores_all[, names(traits)])
-  )
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb74"><pre><code class="language-r">settings &lt;- list( # lavaan's scores with each setting; the names are the labels of the buttons
+  "lavaan default&lt;br&gt;(local_independence = FALSE)" = lav_def,
+  "lavaan with&lt;br&gt;local_independence = TRUE" = lav_li
 )
-cmp_df$panel &lt;- factor(cmp_df$panel, levels = unique(cmp_df$panel))
-cmp_df$trait &lt;- factor(cmp_df$trait, levels = traits)
-ggplot(cmp_df, aes(lav, rwf, fill = trait)) +
-  geom_abline(slope = 1, intercept = 0, color = axis_col, linewidth = 0.5) +
-  geom_point(shape = 21, color = "white", stroke = 0.4, size = 2.1, alpha = 0.9) +
-  facet_wrap(~panel) +
-  scale_fill_manual(values = trait_cols) +
-  coord_equal() +
-  labs(
-    title = sprintf("rwf scores against lavaan scores for the %d respondents", n_resp),
-    subtitle = "Points on the gray line agree exactly",
-    x = "lavaan score", y = "rwf score"
-  )</code></pre></div></div>
+agreement &lt;- plotly::plot_ly()
+for (setting in names(settings)) {
+  for (tr in names(traits)) {
+    est_lav &lt;- settings[[setting]][, tr]
+    est_rwf &lt;- scores_all[, tr]
+    agreement &lt;- agreement |&gt;
+      plotly::add_trace(
+        type = "scatter", mode = "markers", x = est_lav, y = est_rwf, name = traits[[tr]],
+        visible = setting == names(settings)[1], customdata = seq_len(n_resp),
+        text = format_signed(x = est_rwf - est_lav, d = 4), # the difference, for the hover box
+        marker = list(
+          color = trait_cols[[traits[[tr]]]], size = 8, opacity = 0.9, line = list(color = "white", width = 1)
+        ),
+        hovertemplate = paste0(
+          "respondent %{customdata}&lt;br&gt;lavaan %{x:.3f}&lt;br&gt;rwf %{y:.3f}&lt;br&gt;rwf − lavaan %{text}",
+          "&lt;extra&gt;", traits[[tr]], "&lt;/extra&gt;"
+        )
+      )
+  }
+}
+agreement &lt;- agreement |&gt;
+  plotly::layout(
+    title = get_plotly_title(
+      title = sprintf("rwf scores against lavaan scores for the %d respondents", n_resp),
+      subtitle = "Points on the gray line agree exactly.&lt;br&gt;The buttons choose lavaan's setting."
+    ),
+    font = plotly_font, hovermode = "closest", margin = list(l = 60, r = 20, t = 83, b = 55),
+    # equal units on both axes, so that the gray line runs at 45 degrees; "domain" makes plotly narrow the
+    # plot to a square instead of widening the ranges, and "left" keeps the buttons in its empty top left corner
+    xaxis = get_plotly_axis(
+      title = "lavaan score", range = c(-2.1, 2.1), constrain = "domain", constraintoward = "left"
+    ),
+    yaxis = get_plotly_axis(title = "rwf score", range = c(-2.1, 2.1), scaleanchor = "x", constrain = "domain"),
+    shapes = list(list( # the gray line: rwf = lavaan
+      type = "line", x0 = -5, y0 = -5, x1 = 5, y1 = 5, layer = "below", line = list(color = axis_col, width = 1.5)
+    )),
+    updatemenus = get_plotly_buttons( # one under the other: the top left corner is empty, the top right is not
+      labels = names(settings),
+      visible = lapply(names(settings), function(st) rep(names(settings) == st, each = length(traits))),
+      direction = "down"
+    )
+  )
+finish_plotly(chart = agreement)</code></pre></div></div>
 </details>
 <div class="cell-output-display">
-<div>
-<figure class="figure">
-<p><img alt="Agreement plot – lavaan’s default does something else" src="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING_files/figure-html/agreement-plot-1.png" class="img-fluid figure-img" style="width:100.0%"></p>
-</figure>
-</div>
+<p><a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html">Interactive chart: rwf scores against lavaan scores for the 200 respondents Points on the gray line agree exactly. The buttons choose lavaan&#x27;s setting.</a></p>
 </div>
 </div>
 <div class="callout callout-style-default callout-note callout-titled">
@@ -3664,7 +3766,7 @@ ggplot(cmp_df, aes(lav, rwf, fill = trait)) +
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb74"><pre><code class="language-r">compute_tirt_hessian &lt;- function(eta, y, lambda, theta_diag, tau, psi, nu = NULL) {
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb75"><pre><code class="language-r">compute_tirt_hessian &lt;- function(eta, y, lambda, theta_diag, tau, psi, nu = NULL) {
   if (is.null(nu)) nu &lt;- rep(0, nrow(lambda))
   obs &lt;- !is.na(y)
   lambda_obs &lt;- lambda[obs, , drop = FALSE]
@@ -3690,7 +3792,7 @@ se_sam &lt;- compute_tirt_se(
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb75"><pre><code class="language-r">se_lav &lt;- attr(lavPredict(object = fit$fit, se = "standard", local_independence = TRUE), "se")[[1]][1, ]
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb76"><pre><code class="language-r">se_lav &lt;- attr(lavPredict(object = fit$fit, se = "standard", local_independence = TRUE), "se")[[1]][1, ]
 se_num &lt;- sqrt(diag(solve(optimHess(par = unname(eta_sam), fn = compute_objective, gr = compute_gradient, y = y_sam))))
 generate_table(
   df = data.frame(
@@ -3775,7 +3877,7 @@ generate_table(
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb76"><pre><code class="language-r">set.seed(2026)
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb77"><pre><code class="language-r">set.seed(2026)
 n_sim &lt;- 2000
 eta_true &lt;- matrix(rnorm(n_sim * 3), n_sim) %*% chol(pars$Psi) # true traits, drawn from the prior
 colnames(eta_true) &lt;- colnames(lambda)
@@ -3807,7 +3909,7 @@ se_sim &lt;- t(sapply(seq_len(n_sim), function(i) {
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb77"><pre><code class="language-r">sim_stats &lt;- data.frame(
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb78"><pre><code class="language-r">sim_stats &lt;- data.frame(
   Trait = traits,
   `Correlation with the truth` = format_number(x = diag(cor(eta_true, scores_sim))),
   `Slope (estimate on truth)` = format_number(x = sapply(1:3, function(d) coef(lm(scores_sim[, d] ~ eta_true[, d]))[[2]])),
@@ -3873,41 +3975,68 @@ generate_table(df = sim_stats, caption = "How well 2,000 simulated respondents a
 <div class="cell">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb78"><pre><code class="language-r">sim_df &lt;- data.frame(
-  trait = factor(rep(traits, each = n_sim), levels = traits),
-  truth = as.numeric(eta_true), est = as.numeric(scores_sim)
-)
-ann &lt;- data.frame(
-  trait = factor(traits, levels = traits), x = -3.3, y = 2.9,
-  l = sprintf("r = %s, slope = %s", sim_stats[[2]], sim_stats[[3]])
-)
-ggplot(sim_df, aes(truth, est)) +
-  geom_abline(slope = 1, intercept = 0, color = axis_col, linewidth = 0.6) +
-  geom_point(aes(color = trait), alpha = 0.22, size = 0.9, show.legend = FALSE) +
-  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, color = ink, linewidth = 0.8) +
-  geom_text(data = ann, aes(x, y, label = l), hjust = 0, size = 3.6, color = ink) +
-  facet_wrap(~trait) +
-  scale_color_manual(values = trait_cols) +
-  coord_equal(xlim = c(-3.5, 3.5), ylim = c(-3.5, 3.5)) +
-  labs(
-    title = "Estimated against true trait levels",
-    subtitle = "Gray line: perfect recovery. Black line: what the scorer actually does.",
-    x = "true trait level", y = "estimated score",
-    caption = "Simulated respondents (2,000) answering according to the fitted model"
-  )</code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb79"><pre><code class="language-r">recovery &lt;- plotly::plot_ly()
+for (d in 1:3) {
+  recovery &lt;- recovery |&gt;
+    plotly::add_trace(
+      type = "scatter", mode = "markers", x = eta_true[, d], y = scores_sim[, d],
+      name = traits[[d]], visible = d == 1, marker = list(color = trait_cols[[traits[[d]]]], size = 5, opacity = 0.35),
+      hovertemplate = "true %{x:.2f}&lt;br&gt;estimated %{y:.2f}&lt;extra&gt;&lt;/extra&gt;"
+    )
+}
+sim_layouts &lt;- lapply(1:3, function(d) { # each trait's own black line and numbers, shown by its button
+  b &lt;- coef(lm(scores_sim[, d] ~ eta_true[, d])) # intercept and slope of the black line
+  return(list(
+    shapes = list(
+      list(type = "line", x0 = -9, y0 = -9, x1 = 9, y1 = 9, line = list(color = axis_col, width = 2)), # the gray line
+      list(
+        type = "line", x0 = -9, y0 = b[[1]] - 9 * b[[2]], x1 = 9, y1 = b[[1]] + 9 * b[[2]],
+        line = list(color = ink, width = 2)
+      )
+    ),
+    annotations = list(list(
+      x = 3.4, y = -3.4, xanchor = "right", yanchor = "bottom", showarrow = FALSE, bgcolor = "rgba(255,255,255,0.85)",
+      text = sprintf(
+        "r = %s, slope = %s", sim_stats[["Correlation with the truth"]][d], sim_stats[["Slope (estimate on truth)"]][d]
+      ),
+      font = list(color = ink, size = 13)
+    ))
+  ))
+})
+recovery &lt;- recovery |&gt;
+  plotly::layout(
+    title = get_plotly_title(
+      title = "Estimated against true trait levels",
+      subtitle = sprintf(
+        paste0(
+          "%s simulated respondents, answering&lt;br&gt;according to the fitted model.",
+          "&lt;br&gt;Gray line: perfect recovery.&lt;br&gt;Black line: what the scorer does."
+        ),
+        format(n_sim, big.mark = ",")
+      )
+    ),
+    font = plotly_font, showlegend = FALSE, hovermode = "closest", margin = list(l = 60, r = 20, t = 127, b = 55),
+    # equal units on both axes; "domain" makes plotly narrow the plot to a square instead of widening the
+    # ranges, and "left" keeps the buttons in its empty top left corner
+    xaxis = get_plotly_axis(
+      title = "true trait level", range = c(-3.5, 3.5), constrain = "domain", constraintoward = "left"
+    ),
+    yaxis = get_plotly_axis(title = "estimated score", range = c(-3.5, 3.5), scaleanchor = "x", constrain = "domain"),
+    shapes = sim_layouts[[1]]$shapes, annotations = sim_layouts[[1]]$annotations,
+    updatemenus = get_plotly_buttons(
+      labels = unname(traits), visible = lapply(1:3, function(d) 1:3 == d), layouts = sim_layouts
+    )
+  )
+finish_plotly(chart = recovery)</code></pre></div></div>
 </details>
 <div class="cell-output-display">
-<div>
-<figure class="figure">
-<p><img alt="Chapter 15 · Does it find the truth? A simulation" src="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING_files/figure-html/sim-plot-1.png" class="img-fluid figure-img" style="width:100.0%"></p>
-</figure>
-</div>
+<p><a href="https://sedzinfo.github.io/vignettes/example/EXAMPLE_TIRT_SCORING.html">Interactive chart: Estimated against true trait levels 2,000 simulated respondents, answering according to the fitted model. Gray line: perfect recovery. Black line: what the scorer does.</a></p>
 </div>
 </div>
 <p>Three lessons:</p>
 <ol type="1">
 <li><strong>The scores track the truth, but loosely.</strong> Correlations near 0.78 are what twelve comparisons can deliver. More blocks would do better.</li>
-<li><strong>The scores are shrunk toward average.</strong> The black lines are flatter than the gray ones (slopes around 0.61), and the estimates spread less than the true traits (standard deviation about 0.77 instead of 1). This is the prior at work (Chapter 7): high scorers are estimated noticeably lower and low scorers noticeably higher; someone truly 2 standard deviations above average gets a score of about 1.2 on average. That is the price of never getting absurd scores.</li>
+<li><strong>The scores are shrunk toward average.</strong> For every trait the black line is flatter than the gray one (the buttons switch traits; slopes around 0.61), and the estimates spread less than the true traits (standard deviation about 0.77 instead of 1). This is the prior at work (Chapter 7): high scorers are estimated noticeably lower and low scorers noticeably higher; someone truly 2 standard deviations above average gets a score of about 1.2 on average. That is the price of never getting absurd scores.</li>
 <li><strong>The error bars are slightly too narrow.</strong> A ±1.96 SE band should contain the truth 95% of the time; here it does about 93.6% of the time. Two things contribute: the local-independence shortcut counts some information twice (Chapter 6), and the hill is not exactly bell-shaped.</li>
 </ol>
 <div class="callout callout-style-default callout-note callout-titled">
