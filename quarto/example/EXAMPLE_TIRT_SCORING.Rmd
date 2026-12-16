@@ -102,9 +102,10 @@ get_plotly_axis <- function(title, ...) {
   )
   return(modifyList(axis, list(...)))
 }
-get_plotly_buttons <- function(labels, visible, layouts = NULL, active = 0, direction = "right") {
-  # buttons in the top left corner of the plot, in a row (direction "right") or a column ("down"):
-  # button k shows the traces where visible[[k]] is TRUE and, when layouts is given, changes the layout
+get_plotly_buttons <- function(labels, visible, layouts = NULL, active = 0, direction = "right", yanchor = "top") {
+  # buttons at the top left of the plot, in a row (direction "right") or a column ("down"): inside its
+  # corner (yanchor "top") or just above it (yanchor "bottom", for a plot whose corners are all taken).
+  # Button k shows the traces where visible[[k]] is TRUE and, when layouts is given, changes the layout
   # with layouts[[k]]. Plotly draws the chosen button #F4FAFF, almost white, whatever bgcolor says, so
   # the other buttons get a darker color, or nobody could tell which one is chosen
   buttons <- lapply(seq_along(labels), function(k) {
@@ -113,9 +114,23 @@ get_plotly_buttons <- function(labels, visible, layouts = NULL, active = 0, dire
     return(list(label = labels[[k]], method = "update", args = args))
   })
   return(list(list(
-    type = "buttons", direction = direction, x = 0.02, y = 1, xanchor = "left", yanchor = "top",
-    active = active, bgcolor = "#d5dce6", bordercolor = axis_col, buttons = buttons
+    type = "buttons", direction = direction, x = 0.02, y = if (yanchor == "top") 1 else 1.03, xanchor = "left",
+    yanchor = yanchor, active = active, bgcolor = "#d5dce6", bordercolor = axis_col, buttons = buttons
   )))
+}
+get_plotly_panel_title <- function(text, y) {
+  # the title of one panel of a chart whose panels sit one under the other: at the left, just above the
+  # panel whose top is at y (a share of the height of the plot, plotly's "paper"); on phones the site's
+  # _mobile.html keeps the first panel's title under the legend and the buttons
+  return(list(
+    text = text, xref = "paper", yref = "paper", x = 0, y = y, xanchor = "left", yanchor = "bottom", yshift = 4,
+    align = "left", showarrow = FALSE, font = list(color = ink, size = 13)
+  ))
+}
+get_rgba <- function(color, alpha) {
+  # a color with some transparency, written as plotly wants it: "#257de0" with alpha 0.12 is
+  # "rgba(37, 125, 224, 0.12)"
+  return(sprintf("rgba(%s, %s)", paste(grDevices::col2rgb(color), collapse = ", "), alpha))
 }
 tools_2d <- c("select2d", "lasso2d", "hoverClosestCartesian", "hoverCompareCartesian", "toggleSpikelines")
 tools_3d <- c("zoom3d", "pan3d", "orbitRotation", "tableRotation", "resetCameraLastSave3d", "hoverClosest3d")
@@ -557,6 +572,7 @@ In this chapter
 
 - The "utility" behind every choice
 - What loadings and noise mean
+- The whole model in one picture
 - Two bell curves that decide one comparison
 :::
 
@@ -605,50 +621,209 @@ generate_table(
 )
 ```
 
+#### The whole model in one picture
+
+Models like this one are often drawn as a **path diagram**. Here is block 1, with the numbers of our fitted model; the other three blocks look the same, with their own numbers.
+
+```{r model-diagram, fig.height = 5.8}
+#| code-fold: true
+# the model for block 1 as a path diagram, drawn from two tables: the nodes (ovals and circles are hidden,
+# boxes are observed) and the arrows between them
+block <- statements[statements$block == 1, ] # i1, i2, i3: one statement for each trait
+compared <- pairs[pairs$block == 1, ] # i1i2, i1i3, i2i3
+column <- c(2.6, 6.6, 10.6) # the x of the three columns: a trait, its statement under it, and an answer
+tints <- c(Teamwork = "#eef5fd", Drive = "#fef1ea", Calm = "#e8f8f4") # the light colors of the trait tags
+nodes <- rbind(
+  data.frame( # the traits
+    id = block$trait, x = column, y = 6.4, a = 1.05, b = 0.55, shape = "oval", label = block$trait,
+    label_y = 6.4, note = "", note_y = NA, fill = tints[block$trait], border = trait_cols[block$trait],
+    linewidth = 1
+  ),
+  data.frame( # the utilities
+    id = block$id, x = column, y = 3.8, a = 1.05, b = 0.55, shape = "oval", label = sub("^i", "t", block$id),
+    label_y = 3.94, note = paste("utility of", block$id), note_y = 3.61, fill = "white",
+    border = trait_cols[block$trait], linewidth = 0.7
+  ),
+  data.frame( # the noise of each utility, with its size (the noise variance) above it
+    id = paste0("noise_", block$id), x = column - 2.15, y = 3.8, a = 0.36, b = 0.36, shape = "oval",
+    label = sub("^i", "ε", block$id), label_y = 3.8, note = sprintf("ψ² = %s", format_number(x = psi2[block$id])),
+    note_y = 4.4, fill = "white", border = ink2, linewidth = 0.5
+  ),
+  data.frame( # the yes/no answers
+    id = compared$pair, x = column, y = 1, a = 0.85, b = 0.45, shape = "box",
+    label = paste0("y", sub("^i", "", compared$first), sub("^i", "", compared$second)), label_y = 1.14,
+    note = sprintf("%s above %s?", compared$first, compared$second), note_y = 0.81, fill = "#f4f4f4",
+    border = ink, linewidth = 0.6
+  )
+)
+rownames(nodes) <- nodes$id
+compute_border_point <- function(node, toward) {
+  # where the line from the center of a node to the point `toward` leaves the node: an oval is an ellipse
+  # with half-axes a and b, a box a rectangle with half-sides a and b
+  d <- c(toward[1] - node$x, toward[2] - node$y)
+  s <- if (node$shape == "box") 1 / max(abs(d) / c(node$a, node$b)) else 1 / sqrt(sum((d / c(node$a, node$b))^2))
+  return(c(node$x, node$y) + s * d)
+}
+arrows <- rbind(
+  data.frame( # each trait pushes the utility of its statement with the strength of the loading
+    from = block$trait, to = block$id, label = sprintf("λ = %s", format_number(x = lam_item[block$id])),
+    color = trait_cols[block$trait], label_at = 0.5
+  ),
+  data.frame(from = paste0("noise_", block$id), to = block$id, label = "", color = ink2, label_at = 0.5),
+  data.frame(from = compared$first, to = compared$pair, label = "+1", color = ink2, label_at = 0.72),
+  data.frame(from = compared$second, to = compared$pair, label = "−1", color = ink2, label_at = 0.72)
+)
+segments <- do.call(rbind, lapply(seq_len(nrow(arrows)), function(k) { # from the edge of one node to the edge of the other
+  from <- nodes[arrows$from[k], ]
+  to <- nodes[arrows$to[k], ]
+  start <- compute_border_point(node = from, toward = c(to$x, to$y))
+  end <- compute_border_point(node = to, toward = c(from$x, from$y))
+  at <- start + arrows$label_at[k] * (end - start) # where the label sits
+  return(data.frame(arrows[k, ], x = start[1], y = start[2], xend = end[1], yend = end[2], label_x = at[1], label_y = at[2]))
+}))
+compute_arc <- function(left, right, lift, lean) {
+  # a curved double arrow over two traits: a quadratic Bezier curve from the top of one oval to the top of the
+  # other, whose middle rises `lift` above its ends; `lean` sets how far from the top of each oval it starts
+  start <- compute_border_point(node = left, toward = c(left$x + lean, left$y + 1))
+  end <- compute_border_point(node = right, toward = c(right$x - lean, right$y + 1))
+  control <- c((start[1] + end[1]) / 2, max(start[2], end[2]) + 2 * lift)
+  t <- seq(0, 1, length.out = 60)
+  return(data.frame(
+    x = (1 - t)^2 * start[1] + 2 * t * (1 - t) * control[1] + t^2 * end[1],
+    y = (1 - t)^2 * start[2] + 2 * t * (1 - t) * control[2] + t^2 * end[2]
+  ))
+}
+psi_traits <- pars$Psi
+dimnames(psi_traits) <- list(traits, traits) # trait1, trait2, trait3 are Teamwork, Drive and Calm
+links <- data.frame( # the three correlations; the one between the outer traits goes over the other two
+  left = block$trait[c(1, 2, 1)], right = block$trait[c(2, 3, 3)], lift = c(0.8, 0.8, 1.75), lean = c(0.8, 0.8, -0.3)
+)
+arcs <- do.call(rbind, lapply(seq_len(nrow(links)), function(k) {
+  arc <- compute_arc(
+    left = nodes[links$left[k], ], right = nodes[links$right[k], ], lift = links$lift[k], lean = links$lean[k]
+  )
+  return(data.frame(arc, link = k, label = format_signed(x = psi_traits[links$left[k], links$right[k]])))
+}))
+arc_tops <- do.call(rbind, lapply(split(arcs, arcs$link), function(a) a[ceiling(nrow(a) / 2), ])) # the labels' places
+outlines <- do.call(rbind, lapply(seq_len(nrow(nodes)), function(k) {
+  n <- nodes[k, ]
+  t <- seq(0, 2 * pi, length.out = 73)
+  corners <- n$shape == "box"
+  return(data.frame(
+    id = n$id, fill = n$fill, border = n$border, linewidth = n$linewidth,
+    x = n$x + n$a * if (corners) c(-1, 1, 1, -1) else cos(t),
+    y = n$y + n$b * if (corners) c(-1, -1, 1, 1) else sin(t)
+  ))
+}))
+ggplot() +
+  geom_path(
+    data = arcs, aes(x, y, group = link), color = ink2, linewidth = 0.5,
+    arrow = arrow(length = unit(0.075, "in"), type = "closed", ends = "both")
+  ) +
+  geom_segment(
+    data = segments, aes(x, y, xend = xend, yend = yend, color = color), linewidth = 0.7,
+    arrow = arrow(length = unit(0.085, "in"), type = "closed")
+  ) +
+  geom_polygon(data = outlines, aes(x, y, group = id, fill = fill, color = border, linewidth = linewidth)) +
+  geom_text(data = nodes, aes(x, label_y, label = label), fontface = "bold", size = 4.2, color = ink) +
+  geom_text(data = nodes[nodes$note != "", ], aes(x, note_y, label = note), size = 3.1, color = ink2) +
+  geom_label(
+    data = rbind(
+      data.frame(x = segments$label_x, y = segments$label_y, label = segments$label)[segments$label != "", ],
+      arc_tops[, c("x", "y", "label")]
+    ),
+    aes(x, y, label = label), size = 3.4, color = ink, fill = "white", border.colour = NA,
+    label.padding = unit(0.12, "lines")
+  ) +
+  scale_fill_identity() +
+  scale_color_identity() +
+  scale_linewidth_identity() +
+  coord_equal(xlim = c(-0.3, 11.9), ylim = c(0.4, 9), expand = FALSE, clip = "off") +
+  labs(
+    title = "The Thurstonian model for block 1",
+    subtitle = "Ovals and circles are hidden; boxes are what we observe.\nThe numbers come from the fitted model."
+  ) +
+  theme(axis.text = element_blank(), axis.title = element_blank(), axis.line = element_blank(), panel.grid.major = element_blank())
+```
+
+```{r model-diagram-guard, include = FALSE}
+# the text reads the diagram as block 1 = i1, i2, i3 and says the other blocks look the same: one statement
+# for each trait. Stop the build if that changes
+stopifnot(
+  identical(statements$id[statements$block == 1], c("i1", "i2", "i3")),
+  all(tapply(statements$trait, statements$block, function(t) setequal(t, traits)))
+)
+```
+
+Read it from the top down:
+
+- **Ovals and circles are hidden; boxes are observed.** Nobody sees a trait, a utility or the noise. What we see are the three yes/no answers at the bottom.
+- **A straight arrow means "pushes".** Each trait pushes the utility of its own statement with the strength of the loading $\lambda$, the middle part of formula (4.1). The small circles $\varepsilon$ are the noise, which pushes each utility up or down at random; the $\psi^2$ above each one says how big the noise is.
+- **The +1 and −1 arrows make the comparison.** The answer $y_{12}$ looks only at $t_1 - t_2$: it is 1 when that difference is positive, that is when $t_1 > t_2$ (formula 4.2).
+- **The curved arrows are the correlations between the traits**, which come back in [Chapter 7](#ch7).
+
+Follow the noise down: $\varepsilon_1$ reaches $y_{12}$ through $t_1$ and the +1 arrow, and $\varepsilon_2$ through $t_2$ and the −1 arrow. So every answer carries the noise of both its statements, and [Chapter 5](#ch5) adds up their sizes: $\psi_1^2 + \psi_2^2$. The mean utilities $\mu$ are not drawn; path diagrams usually leave them out.
+
 #### Two bell curves decide a comparison
 
 Because of the noise, a utility is not one number but a bell curve of possible values. The figure shows the utilities of the first two statements of block 1, for an average person and for Sam. Sam's low Drive pulls the Drive statement's curve to the left, so the Teamwork statement now usually wins.
 
-```{r utilities-plot, fig.height = 4.4}
+```{r utilities-plot, fig.height = 5.9}
 #| code-fold: true
 tau12 <- pars$tau[["i1i2"]]
 sd1 <- sqrt(psi2[["i1"]])
 sd2 <- sqrt(psi2[["i2"]])
 people <- list("An average person (all traits 0)" = c(0, 0, 0), "Sam" = unname(eta_sam))
 p_first <- sapply(people, function(e) pnorm((lam_item[["i1"]] * e[1] - lam_item[["i2"]] * e[2] - tau12) / sqrt(psi2[["i1"]] + psi2[["i2"]])))
-x <- seq(-5.5, 5, length.out = 500)
-dens <- do.call(rbind, lapply(names(people), function(nm) {
-  e <- people[[nm]]
-  rbind(
-    data.frame(
-      who = nm, x = x, d = dnorm(x, 0 + lam_item[["i1"]] * e[1], sd1),
-      s = "i1 · I enjoy working with other people (Teamwork)"
+x <- seq(-5.5, 5, length.out = 211)
+domains <- list(c(0.58, 1), c(0, 0.42)) # the two panels, one under the other, as shares of the plot's height
+utilities <- plotly::plot_ly()
+for (k in seq_along(people)) {
+  e <- people[[k]]
+  curves <- list( # each statement's bell curve: its center for this person, its width and its trait
+    "i1 · I enjoy working with other people (Teamwork)" = list(
+      mean = 0 + lam_item[["i1"]] * e[1], sd = sd1, trait = "Teamwork"
     ),
-    data.frame(
-      who = nm, x = x, d = dnorm(x, tau12 + lam_item[["i2"]] * e[2], sd2),
-      s = "i2 · I set myself ambitious goals (Drive)"
+    "i2 · I set myself ambitious goals (Drive)" = list(mean = tau12 + lam_item[["i2"]] * e[2], sd = sd2, trait = "Drive")
+  )
+  for (st in names(curves)) {
+    cv <- curves[[st]]
+    utilities <- utilities |>
+      plotly::add_trace(
+        type = "scatter", mode = "lines", x = x, y = dnorm(x, cv$mean, cv$sd), name = st, legendgroup = st,
+        showlegend = k == 1, xaxis = c("x", "x2")[k], yaxis = c("y", "y2")[k], fill = "tozeroy",
+        fillcolor = get_rgba(color = trait_cols[[cv$trait]], alpha = 0.12),
+        line = list(color = trait_cols[[cv$trait]], width = 2.5), xhoverformat = ".1f",
+        hovertemplate = paste0(sub(" · .*\\((.*)\\)$", " (\\1)", st), " %{y:.2f}<extra></extra>") # i1 (Teamwork) 0.31
+      )
+  }
+}
+utilities <- utilities |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "Where the hidden utilities of two block-1 statements are likely to fall",
+      subtitle = "The statement whose utility turns out<br>higher is ranked above the other."
+    ),
+    font = plotly_font, hovermode = "x unified", margin = list(l = 60, r = 20, t = 105, b = 85),
+    legend = list(orientation = "h", x = 0, xanchor = "left", y = -0.17, yanchor = "top"),
+    xaxis = get_plotly_axis(title = "", range = c(-5.5, 5), anchor = "y"),
+    xaxis2 = get_plotly_axis(title = "utility (hidden 'that's me' feeling)", range = c(-5.5, 5), anchor = "y2", matches = "x"),
+    yaxis = get_plotly_axis(title = "how likely", range = c(0, 0.5), domain = domains[[1]], anchor = "x"),
+    yaxis2 = get_plotly_axis(title = "how likely", range = c(0, 0.5), domain = domains[[2]], anchor = "x2"),
+    annotations = c(
+      lapply(seq_along(people), function(k) {
+        return(get_plotly_panel_title(text = sprintf("<b>%s</b>", names(people)[k]), y = domains[[k]][2]))
+      }),
+      lapply(seq_along(people), function(k) { # each person's chance, in the empty top left corner of the panel
+        return(list(
+          text = sprintf("Chance that i1 beats i2: %s", format_number(x = p_first[[k]])), xref = "paper", yref = "paper",
+          x = 0.01, y = domains[[k]][2], xanchor = "left", yanchor = "top", showarrow = FALSE,
+          font = list(color = ink, size = 13)
+        ))
+      })
     )
   )
-}))
-dens$who <- factor(dens$who, levels = names(people))
-lab <- data.frame(
-  who = factor(names(people), levels = names(people)), x = -5.3, y = 0.43,
-  l = sprintf("Chance that i1 beats i2: %s", format_number(x = p_first))
-)
-ggplot(dens, aes(x, d, color = s, fill = s)) +
-  geom_area(alpha = 0.12, position = "identity", color = NA) +
-  geom_line(linewidth = 0.9) +
-  geom_text(data = lab, aes(x, y, label = l), inherit.aes = FALSE, hjust = 0, color = ink, size = 3.8) +
-  facet_wrap(~who) +
-  scale_color_manual(values = unname(trait_cols[c("Teamwork", "Drive")])) +
-  scale_fill_manual(values = unname(trait_cols[c("Teamwork", "Drive")])) +
-  scale_y_continuous(limits = c(0, 0.46), expand = expansion(mult = c(0, 0.02))) +
-  guides(color = guide_legend(nrow = 2), fill = "none") +
-  labs(
-    title = "Where the hidden utilities of two block-1 statements are likely to fall",
-    subtitle = "The statement whose utility turns out higher is ranked above the other",
-    x = "utility (hidden 'that's me' feeling)", y = "how likely"
-  )
+finish_plotly(chart = utilities)
 ```
 
 For an average person the Drive statement is the more attractive one, so i1 beats i2 only `r round(100 * p_first[[1]])`% of the time. For Sam the Drive curve slides left and i1 wins `r round(100 * p_first[[2]])`% of the time. Sam did rank i1 above i2.
@@ -695,6 +870,107 @@ $$
 
 *In words:* take the advantage of statement $i$ over statement $k$ for this person, divide it by how noisy the comparison is, and feed the result to $\Phi$, which turns it into a probability.
 
+##### Why divide by the noise? The steps with Sam's numbers
+
+The division by $\sqrt{\psi_i^2 + \psi_k^2}$ is the least obvious step of formula (5.3). Here are the steps from formula (4.1) to formula (5.3) once more, for one real comparison: Sam, `r format_statement_quoted(id = "i1")`, against `r format_statement_quoted(id = "i2")`. Sam's scores are Teamwork `r format_signed(x = eta_sam[["Teamwork"]])` and Drive `r format_signed(x = eta_sam[["Drive"]])`.
+
+```{r noise-steps, include = FALSE}
+# the numbers of the steps below: Sam's advantage of i1 over i2 (step 2) and the standard deviation of the
+# noise of the comparison (step 3)
+advantage <- -pars$tau[["i1i2"]] + lam_item[["i1"]] * eta_sam[["Teamwork"]] - lam_item[["i2"]] * eta_sam[["Drive"]]
+noise_sd <- sqrt(psi2[["i1"]] + psi2[["i2"]])
+```
+
+1. **Write down the two utilities** with formula (4.1):
+
+   $$
+   \begin{gathered}
+   t_1 = \mu_1 + \lambda_1\,\eta_{\text{Teamwork}} + \varepsilon_1,
+   \\[6pt]
+   t_2 = \mu_2 + \lambda_2\,\eta_{\text{Drive}} + \varepsilon_2 .
+   \end{gathered}
+   $$
+
+2. **Subtract them.** By formula (4.2), Sam puts i1 above i2 when $t_1 - t_2 > 0$. The difference has a fixed part, the **advantage** $a$ of i1 over i2 for Sam, and a random part, the two noises:
+
+   $$
+   \begin{aligned}
+   t_1 - t_2 &= a + \varepsilon_1 - \varepsilon_2,
+   \\[6pt]
+   a &= \mu_1 - \mu_2
+   \\
+   &\quad + \lambda_1\,\eta_{\text{Teamwork}} - \lambda_2\,\eta_{\text{Drive}} .
+   \end{aligned}
+   $$
+
+   For Sam, part by part:
+
+   $$
+   \begin{aligned}
+   \mu_1 - \mu_2 &= -`r format_number(x = pars$tau[["i1i2"]])`
+   \\
+   \lambda_1\,\eta_{\text{Teamwork}} &= `r format_number(x = lam_item[["i1"]])` \times `r format_number(x = eta_sam[["Teamwork"]])` = `r format_number(x = lam_item[["i1"]] * eta_sam[["Teamwork"]])`
+   \\
+   -\lambda_2\,\eta_{\text{Drive}} &= -`r format_number(x = lam_item[["i2"]])` \times (-`r format_number(x = abs(eta_sam[["Drive"]]))`)
+   \\
+   &= `r format_number(x = -lam_item[["i2"]] * eta_sam[["Drive"]])`
+   \\[4pt]
+   a &= `r format_number(x = advantage)`
+   \end{aligned}
+   $$
+
+   An average person finds i2 a little more attractive (the −`r format_number(x = pars$tau[["i1i2"]])`), but Sam's trait levels, above all the low Drive, more than make up for it. So i1 ends up on top unless the noise in favor of i2, $\varepsilon_2 - \varepsilon_1$, is bigger than `r format_number(x = advantage)`. That is formula (5.1).
+
+3. **Find out how big that noise is.** $\varepsilon_1$ has variance $\psi_1^2 = `r format_number(x = psi2[["i1"]])`$, $\varepsilon_2$ has variance $\psi_2^2 = `r format_number(x = psi2[["i2"]])`$, and the two are independent. Subtracting a noise is the same as adding it with the opposite sign, which is just as spread out. When independent noises are added, their **variances** add up: $`r format_number(x = psi2[["i1"]])` + `r format_number(x = psi2[["i2"]])` = `r format_number(x = noise_sd^2)`$. That is formula (5.2). The standard deviation, the typical size of the noise, is its square root: $\sqrt{`r format_number(x = noise_sd^2)`} = `r format_number(x = noise_sd)`$. (The standard deviations themselves do not add up: `r format_number(x = noise_sd)` is less than $`r format_number(x = sqrt(psi2[["i1"]]))` + `r format_number(x = sqrt(psi2[["i2"]]))`$, because the two noises often partly cancel out.)
+
+4. **Measure the advantage in noise widths.** Is an advantage of `r format_number(x = advantage)` a lot? That depends on the noise. Against noise with a standard deviation of 0.1 it would be a sure win; against noise with a standard deviation of 10, almost a coin toss. What counts is the advantage *compared with the noise*: $`r format_number(x = advantage)` / `r format_number(x = noise_sd)` = `r format_number(x = advantage / noise_sd)`$ standard deviations. That division is the $\sqrt{\psi_1^2 + \psi_2^2}$ in formula (5.3), and `r format_number(x = advantage / noise_sd)` is the $z$ marked in the next figure.
+
+5. **Look the chance up in $\Phi$.** $\Phi$, drawn in the next section, is the table of one single bell curve: the **standard** one, with mean 0 and standard deviation 1. Dividing both sides of "noise < `r format_number(x = advantage)`" by `r format_number(x = noise_sd)` changes no answer: a number is below `r format_number(x = advantage)` exactly when that number divided by `r format_number(x = noise_sd)` is below `r format_number(x = advantage / noise_sd)`. But it turns our noise into a standard one, which $\Phi$ knows:
+
+   $$
+   \begin{aligned}
+   & P(\varepsilon_2 - \varepsilon_1 < `r format_number(x = advantage)`)
+   \\[4pt]
+   & = P\left(\frac{\varepsilon_2 - \varepsilon_1}{`r format_number(x = noise_sd)`} < `r format_number(x = advantage / noise_sd)`\right)
+   \\[4pt]
+   & = \Phi(`r format_number(x = advantage / noise_sd)`) = `r format_number(x = pnorm(advantage / noise_sd))` .
+   \end{aligned}
+   $$
+
+*In words:* the division changes the ruler, not the chance. It is the same as turning an exam mark into a z-score: a mark of 70 means little until you know how much the marks vary. If they vary by 5 points around 60, a 70 is 2 standard deviations above the mean; if they vary by 20, only half of one. And because $\psi^2$ is a variance, the formula divides by the square root of the sum of the two $\psi^2$, which is a standard deviation, not by the $\psi^2$ themselves.
+
+A computer can check all this by brute force: draw the two noises a million times and count how often i1 ends up on top.
+
+```{r noise-check}
+set.seed(2026)
+n_draws <- 1e6
+noise_1 <- rnorm(n = n_draws, sd = sqrt(psi2[["i1"]])) # the noise of i1, a million times
+noise_2 <- rnorm(n = n_draws, sd = sqrt(psi2[["i2"]])) # and the noise of i2
+noise_check <- c( # advantage is a in step 2, noise_sd the standard deviation in step 3
+  sd_noise = sd(noise_2 - noise_1), # the standard deviation of the difference of the two noises
+  share_i1_top = mean(advantage + noise_1 - noise_2 > 0), # the share of draws with t1 > t2
+  formula_5.3 = pnorm(advantage / noise_sd)
+)
+cbind(value = round(noise_check, 4)) # one column, so that it fits a phone
+```
+
+The difference of the two noises has a standard deviation of `r format_number(x = noise_check[["sd_noise"]])`, and i1 ends up on top in `r round(100 * noise_check[["share_i1_top"]])`% of the draws, just as formula (5.3) says.
+
+```{r noise-guard, include = FALSE}
+# the steps above write Sam's Teamwork as positive and Drive as negative, i2 as the more attractive statement
+# for an average person, Drive's part of the advantage as the bigger one, Sam's advantage as positive (a sure win
+# against noise 0.1, almost a coin toss against noise 10), and its z as the one the next figure marks; the
+# simulation must agree with formula (5.3). Stop the build if any of that changes
+stopifnot(
+  eta_sam[["Teamwork"]] > 0, eta_sam[["Drive"]] < 0, pars$tau[["i1i2"]] > 0, advantage > 0,
+  -lam_item[["i2"]] * eta_sam[["Drive"]] > lam_item[["i1"]] * eta_sam[["Teamwork"]],
+  pnorm(advantage / 0.1) > 0.999, pnorm(advantage / 10) < 0.6,
+  abs(noise_sd^2 - pars$theta_diag[["i1i2"]]) < 1e-8,
+  abs(noise_check[["share_i1_top"]] - noise_check[["formula_5.3"]]) < 0.002,
+  abs(noise_check[["sd_noise"]] - noise_sd) < 0.005
+)
+```
+
 #### Who is $\Phi$?
 
 $\Phi$ (capital phi) is the **cumulative standard normal distribution**. $\Phi(z)$ is the area under the standard bell curve to the left of $z$:
@@ -706,28 +982,68 @@ $$
 \tag{5.4}
 $$
 
-```{r phi-curve, fig.height = 4}
+```{r phi-curve, fig.height = 5.5}
 #| code-fold: true
 compute_z <- function(eta) {
   return((as.numeric(lambda %*% eta) - pars$tau) / sqrt(pars$theta_diag)) # formula (5.6), nu = 0
 }
 z0 <- compute_z(eta = eta_sam)[["i1i2"]]
-xs <- seq(-4, 4, length.out = 400)
-p_left <- ggplot(data.frame(x = xs, d = dnorm(xs)), aes(x, d)) +
-  geom_area(data = function(d) subset(d, x <= z0), fill = "#9dc8f7") +
-  geom_line(color = ink, linewidth = 0.7) +
-  annotate("text",
-    x = -4.3, y = 0.37, hjust = 0, color = ink, size = 3.4,
-    label = sprintf("shaded area\n= Φ(%s) = %s", format_number(x = z0), format_number(x = pnorm(z0)))
-  ) +
-  labs(title = "Φ(z) is the area\nto the left of z", x = "z", y = "φ(z), the bell curve")
-p_right <- ggplot(data.frame(x = xs, p = pnorm(xs)), aes(x, p)) +
-  annotate("segment", x = z0, xend = z0, y = 0, yend = pnorm(z0), color = axis_col) +
-  annotate("segment", x = -4, xend = z0, y = pnorm(z0), yend = pnorm(z0), color = axis_col) +
-  geom_line(color = trait_cols[["Teamwork"]], linewidth = 0.9) +
-  annotate("point", x = z0, y = pnorm(z0), size = 3, color = trait_cols[["Teamwork"]]) +
-  labs(title = "All those areas form\nan S-shaped curve", x = "z", y = "Φ(z), a probability")
-p_left + p_right
+xs <- seq(-4, 4, length.out = 201)
+shaded <- c(xs[xs < z0], z0) # the bell curve up to Sam's z
+domains <- list(c(0.58, 1), c(0, 0.42)) # the bell curve above, the S-curve under it
+dot <- list(size = 11, line = list(color = "white", width = 1.5))
+phi_chart <- plotly::plot_ly() |>
+  plotly::add_trace( # the area to the left of Sam's z
+    type = "scatter", mode = "lines", x = shaded, y = dnorm(shaded), fill = "tozeroy", fillcolor = "#9dc8f7",
+    line = list(width = 0), hoverinfo = "skip"
+  ) |>
+  plotly::add_trace( # the bell curve; pointing at it gives the area to the left of that point
+    type = "scatter", mode = "lines", x = xs, y = dnorm(xs), customdata = pnorm(xs), line = list(color = ink, width = 2),
+    hovertemplate = "z = %{x:.2f}<br>area to the left: Φ(z) = %{customdata:.2f}<extra></extra>"
+  ) |>
+  plotly::add_trace( # the S-curve
+    type = "scatter", mode = "lines", x = xs, y = pnorm(xs), xaxis = "x2", yaxis = "y2",
+    line = list(color = trait_cols[["Teamwork"]], width = 2.5), hovertemplate = "Φ(%{x:.2f}) = %{y:.2f}<extra></extra>"
+  ) |>
+  plotly::add_trace( # Sam's comparison on the bell curve
+    type = "scatter", mode = "markers", x = z0, y = dnorm(z0), marker = modifyList(dot, list(color = ink)),
+    hoverinfo = "skip"
+  ) |>
+  plotly::add_trace( # and on the S-curve
+    type = "scatter", mode = "markers", x = z0, y = pnorm(z0), xaxis = "x2", yaxis = "y2",
+    marker = modifyList(dot, list(color = trait_cols[["Teamwork"]])), hoverinfo = "skip"
+  ) |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "Φ turns z into a probability",
+      subtitle = "Marked: Sam, comparing i1 with i2.<br>Point at a curve to read its values."
+    ),
+    font = plotly_font, showlegend = FALSE, hovermode = "x", margin = list(l = 60, r = 20, t = 105, b = 55),
+    xaxis = get_plotly_axis(title = "", range = c(-4, 4), anchor = "y"),
+    xaxis2 = get_plotly_axis(title = "z", range = c(-4, 4), anchor = "y2", matches = "x"),
+    yaxis = get_plotly_axis(title = "φ(z), the bell curve", range = c(0, 0.45), domain = domains[[1]], anchor = "x"),
+    yaxis2 = get_plotly_axis(title = "Φ(z), a probability", range = c(0, 1.05), domain = domains[[2]], anchor = "x2"),
+    shapes = list( # gray guides from Sam's z up to the S-curve, and across to its height
+      list(
+        type = "line", xref = "x2", yref = "y2", x0 = z0, x1 = z0, y0 = 0, y1 = pnorm(z0),
+        line = list(color = axis_col, width = 1.5)
+      ),
+      list(
+        type = "line", xref = "x2", yref = "y2", x0 = -4, x1 = z0, y0 = pnorm(z0), y1 = pnorm(z0),
+        line = list(color = axis_col, width = 1.5)
+      )
+    ),
+    annotations = list(
+      get_plotly_panel_title(text = "<b>Φ(z) is the area to the left of z</b>", y = domains[[1]][2]),
+      get_plotly_panel_title(text = "<b>All those areas form an S-shaped curve</b>", y = domains[[2]][2]),
+      list( # the size of the shaded area, in the empty top left corner of the bell curve's panel
+        text = sprintf("shaded area = Φ(%s) = %s", format_number(x = z0), format_number(x = pnorm(z0))),
+        xref = "paper", yref = "paper", x = 0.01, y = domains[[1]][2], xanchor = "left", yanchor = "top",
+        showarrow = FALSE, font = list(color = ink, size = 13)
+      )
+    )
+  )
+finish_plotly(chart = phi_chart)
 ```
 
 The S-curve never goes below 0 or above 1, so $\Phi$ always gives a valid probability. Models that put a straight line through $\Phi$ like this are called **probit** models. The point marked in both panels is Sam's comparison of i1, "I enjoy working with other people" (Teamwork), with i2, "I set myself ambitious goals" (Drive): $z = `r format_number(x = z0)`$, so the chance that Sam puts i1 above i2 is $\Phi(`r format_number(x = z0)`) = `r format_number(x = pnorm(z0))`$.
@@ -871,50 +1187,81 @@ generate_table(
 )
 ```
 
-```{r four-people-plot, fig.height = 5.2}
+```{r four-people-plot, fig.height = 6.2}
 #| code-fold: true
 format_statement_label <- function(i) {
   return(sprintf(
-    "%s “%s” (%s %s)", i, statements[i, "wording"], statements[i, "trait"],
+    "<b>%s</b> “%s” (%s %s)", i, statements[i, "wording"], statements[i, "trait"],
     ifelse(statements[i, "key"] > 0, "+", "−")
   ))
 }
 panels <- c(
-  i1i2 = paste0(format_statement_label(i = "i1"), "\nagainst ", format_statement_label(i = "i2")),
-  i4i5 = paste0(format_statement_label(i = "i4"), "\nagainst ", format_statement_label(i = "i5"))
+  i1i2 = paste0(format_statement_label(i = "i1"), "<br>against ", format_statement_label(i = "i2")),
+  i4i5 = paste0(format_statement_label(i = "i4"), "<br>against ", format_statement_label(i = "i5"))
 )
 who <- c("more Teamwork", "more Drive", "high on both", "low on both")
-dots <- do.call(rbind, lapply(names(panels), function(pr) {
-  p <- if (pr == "i1i2") four$p12[1:4] else four$p45[1:4]
-  data.frame(panel = panels[[pr]], p = p, y = c(2, 2, 1, 1), who = who, above = c(TRUE, FALSE, TRUE, FALSE))
-}))
-dots$hj <- ifelse(dots$p < 0.1, 0.15, ifelse(dots$p > 0.9, 0.85, 0.5)) # keep labels near the edges inside
-links <- do.call(rbind, lapply(split(dots, list(dots$panel, dots$y), drop = TRUE), function(d) {
-  data.frame(
-    panel = d$panel[1], y = d$y[1], lo = min(d$p), hi = max(d$p),
-    verdict = if (abs(diff(d$p)) > 0.5) "far apart" else "almost the same"
+row <- c(2, 2, 1, 1) # the upper row joins the first two people, the lower row the other two
+above <- c(TRUE, FALSE, TRUE, FALSE) # in each row one name goes above its dot and one below, so close dots keep apart
+domains <- list(c(0.6, 1), c(0, 0.4)) # the two comparisons, one under the other
+people_chart <- plotly::plot_ly()
+marks <- list() # the lines of both panels
+notes <- list() # their words
+for (k in seq_along(panels)) {
+  p <- if (names(panels)[k] == "i1i2") four$p12[1:4] else four$p45[1:4]
+  on_x <- c("x", "x2")[k]
+  on_y <- c("y", "y2")[k]
+  people_chart <- people_chart |>
+    plotly::add_trace(
+      type = "scatter", mode = "markers", x = p, y = row, text = who, xaxis = on_x, yaxis = on_y,
+      marker = list(color = ink, size = 12), cliponaxis = FALSE, # a dot near 0% is drawn whole on a phone too
+      hovertemplate = "%{text}: %{x:.0%}<extra></extra>"
+    )
+  marks <- c(marks, list(list( # the 50:50 line
+    type = "line", xref = on_x, yref = paste(on_y, "domain"), x0 = 0.5, x1 = 0.5, y0 = 0, y1 = 1, layer = "below",
+    line = list(color = axis_col, width = 1)
+  )))
+  for (r in 1:2) {
+    pr <- p[row == r]
+    marks <- c(marks, list(list( # the gray line that joins the two people of the row
+      type = "line", xref = on_x, yref = on_y, x0 = min(pr), x1 = max(pr), y0 = r, y1 = r, layer = "below",
+      line = list(color = ink2, width = 3)
+    )))
+    notes <- c(notes, list(list( # how far apart the two people are, at the right of the row
+      text = if (abs(diff(pr)) > 0.5) "<i>far apart</i>" else "<i>almost<br>the same</i>", xref = on_x, yref = on_y,
+      x = 1.04, y = r, xanchor = "left", showarrow = FALSE, font = list(color = ink2, size = 13)
+    )))
+  }
+  notes <- c(
+    notes,
+    lapply(1:4, function(j) { # each person's name; near an edge it runs inward, so that it stays in the panel
+      return(list(
+        text = who[j], xref = on_x, yref = on_y, x = p[j], y = row[j], yshift = if (above[j]) 16 else -16,
+        xanchor = if (p[j] < 0.15) "left" else if (p[j] > 0.85) "right" else "center", showarrow = FALSE,
+        font = list(color = ink, size = 12)
+      ))
+    }),
+    list(get_plotly_panel_title(text = panels[[k]], y = domains[[k]][2]))
   )
-}))
-dots$panel <- factor(dots$panel, levels = panels)
-links$panel <- factor(links$panel, levels = panels)
-ggplot() +
-  geom_vline(xintercept = 0.5, color = axis_col, linewidth = 0.4) +
-  geom_segment(data = links, aes(x = lo, xend = hi, y = y, yend = y), color = ink2, linewidth = 1.1) +
-  geom_point(data = dots, aes(p, y), size = 3.6, color = ink) +
-  geom_text(data = dots, aes(p, y, label = who, vjust = ifelse(above, -1.1, 2.0), hjust = hj), size = 3.4, color = ink) +
-  geom_text(data = links, aes(1.05, y, label = verdict), hjust = 0, size = 3.6, color = ink2, fontface = "italic") +
-  facet_wrap(~panel, ncol = 1) +
-  scale_x_continuous(limits = c(0, 1.32), breaks = seq(0, 1, 0.25), labels = scales::percent) +
-  scale_y_continuous(
-    breaks = c(2, 1), limits = c(0.45, 2.55),
-    labels = c("More Teamwork than Drive,\nor more Drive than Teamwork", "High on both,\nor low on both")
-  ) +
-  labs(
-    title = "Chance of putting the first statement on top, for four people",
-    subtitle = "Each gray line joins two people: the longer the line,\nthe better the answer tells them apart",
-    x = "chance that the first statement is put above the second", y = NULL
-  ) +
-  theme(panel.grid.major.y = element_blank())
+}
+people_chart <- people_chart |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "Chance of putting the first statement on top, for four people",
+      subtitle = "Each gray line joins two people:<br>the longer the line, the better<br>the answer tells them apart."
+    ),
+    font = plotly_font, showlegend = FALSE, hovermode = "closest", margin = list(l = 20, r = 20, t = 145, b = 55),
+    xaxis = get_plotly_axis(
+      title = "", range = c(0, 1.32), tickvals = seq(0, 1, 0.25), tickformat = ".0%", anchor = "y"
+    ),
+    xaxis2 = get_plotly_axis(
+      title = "chance that the first statement is put above the second", range = c(0, 1.32),
+      tickvals = seq(0, 1, 0.25), tickformat = ".0%", anchor = "y2", matches = "x"
+    ),
+    yaxis = list(range = c(0.45, 2.55), domain = domains[[1]], anchor = "x", visible = FALSE),
+    yaxis2 = list(range = c(0.45, 2.55), domain = domains[[2]], anchor = "x2", visible = FALSE),
+    shapes = marks, annotations = notes
+  )
+finish_plotly(chart = people_chart)
 ```
 
 The picture shows the same four people. In each panel, the upper row joins the first two people of the table and the lower row joins the other two. Read the two panels from top to bottom:
@@ -953,64 +1300,76 @@ And Sam? Sam put i1 above i2 and i4 above i5. At Sam's final scores (Teamwork `r
 
 ##### The three dials
 
-So far we changed the person and kept the comparison fixed. Now we do the opposite. How much an answer tells the scorer depends on how steeply its chance changes with a trait. On a steep curve a small change in Teamwork moves the chance a lot, so the answer says a lot about Teamwork; on a flat curve it says little. Three numbers from the fitted model decide the shape of that curve: the loadings, the threshold and the noise. They stay fixed while a person is scored; only the person's trait levels move. The figure turns one of them at a time for i1 against i2. To keep to one easy-to-read curve, Drive and Calm are held at 0, so along the bottom axis only Teamwork changes, and the only loading that matters is i1's Teamwork loading, $\lambda$ = `r format_number(x = lam0)`.
+So far we changed the person and kept the comparison fixed. Now we do the opposite. How much an answer tells the scorer depends on how steeply its chance changes with a trait. On a steep curve a small change in Teamwork moves the chance a lot, so the answer says a lot about Teamwork; on a flat curve it says little. Three numbers from the fitted model decide the shape of that curve: the loadings, the threshold and the noise. They stay fixed while a person is scored; only the person's trait levels move. The buttons of the figure turn one of them at a time for i1 against i2. To keep to one easy-to-read curve, Drive and Calm are held at 0, so along the bottom axis only Teamwork changes, and the only loading that matters is i1's Teamwork loading, $\lambda$ = `r format_number(x = lam0)`.
 
 ```{r dials-plot, fig.height = 5.4}
 #| code-fold: true
-tw <- seq(-3, 3, length.out = 241)
-plot_dial <- function(title, variants, y_title = NULL) {
-  df <- do.call(rbind, lapply(names(variants), function(v) {
-    a <- modifyList(list(lam = lam0, tau = tau0, theta = th0), variants[[v]])
-    data.frame(variant = v, teamwork = tw, p = pnorm((a$lam * tw - a$tau) / sqrt(a$theta)))
-  }))
-  df$variant <- factor(df$variant, levels = names(variants))
-  plot <- ggplot(df, aes(teamwork, p, color = variant, linetype = variant, linewidth = variant)) +
-    geom_hline(yintercept = 0.5, color = axis_col, linewidth = 0.4) +
-    geom_line() +
-    annotate("point", x = 0, y = pnorm(-tau0 / sqrt(th0)), size = 2.6, color = ink) +
-    scale_color_manual(values = c(ink, "#2370cd", "#6aabf1")) +
-    scale_linetype_manual(values = c("solid", "solid", "22")) +
-    scale_linewidth_manual(values = c(1.3, 0.9, 0.9)) +
-    scale_y_continuous(limits = c(0, 1), labels = scales::percent) +
-    guides(color = guide_legend(ncol = 1), linetype = guide_legend(ncol = 1), linewidth = guide_legend(ncol = 1)) +
-    labs(title = title, x = "Teamwork level", y = y_title) +
-    theme(plot.title = element_text(size = rel(0.92)))
-  return(plot)
-}
+tw <- seq(-3, 3, length.out = 121)
 format_fitted_label <- function(sym, v) {
   return(sprintf("fitted (%s = %s)", sym, format_number(x = v)))
 }
-p_load <- plot_dial(
-  title = "Loading λ:\ndirection and steepness",
-  variants = setNames(
+dials <- list( # each dial's three settings: their names, and what each one changes in the fitted model
+  "Loading λ" = setNames(
     list(list(), list(lam = 2 * lam0), list(lam = -lam0)),
     c(format_fitted_label(sym = "λ", v = lam0), "loading × 2", "loading × −1")
   ),
-  y_title = "chance that i1 is put above i2"
-)
-p_tau <- plot_dial(
-  title = "Threshold τ:\nsideways shift",
-  variants = setNames(
+  "Threshold τ" = setNames(
     list(list(), list(tau = tau0 + 1), list(tau = tau0 - 1)),
     c(format_fitted_label(sym = "threshold", v = tau0), "threshold + 1", "threshold − 1")
-  )
-)
-p_noise <- plot_dial(
-  title = "Noise θ:\nflatness",
-  variants = setNames(
+  ),
+  "Noise θ" = setNames(
     list(list(), list(theta = 4 * th0), list(theta = th0 / 4)),
     c(format_fitted_label(sym = "θ", v = th0), "noise variance × 4", "noise variance ÷ 4")
   )
 )
-(p_load | p_tau | p_noise) +
-  plot_annotation(
-    title = "Chance that i1 is put above i2 as Teamwork changes,\nturning one dial at a time",
-    subtitle = sprintf("Drive and Calm held at 0. The dot is an average person: %s.", format_percent(p = pnorm(-tau0 / sqrt(th0))))
+looks <- data.frame( # the fitted curve, then the two turned ones
+  color = c(ink, "#2370cd", "#6aabf1"), width = c(3, 2.2, 2.2), dash = c("solid", "solid", "dash")
+)
+p_average <- pnorm(-tau0 / sqrt(th0)) # the chance for an average person
+dial_chart <- plotly::plot_ly()
+for (d in names(dials)) {
+  for (j in seq_along(dials[[d]])) {
+    a <- modifyList(list(lam = lam0, tau = tau0, theta = th0), dials[[d]][[j]])
+    dial_chart <- dial_chart |>
+      plotly::add_trace(
+        type = "scatter", mode = "lines", x = tw, y = pnorm((a$lam * tw - a$tau) / sqrt(a$theta)),
+        name = names(dials[[d]])[j], visible = d == names(dials)[1], xhoverformat = ".1f",
+        line = list(color = looks$color[j], width = looks$width[j], dash = looks$dash[j]),
+        hovertemplate = paste0(names(dials[[d]])[j], " %{y:.0%}<extra></extra>")
+      )
+  }
+}
+dial_chart <- dial_chart |>
+  plotly::add_trace( # an average person, the same under every button
+    type = "scatter", mode = "markers", x = 0, y = p_average, name = "an average person", showlegend = FALSE,
+    marker = list(color = ink, size = 10), hovertemplate = "an average person %{y:.0%}<extra></extra>"
+  ) |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "Chance that i1 is put above i2 as Teamwork changes",
+      subtitle = sprintf(
+        "The buttons turn one dial at a time.<br>Drive and Calm are held at 0.<br>The dot is an average person: %s.",
+        format_percent(p = p_average)
+      )
+    ),
+    font = plotly_font, hovermode = "x unified", margin = list(l = 60, r = 20, t = 140, b = 55),
+    legend = list(x = 1.02, xanchor = "left", y = 1, yanchor = "top"),
+    xaxis = get_plotly_axis(title = "Teamwork level", range = c(-3, 3)),
+    yaxis = get_plotly_axis(title = "chance that i1 is put above i2", range = c(-0.02, 1.02), tickformat = ".0%"),
+    shapes = list(list( # the 50:50 line
+      type = "line", xref = "paper", x0 = 0, x1 = 1, y0 = 0.5, y1 = 0.5, layer = "below",
+      line = list(color = axis_col, width = 1)
+    )),
+    updatemenus = get_plotly_buttons( # above the plot: the curves leave none of its corners empty
+      labels = names(dials), yanchor = "bottom",
+      visible = lapply(seq_along(dials), function(k) c(rep(seq_along(dials) == k, each = 3), TRUE))
+    )
   )
+finish_plotly(chart = dial_chart)
 ```
 
-- **The loading $\lambda$ sets the direction and the steepness.** A bigger loading makes the chance change faster as Teamwork rises. A negative loading, like that of the negatively keyed i4, turns the curve downhill. In the left panel all three curves cross at Teamwork 0, the average person (the dot): there the loading has nothing to multiply.
-- **The threshold $\tau$ is the second statement's head start.** It slides the curve sideways: with Drive at 0, the 50:50 point sits at Teamwork = $\tau/\lambda$ = `r format_number(x = tau0 / lam0)` (middle panel). For i1 against i2, $\tau$ = `r format_number(x = tau0)` favors i2, so an average person puts i2 above i1 `r format_percent(p = 1 - pnorm(-tau0 / sqrt(th0)))` of the time.
+- **The loading $\lambda$ sets the direction and the steepness.** A bigger loading makes the chance change faster as Teamwork rises. A negative loading, like that of the negatively keyed i4, turns the curve downhill. Under the Loading button all three curves cross at Teamwork 0, the average person (the dot): there the loading has nothing to multiply.
+- **The threshold $\tau$ is the second statement's head start.** It slides the curve sideways: with Drive at 0, the 50:50 point sits at Teamwork = $\tau/\lambda$ = `r format_number(x = tau0 / lam0)` (Threshold button). For i1 against i2, $\tau$ = `r format_number(x = tau0)` favors i2, so an average person puts i2 above i1 `r format_percent(p = 1 - pnorm(-tau0 / sqrt(th0)))` of the time.
 - **The noise $\theta$ flattens the curve.** The noisier the comparison, the more slowly the chance changes with the trait.
 
 *In words:* the loading decides which way and how fast the chance changes with the trait, the threshold decides where the change happens, and the noise decides how sharp it is.
@@ -1639,24 +1998,44 @@ compute_gradient <- function(eta, y) {
 
 The heart of the weight is $y_r - p_r$: what Sam did minus what the current scores expected. An answer the current scores already predict ($p_r$ close to $y_r$) barely pushes; a surprising answer pushes hard. The figure shows the weight for a comparison with noise 1:
 
-```{r surprise-plot, fig.height = 4}
+```{r surprise-plot, fig.height = 4.6}
 #| code-fold: true
-zz <- seq(-3, 3, length.out = 300)
-wdf <- rbind(
-  data.frame(z = zz, w = dnorm(zz) / pnorm(zz), who = "Sam chose the first statement (y = 1)"),
-  data.frame(z = zz, w = -dnorm(zz) / (1 - pnorm(zz)), who = "Sam chose the second statement (y = 0)")
-)
-wlab <- data.frame(z = c(1.6, -1.6), w = c(0.75, -0.75), who = unique(wdf$who))
-ggplot(wdf, aes(z, w, color = who)) +
-  geom_hline(yintercept = 0, color = axis_col, linewidth = 0.4) +
-  geom_line(linewidth = 1) +
-  geom_text(data = wlab, aes(label = who), size = 3.6, color = ink) +
-  scale_color_manual(values = duo, guide = "none") +
-  labs(
-    title = "How hard one comparison pushes (the weight w)",
-    subtitle = "Positive = toward the first statement. On the left the current scores\nexpect the second statement to win; on the right, the first.",
-    x = "z: how strongly the current scores favor the first statement", y = "push w"
+zz <- seq(-3, 3, length.out = 151)
+pushes <- list( # the weight of a comparison with noise 1, after each answer: formula (9.3)
+  "y = 1" = list(
+    w = dnorm(zz) / pnorm(zz), label = "Sam chose the first<br>statement (y = 1)", at = c(2.95, 1.3), side = "right"
+  ),
+  "y = 0" = list(
+    w = -dnorm(zz) / (1 - pnorm(zz)), label = "Sam chose the second<br>statement (y = 0)", at = c(-2.95, -1.3),
+    side = "left"
   )
+)
+surprise <- plotly::plot_ly()
+for (j in seq_along(pushes)) {
+  surprise <- surprise |>
+    plotly::add_trace(
+      type = "scatter", mode = "lines", x = zz, y = pushes[[j]]$w, name = names(pushes)[j],
+      line = list(color = duo[j], width = 2.5), xhoverformat = ".2f",
+      hovertemplate = paste0(names(pushes)[j], ": push %{y:.2f}<extra></extra>")
+    )
+}
+surprise <- surprise |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "How hard one comparison pushes (the weight w)",
+      subtitle = "Positive = toward the first statement.<br>Left: the second is expected to win."
+    ),
+    font = plotly_font, showlegend = FALSE, hovermode = "x unified", margin = list(l = 60, r = 20, t = 83, b = 55),
+    xaxis = get_plotly_axis(title = "z: how strongly the current scores favor the first statement", range = c(-3, 3)),
+    yaxis = get_plotly_axis(title = "push w", zeroline = TRUE, zerolinecolor = axis_col, zerolinewidth = 1.5),
+    annotations = unname(lapply(pushes, function(pu) { # each line named in the empty corner by its flat end
+      return(list(
+        text = pu$label, x = pu$at[1], y = pu$at[2], xanchor = pu$side, align = pu$side, showarrow = FALSE,
+        font = list(color = ink, size = 13)
+      ))
+    })) # unnamed: plotly reads a named list as an object and leaves the names out
+  )
+finish_plotly(chart = surprise)
 ```
 
 If the current scores strongly expect the second statement to win (left) and Sam chose the first, the push is big. If they already expected the first statement to win (right), choosing it pushes almost nothing.
@@ -1670,7 +2049,7 @@ $$
 \tag{9.4}
 $$
 
-```{r tug-plot, fig.height = 4.2}
+```{r tug-plot, fig.height = 5.5}
 #| code-fold: true
 compute_forces <- function(eta, y) {
   z <- compute_z(eta = eta)
@@ -1685,23 +2064,57 @@ tug <- rbind(
   cbind(moment = "At the top: Sam's scores", compute_forces(eta = unname(eta_sam), y = y_sam))
 )
 tug$moment <- factor(tug$moment, levels = unique(tug$moment))
-tug_long <- rbind(
-  data.frame(tug[, c("moment", "trait")], force = "Push of the answers", value = tug$push),
-  data.frame(tug[, c("moment", "trait")], force = "Pull of the prior", value = tug$pull)
-)
-tug_long$force <- factor(tug_long$force, levels = c("Push of the answers", "Pull of the prior"))
-ggplot(tug_long, aes(value, trait)) +
-  geom_vline(xintercept = 0, color = axis_col, linewidth = 0.4) +
-  geom_col(aes(fill = force), position = position_dodge(width = 0.72), width = 0.62) +
-  geom_point(data = tug, aes(x = net, y = trait, shape = "Net force"), size = 3, color = ink) +
-  facet_wrap(~moment) +
-  scale_fill_manual(values = duo) +
-  scale_shape_manual(values = 18) +
-  labs(
-    title = "The answers push, the prior pulls",
-    subtitle = "At the top the two are equal and opposite, so the net force is zero",
-    x = "force (positive = toward a higher score)", y = NULL
+forces <- c("Push of the answers" = "push", "Pull of the prior" = "pull")
+domains <- list(c(0.58, 1), c(0, 0.42)) # the start above, the top under it
+reach <- 1.1 * max(abs(unlist(tug[, c("push", "pull", "net")]))) # the same room on both sides of 0
+tug_chart <- plotly::plot_ly()
+for (k in seq_along(levels(tug$moment))) {
+  m <- tug[tug$moment == levels(tug$moment)[k], ]
+  for (f in names(forces)) {
+    tug_chart <- tug_chart |>
+      plotly::add_trace(
+        type = "bar", orientation = "h", x = m[[forces[[f]]]], y = as.character(m$trait), name = f, legendgroup = f,
+        showlegend = k == 1, xaxis = c("x", "x2")[k], yaxis = c("y", "y2")[k],
+        marker = list(color = duo[[match(f, names(forces))]]), hovertemplate = paste0(f, " %{x:.2f}<extra></extra>")
+      )
+  }
+  tug_chart <- tug_chart |>
+    plotly::add_trace(
+      type = "scatter", mode = "markers", x = m$net, y = as.character(m$trait), name = "Net force",
+      legendgroup = "net", showlegend = k == 1, xaxis = c("x", "x2")[k], yaxis = c("y", "y2")[k],
+      marker = list(color = ink, size = 13, symbol = "diamond", line = list(color = "white", width = 1)),
+      hovertemplate = "Net force %{x:.2f}<extra></extra>"
+    )
+}
+tug_chart <- tug_chart |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "The answers push, the prior pulls",
+      subtitle = "At the top the two are equal and<br>opposite, so the net force is zero."
+    ),
+    font = plotly_font, barmode = "group", bargap = 0.35, hovermode = "y unified",
+    margin = list(l = 85, r = 20, t = 105, b = 90),
+    legend = list(orientation = "h", x = 0, xanchor = "left", y = -0.2, yanchor = "top"),
+    xaxis = get_plotly_axis(
+      title = "", range = c(-reach, reach), zeroline = TRUE, zerolinecolor = axis_col, anchor = "y"
+    ),
+    xaxis2 = get_plotly_axis(
+      title = "force (+ = toward a higher score)", range = c(-reach, reach), zeroline = TRUE,
+      zerolinecolor = axis_col, anchor = "y2", matches = "x"
+    ),
+    yaxis = get_plotly_axis( # Teamwork on top
+      title = "", domain = domains[[1]], anchor = "x", categoryorder = "array", categoryarray = unname(rev(traits)),
+      showgrid = FALSE
+    ),
+    yaxis2 = get_plotly_axis(
+      title = "", domain = domains[[2]], anchor = "x2", categoryorder = "array", categoryarray = unname(rev(traits)),
+      showgrid = FALSE
+    ),
+    annotations = lapply(seq_along(levels(tug$moment)), function(k) {
+      return(get_plotly_panel_title(text = sprintf("<b>%s</b>", levels(tug$moment)[k]), y = domains[[k]][2]))
+    })
   )
+finish_plotly(chart = tug_chart)
 ```
 
 ```{r tug-numbers, include = FALSE}
