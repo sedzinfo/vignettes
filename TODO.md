@@ -35,3 +35,12 @@
   the three semPlot path diagrams (estimates, standardized estimates, paths) are now in a closed box
   at the end of the page. Their labels cover each other, and the loadings chart shows the same
   estimates. Keep them, or remove them? Your decision.
+- `illustration/R/code_golemworldbank.R` (found 17/12/2026) is a copy of `indicator_change()`, which
+  golemworldbank renamed `compute_indicator_change()` on 17/12. The copy still works under the old
+  name. To follow the package, copy the function again from `golemworldbank/R/fct_change.R` with
+  its commit id, and use the new name in `illustration/ILLUSTRATION_EURO_CRISIS.Rmd` (lines 36,
+  361, 363, 367, 438 and 448) and `illustration/ILLUSTRATION_GREECE_SINCE_2000.Rmd` (lines 35, 298,
+  300, 314, 383 and 400), then render both pages again. Their text and Packages lists name
+  `indicator_change()` of golemworldbank, a page its site will not have after the rebuild. The
+  header of the copy also says that golemworldbank keeps its data in Git LFS, which it no longer
+  does.
