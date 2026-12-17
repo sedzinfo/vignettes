@@ -34,8 +34,4 @@
 - `example/EXAMPLE_TIRT.rmd` (made over 17/12/2026 as "Thurstonian IRT Scoring with thurstonianIRT"):
   the three semPlot path diagrams (estimates, standardized estimates, paths) are now in a closed box
   at the end of the page. Their labels cover each other, and the loadings chart shows the same
-  estimates. Keep them, or remove them? Your decision. The page no longer uses the knitr cache, so the
-  local `quarto/example/EXAMPLE_TIRT_cache/` (ignored by git) can be deleted too. Their chunk is now
-  called `sem-paths`, so `quarto/example/_freeze/EXAMPLE_TIRT/figure-html/plot-1.png` to `plot-3.png`
-  (the old page's path diagrams, 11/11/2026) are no longer used, but every render copies them
-  to `docs/example/EXAMPLE_TIRT_files/figure-html/`. Delete them in both places? Your decision.
+  estimates. Keep them, or remove them? Your decision.
