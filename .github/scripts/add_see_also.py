@@ -58,8 +58,6 @@ PAGES = {   # "<site>/<page>": [(target, note, or None for the target's own desc
                                           "functions of Thurstonian IRT")],
     "example/EXAMPLE_TIRT_SCORING": [("golemirt", "an interactive app for item response theory, with the response "
                                                   "functions of Thurstonian IRT")],
-    "example/EXAMPLE_TIRT_SCORING_GR": [("golemirt", "διαδραστική εφαρμογή για τη θεωρία απόκρισης ερωτημάτων "
-                                                     "(IRT), με τις συναρτήσεις απόκρισης του Thurstonian IRT")],
     "validation/VALIDATION_VIQT": [("golemirt", None), ("rsnp", None)],
     "validation/VALIDATION_OCEAN": [("golemcat", IPIP)],
     "validation/VALIDATION_DESCRIPTIVES_OCEAN": [("golemcat", IPIP)],

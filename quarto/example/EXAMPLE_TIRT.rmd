@@ -1,214 +1,810 @@
 ---
-title: "Thurstonian IRT Example"
-description: "Thurstonian IRT for forced-choice questionnaires with the thurstonianIRT package: rankings coded as pairwise outcomes, model fit in lavaan and trait scores."
+title: "Thurstonian IRT Scoring with thurstonianIRT"
+description: "Scoring a forced-choice questionnaire with the thurstonianIRT package, step by step: the rankings coded as pairwise comparisons, the model written and fitted in lavaan and in Stan, its fit checked, and a score with its uncertainty for every person."
 author: ""
 ---
 
-```{r options,echo=FALSE,warning=FALSE,message=FALSE}
-directory<-if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path),"/") else ""
+```{css, echo = FALSE}
+/* this page only: the six steps at the top and the trait tags; everything else comes from the site
+   (../_shared/styles.scss) */
+.flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.7rem 1.6rem; margin: 1.3rem 0 1.6rem; }
+.flow-step { position: relative; border: 1px solid #cfe0f6; border-radius: 8px; padding: 0.6rem 0.7rem; background: #f2f7fe; font-size: 0.9rem; line-height: 1.4; }
+.flow-step b { display: block; color: #1757ac; margin-bottom: 0.2rem; }
+/* an arrow to the next step in the gap between two steps of a row; a row does not end in an arrow */
+.flow-step:not(:nth-child(3n)):not(:last-child)::after { content: "→"; position: absolute; top: 50%; right: -1.3rem; transform: translateY(-50%); color: #666666; font-size: 1.1rem; }
+/* phones: one step under the other, with an arrow down between them */
+@media (max-width: 575.98px) {
+  .flow { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+  .flow .flow-step:not(:last-child)::after { content: "↓"; position: absolute; top: auto; bottom: -1.45rem; right: auto; left: 50%; transform: translateX(-50%); color: #666666; font-size: 1.1rem; }
+}
+.tag { display: inline-block; font-size: 0.74em; padding: 0 0.45em; border-radius: 999px; border: 1.5px solid; color: #191919; white-space: nowrap; vertical-align: 1px; }
+.tag-teamwork { border-color: #257de0; background: #eef5fd; }
+.tag-drive { border-color: #f47230; background: #fef1ea; }
+.tag-calm { border-color: #00b894; background: #e8f8f4; }
+```
+
+```{r setup, include = FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
 source(paste0(directory, "R/code_options.R"))
+# no knitr cache: every number in the text comes from the chunks, and a plotly chart restored from the
+# cache next to one that runs again can get the same id and not draw
+knitr::opts_chunk$set(cache = FALSE)
+options(width = 100)
 
+##########################################################################################
+# TRAITS, STATEMENTS AND COLORS
+##########################################################################################
+# the data know the traits as t1, t2 and t3 (lavaan calls them trait1, trait2 and trait3) and the statements
+# as i1 to i12; the nicknames and the wordings are invented, the same as on the page Thurstonian IRT Scoring
+traits <- c(t1 = "Teamwork", t2 = "Drive", t3 = "Calm")
+trait_cols <- c(Teamwork = "#257de0", Drive = "#f47230", Calm = "#00b894")
+wordings <- c(
+  i1 = "I enjoy working with other people", i2 = "I set myself ambitious goals",
+  i3 = "I stay relaxed under pressure", i4 = "I prefer to work on my own",
+  i5 = "I keep going when things get hard", i6 = "I rarely get upset",
+  i7 = "I like helping my colleagues", i8 = "I want to be the best at what I do",
+  i9 = "I worry about small things", i10 = "I share the credit with my team",
+  i11 = "I am happy with ‘good enough’", i12 = "I take setbacks calmly"
+)
+get_trait_name <- function(code) {
+  # the nickname of a trait from the name the package or lavaan gives it: "t2" and "trait2" are both Drive
+  return(unname(traits[sub("^trait", "t", code)]))
+}
+ink <- "#191919"
+ink2 <- "#666666"
+grid_col <- "#e7e7e7"
+axis_col <- "#c2c2c2"
+
+##########################################################################################
+# PLOTLY CHARTS
+##########################################################################################
+# the charts share one look with the page Thurstonian IRT Scoring: the page font, a title with a smaller
+# subtitle under it, gray axes, and buttons that show which one is chosen
+plotly_font <- list(family = "Lato, Helvetica, Arial, sans-serif", color = ink)
+get_plotly_title <- function(title, subtitle) {
+  # the title hangs from the top of the chart; the chart's top margin must leave it room (about 47 px
+  # with one subtitle line, 69 with two). On phones the site's _mobile.html wraps the title at the
+  # title's font size, the subtitle too, so subtitle lines (split with <br>) are kept to 38 characters or fewer
+  return(list(
+    text = sprintf("%s<br><sup>%s</sup>", title, subtitle), x = 0.02, xanchor = "left",
+    yref = "container", y = 1, yanchor = "top", pad = list(t = 12), font = list(size = 17)
+  ))
+}
+get_plotly_axis <- function(title, ...) {
+  axis <- list(
+    title = list(text = title, font = list(color = ink2)), tickfont = list(color = ink2),
+    gridcolor = grid_col, linecolor = axis_col, showline = TRUE, zeroline = FALSE
+  )
+  return(modifyList(axis, list(...)))
+}
+get_plotly_buttons <- function(labels, visible) {
+  # buttons in a row at the top left of the plot; button k shows the traces where visible[[k]] is TRUE.
+  # Plotly draws the chosen button #F4FAFF, almost white, whatever bgcolor says, so the other buttons get a
+  # darker color, or nobody could tell which one is chosen
+  buttons <- lapply(seq_along(labels), function(k) {
+    return(list(label = labels[[k]], method = "update", args = list(list(visible = as.list(unname(visible[[k]]))))))
+  })
+  return(list(list(
+    type = "buttons", direction = "right", x = 0.02, y = 1, xanchor = "left", yanchor = "top", active = 0,
+    bgcolor = "#d5dce6", bordercolor = axis_col, buttons = buttons
+  )))
+}
+get_rgba <- function(color, alpha) {
+  # a color with some transparency, written as plotly wants it: "#257de0" with alpha 0.12 is
+  # "rgba(37, 125, 224, 0.12)"
+  return(sprintf("rgba(%s, %s)", paste(grDevices::col2rgb(color), collapse = ", "), alpha))
+}
+finish_plotly <- function(chart) {
+  # the last step of every chart: the mode bar without the plotly logo and without tools nothing here
+  # needs; then build the chart once, drop plotly's second copy of every number ("attrs"), and keep one
+  # hover template per trace, which plotly for R would repeat for every point
+  chart <- plotly::config(chart,
+    scrollZoom = FALSE, displaylogo = FALSE,
+    modeBarButtonsToRemove = c("select2d", "lasso2d", "hoverClosestCartesian", "hoverCompareCartesian", "toggleSpikelines")
+  )
+  built <- plotly::plotly_build(chart)
+  built$x$attrs <- NULL
+  for (k in seq_along(built$x$data)) {
+    template <- built$x$data[[k]]$hovertemplate
+    if (length(unique(template)) == 1) built$x$data[[k]]$hovertemplate <- template[[1]]
+  }
+  return(built)
+}
+
+##########################################################################################
+# SMALL FORMATTING HELPERS
+##########################################################################################
+format_number <- function(x, d = 2) {
+  return(formatC(as.numeric(x), format = "f", digits = d))
+}
+format_signed <- function(x, d = 2) {
+  return(sub("^-", "−", format_number(x = x, d = d)))
+}
+format_interval <- function(estimate, lower, upper, d = 2) {
+  # for a table cell: an estimate, with its 95% interval in small gray type on a second line, so that the
+  # columns stay narrow on a phone
+  return(sprintf(
+    "%s<br><span class='text-muted small'>%s to %s</span>", format_signed(x = estimate, d = d),
+    format_signed(x = lower, d = d), format_signed(x = upper, d = d)
+  ))
+}
+format_tag <- function(trait, sign = 1) {
+  # a trait name in its color, with + for a positively keyed statement and − for a negatively keyed one
+  return(sprintf("<span class='tag tag-%s'>%s %s</span>", tolower(trait), trait, ifelse(sign > 0, "+", "−")))
+}
+generate_table <- function(df, caption = NULL, align = NULL) {
+  # the classes Quarto gives the site's markdown tables, so that every table of the page looks the same
+  return(knitr::kable(df,
+    format = "html", caption = caption, align = align, escape = FALSE, row.names = FALSE,
+    table.attr = 'class="table table-sm table-striped small"'
+  ))
+}
 ```
 
-## Load
+## Introduction
 
-```{r library,message=FALSE,warning=FALSE}
+A forced-choice questionnaire shows statements in small groups, called blocks, and asks people to rank the statements of each block: which one is most like you, which one least. Nobody can say yes to everything, so it is harder to paint a rosy picture than on a rating scale. But rankings cannot simply be added up. Everyone hands out the same ranks in every block, so everyone ends up with the same total. Scores counted this way, called *ipsative*, say which traits are strongest *within* a person, not who has more of a trait than whom.
+
+The **Thurstonian IRT** model of Brown and Maydeu-Olivares (2011) gets around this. It sees each ranking as the result of hidden comparisons between the statements, and gives every person ordinary trait scores that can be compared between people. The **thurstonianIRT** package (Bürkner, 2019) does the hard work: it writes the model for you and fits it in lavaan, Mplus or Stan. This page goes from the answers to the scores in six steps:
+
+<div class="flow">
+<div class="flow-step"><b>1 · Describe the questionnaire</b>which statement measures which trait: <code>set_block()</code></div>
+<div class="flow-step"><b>2 · Code the rankings</b>each block becomes three yes-or-no comparisons</div>
+<div class="flow-step"><b>3 · Prepare the data</b>one row per person and comparison: <code>make_TIRT_data()</code></div>
+<div class="flow-step"><b>4 · Fit the model</b>in lavaan or in Stan: <code>fit_TIRT_lavaan()</code>, <code>fit_TIRT_stan()</code></div>
+<div class="flow-step"><b>5 · Check the fit</b>does the model describe the answers, and what did it find? <code>gof()</code></div>
+<div class="flow-step"><b>6 · Score people</b>a score on every trait, and how sure it is: <code>predict()</code></div>
+</div>
+
+To see how a ranking becomes a score by hand, formula by formula, read [Thurstonian IRT Scoring](EXAMPLE_TIRT_SCORING.Rmd). It uses the same answers and the same lavaan model as this page.
+
+## The example
+
+```{r packages}
 library(thurstonianIRT)
+data("triplets")
+n_people <- nrow(triplets)
 ```
 
-The model is the Thurstonian IRT model of Brown and Maydeu-Olivares (2011), fitted with the thurstonianIRT package (Bürkner, Schulte & Holling, 2019).
+The answers come with the package. `triplets` holds the answers of `r n_people` simulated people, the first 200 of 2,000 that Brown and Maydeu-Olivares (2012) generated for their guide to fitting the model in Mplus. The questionnaire has twelve statements in four blocks of three, called triplets, and each block has one statement for each of three traits.
 
-## The data
+The data know the traits only as t1, t2 and t3, and the statements only as i1 to i12. To make the example easier to follow, this page calls the traits Teamwork, Drive and Calm and gives the statements wordings. The nicknames and the wordings are **invented**, the same as on [Thurstonian IRT Scoring](EXAMPLE_TIRT_SCORING.Rmd).
 
-Forced-choice rankings must be expressed as binary pairwise outcomes: for each pair {i, k} in a block, y = 1 if item i is preferred to item k and 0 otherwise (Brown & Maydeu-Olivares, 2011).
-In the examples below, rank 1 denotes the most preferred item.
-The `triplets` data are already in this pairwise format; raw ranks could instead be passed to `make_TIRT_data(..., format = "ranks", direction = "smaller")`, which performs this recoding automatically.
+## Step 1 · Describe the questionnaire
 
-### Example 1
+`set_block()` describes one block: its statements, the trait each one measures, and its sign. A sign of 1 marks a positively keyed statement, one that people with more of the trait like more. A sign of −1 marks a negatively keyed statement, one that people with more of the trait like *less*, such as "I prefer to work on my own" for Teamwork. The four blocks are added together with `+`:
 
-| Rank | Rank | Rank | 
-|------|------|------|
-| A    | B    | C    |
-| 1    | 2    | 3    |
+```{r blocks}
+blocks <- set_block(items = c("i1", "i2", "i3"), traits = c("t1", "t2", "t3"), signs = c(1, 1, 1)) +
+  set_block(items = c("i4", "i5", "i6"), traits = c("t1", "t2", "t3"), signs = c(-1, 1, 1)) +
+  set_block(items = c("i7", "i8", "i9"), traits = c("t1", "t2", "t3"), signs = c(1, 1, -1)) +
+  set_block(items = c("i10", "i11", "i12"), traits = c("t1", "t2", "t3"), signs = c(1, -1, 1))
+```
 
-| binary | binary | binary | 
-|--------|--------|--------|
-| {A, B} | {A, C} | {B, C} |
-|   1    |    1   |   1    |
+The table reads the questionnaire back from `blocks`:
 
+```{r questionnaire}
+#| code-fold: true
+questionnaire <- do.call(rbind, lapply(seq_along(blocks$blocks), function(b) {
+  block <- blocks$blocks[[b]]
+  return(data.frame(block = b, item = block$items, trait = get_trait_name(code = block$traits), sign = block$signs))
+}))
+generate_table(
+  df = data.frame(
+    Block = questionnaire$block,
+    Statement = sprintf("%s · %s", questionnaire$item, wordings[questionnaire$item]),
+    Measures = format_tag(trait = questionnaire$trait, sign = questionnaire$sign)
+  ),
+  caption = "The questionnaire: + marks a positively keyed statement, − a negatively keyed one", align = "cll"
+)
+```
 
-### Example 2
+```{r questionnaire-guard, include = FALSE}
+negative_items <- questionnaire$item[questionnaire$sign < 0]
+stopifnot(
+  nrow(questionnaire) == 12, length(blocks$blocks) == 4, all(table(questionnaire$block, questionnaire$trait) == 1),
+  identical(negative_items, c("i4", "i9", "i11"))
+)
+```
 
-| Rank | Rank | Rank | 
-|------|------|------|
-| A    | B    | C    |
-| 2    | 1    | 3    |
+Three of the twelve statements are negatively keyed: `r knitr::combine_words(negative_items, oxford_comma = FALSE)`. That is a good thing. Simulation studies (Brown & Maydeu-Olivares, 2011; Bürkner, Schulte & Holling, 2019) found that questionnaires which mix positively and negatively keyed statements work much better than questionnaires in which every statement is positively keyed; the scores of the latter can still behave partly like ipsative ones.
 
-| binary | binary | binary | 
-|--------|--------|--------|
-| {A, B} | {A, C} | {B, C} |
-|   0    |    1   |   1    |
+## Step 2 · Code the rankings
 
-## The coded data
+In each block a person puts the three statements in order, from most to least like them. The model does not use the order itself, but the three comparisons hidden in it. For statements A, B and C: is A above B? Is A above C? Is B above C? Each answer is 1 for yes, when the first statement of the pair is ranked higher, and 0 for no. A block of three can be put in order in six ways, and each order gives its own three answers:
 
-```{r load}
-data("triplets")
+```{r orders}
+#| code-fold: true
+compute_answers <- function(order) {
+  # the three answers of one order of A, B and C: 1 when the first statement of the pair is ranked higher
+  position <- match(c("A", "B", "C"), order)
+  return(c(
+    "A above B?" = as.integer(position[1] < position[2]),
+    "A above C?" = as.integer(position[1] < position[3]),
+    "B above C?" = as.integer(position[2] < position[3])
+  ))
+}
+orders <- list(c("A", "B", "C"), c("A", "C", "B"), c("B", "A", "C"), c("B", "C", "A"), c("C", "A", "B"), c("C", "B", "A"))
+order_answers <- t(sapply(orders, function(o) {
+  return(compute_answers(order = o))
+}))
+generate_table(
+  df = data.frame("Order, most like me first" = sapply(orders, paste, collapse = ", "), order_answers, check.names = FALSE),
+  caption = "The six orders of a block and their three answers", align = "lccc"
+)
+```
+
+For example, the order A, B, C gives 1, 1, 1, and the order B, A, C gives 0, 1, 1: swapping A and B changes only the answer about A and B. Three answers of 0 or 1 could form 2 × 2 × 2 = 8 patterns, but only the six in the table come from an order. The other two, 1, 0, 1 and 0, 1, 0, go round in a circle (A above B and B above C, but C above A), and no ranking gives them.
+
+The `triplets` data are already coded this way: one column per comparison (`i1i2` is i1 against i2) and one row per person.
+
+```{r show-triplets}
 head(triplets)
 ```
 
-## Define blocks
+To read a block's order back from its answers, count the comparisons each statement wins: the first place wins both of its comparisons, the second place one, the last place none.
 
-```{r blocks}
-blocks<-set_block(c("i1","i2","i3"),
-                  traits=c("t1","t2","t3"),
-                  signs=c(1,1,1))+  
-  set_block(c("i4","i5","i6"),
-            traits=c("t1","t2","t3"),
-            signs=c(-1,1,1))+
-  set_block(c("i7","i8","i9"),
-            traits=c("t1","t2","t3"),
-            signs=c(1,1,-1))+
-  set_block(c("i10","i11","i12"),
-            traits=c("t1","t2","t3"),
-            signs=c(1,-1,1))
-data.frame(blocks$blocks)
+```{r wins}
+compute_wins <- function(answers, items) {
+  # how many of its two comparisons each statement of a block wins, one row per person, from the block's
+  # three 0/1 answers (1 = the first statement of the pair is preferred)
+  y12 <- answers[[paste0(items[1], items[2])]]
+  y13 <- answers[[paste0(items[1], items[3])]]
+  y23 <- answers[[paste0(items[2], items[3])]]
+  wins <- cbind(y12 + y13, (1 - y12) + y23, (1 - y13) + (1 - y23))
+  colnames(wins) <- items
+  return(wins)
+}
+compute_wins(answers = head(triplets, 3), items = c("i1", "i2", "i3")) # block 1 of the first three people
 ```
 
-## Triplets
-
-```{r triplets}
-data_tirt<-make_TIRT_data(data=triplets,blocks=blocks,direction="larger",format="pairwise",family="bernoulli",range=c(0,1))
-
-data_sem<-make_sem_data(data=data_tirt)
-data_stan<-make_stan_data(data=data_tirt)
-
-spesification_lavaan<-make_lavaan_code(data_tirt)
-spesification_mplus<-make_mplus_code(data_tirt)
-
+```{r wins-guard, include = FALSE}
+wins_block1 <- compute_wins(answers = triplets, items = c("i1", "i2", "i3"))
+order_first <- colnames(wins_block1)[order(-wins_block1[1, ])] # the first person's order in block 1
+# in a circle every statement wins exactly one comparison; count such blocks among all the answers
+n_circles <- sum(sapply(blocks$blocks, function(block) {
+  wins <- compute_wins(answers = triplets, items = block$items)
+  return(sum(apply(wins, 1, function(w) all(w == 1))))
+}))
+stopifnot(
+  nrow(unique(order_answers)) == 6, identical(unname(order_answers[1, ]), c(1L, 1L, 1L)),
+  identical(unname(order_answers[3, ]), c(0L, 1L, 1L)),
+  identical(order_first, c("i3", "i1", "i2")), n_circles == 0
+)
 ```
 
-## Model Specification
-```{r spesification}
-# Specification in lavaan
-cat(spesification_lavaan)
+The first person put `r order_first[1]` first ("`r wordings[[order_first[1]]]`"), then `r order_first[2]` ("`r wordings[[order_first[2]]]`"), then `r order_first[3]` ("`r wordings[[order_first[3]]]`"). On [Thurstonian IRT Scoring](EXAMPLE_TIRT_SCORING.Rmd) this person is called Sam. None of the `r n_people` people has a circle in any block, as it should be with answers that come from rankings.
 
-# Specification in MPLUS
-cat(spesification_mplus$TITLE)
-cat(spesification_mplus$DATA)
-cat(spesification_mplus$VARIABLE)
-cat(spesification_mplus$ANALYSIS)
-cat(spesification_mplus$MODEL)
-cat(spesification_mplus$MODELCONSTRAINT)
-cat(spesification_mplus$SAVEDATA)
+## Step 3 · Prepare the data
 
+`make_TIRT_data()` turns the answers into the long format the package works with. `format = "pairwise"` says that the data hold 0/1 comparisons, `direction = "larger"` that 1 means the first statement of the pair was preferred, and `family = "bernoulli"` that every answer is a 0 or a 1:
+
+```{r data-tirt}
+data_tirt <- make_TIRT_data(
+  data = triplets, blocks = blocks, direction = "larger", format = "pairwise", family = "bernoulli", range = c(0, 1)
+)
+data_tirt
 ```
 
+There is one row per person and comparison, `r n_people` × 12 = `r format(nrow(data_tirt), big.mark = ",")` rows. Each row says which two statements were compared (`item1`, `item2`), in which block, which traits they measure (`trait1`, `trait2`) and with which signs, and what the answer was (`response`).
 
-## Model fit
+The package can also hand you the same data in the shape that lavaan and Mplus read, and in the shape that Stan reads. The fitting functions below make these themselves, so you need them only to fit the model with your own code:
 
-```{r fit, cache=TRUE}
-fit_lavaan<-fit_TIRT_lavaan(data_tirt,control=list(maxiter=1000))
-# fit_mplus<-fit_TIRT_mplus(data_tirt)
-fit_stan<-fit_TIRT_stan(data_tirt)
-model<-fit_lavaan$fit 
-
-predict(fit_lavaan,newdata=data_tirt)
-
+```{r data-other}
+data_sem <- make_sem_data(data = data_tirt) # one row per person, one column per comparison: for lavaan and Mplus
+data_stan <- make_stan_data(data = data_tirt) # a list of numbers and indices: for Stan
 ```
 
-## Plot Model
+::: {.callout-tip collapse="true" title="Have the ranks themselves? make_TIRT_data() codes them for you"}
+Give `make_TIRT_data()` one column per statement, holding its rank within its block, with `format = "ranks"`, and `direction = "smaller"` when rank 1 means most like me. Here the ranks are rebuilt from the answers in `triplets` (a statement with 2 wins is ranked 1, with 1 win 2, with no wins 3) and coded again. The 0/1 answers come out the same:
 
-```{r plot,fig.height=7}
-semPlot::semPaths(model,what="est",rotation=2,reorder=FALSE)
-semPlot::semPaths(model,what="std",rotation=2,reorder=FALSE)
-semPlot::semPaths(model,what="paths",rotation=2,reorder=FALSE)
+```{r ranks}
+ranks <- as.data.frame(do.call(cbind, lapply(blocks$blocks, function(block) {
+  return(3 - compute_wins(answers = triplets, items = block$items))
+})))
+head(ranks, 3)
+data_from_ranks <- make_TIRT_data(
+  data = ranks, blocks = blocks, direction = "smaller", format = "ranks", family = "bernoulli", range = c(0, 1)
+)
+identical(data_from_ranks$response, data_tirt$response)
+```
+:::
+
+```{r ranks-guard, include = FALSE}
+stopifnot(nrow(data_tirt) == n_people * 12, identical(data_from_ranks$response, data_tirt$response))
 ```
 
-## Evaluate Model
+## Step 4 · Fit the model
+
+### What the package writes for you
+
+Behind every comparison the model imagines a hidden number for each of the two statements, its *utility*: how much the person likes the statement at that moment. A statement's utility is its average appeal, plus its *loading* times the person's trait, plus some random noise. The person puts A above B when A's utility is the higher one. From the answers of many people the model learns each statement's loading and how the traits go together; after that, a person's answers give their scores. [Thurstonian IRT Scoring](EXAMPLE_TIRT_SCORING.Rmd) explains this model slowly, with pictures.
+
+In lavaan's language, each comparison is a variable that loads on the traits of its two statements, the second loading with a minus sign, and a statement keeps the same loading in every comparison it is part of. The package writes this for you, for Mplus too:
+
+```{r model-code}
+code_lavaan <- make_lavaan_code(data = data_tirt)
+code_mplus <- make_mplus_code(data = data_tirt)
+```
+
+The lavaan model is `r length(strsplit(code_lavaan, "\n")[[1]])` lines long. Open the boxes to read it:
+
+::: {.callout-note collapse="true" title="The lavaan model that make_lavaan_code() writes"}
+```{r show-code-lavaan}
+cat(code_lavaan)
+```
+:::
+
+::: {.callout-note collapse="true" title="The same model for Mplus, from make_mplus_code()"}
+```{r show-code-mplus}
+cat(code_mplus$TITLE)
+cat(code_mplus$DATA)
+cat(code_mplus$VARIABLE)
+cat(code_mplus$ANALYSIS)
+cat(code_mplus$MODEL)
+cat(code_mplus$MODELCONSTRAINT)
+cat(code_mplus$SAVEDATA)
+```
+:::
+
+### Fit it in lavaan
+
+lavaan fits the model with the estimator that thurstonianIRT chooses for 0/1 answers, ULSMV (unweighted least squares, with robust standard errors and a mean- and variance-adjusted χ² test):
+
+```{r lavaan-start, include = FALSE}
+time_start <- Sys.time()
+```
+
+```{r fit-lavaan}
+fit_lavaan <- fit_TIRT_lavaan(data = data_tirt, control = list(maxiter = 1000))
+# fit_mplus <- fit_TIRT_mplus(data = data_tirt) # the same in Mplus, a commercial program that must be installed
+model <- fit_lavaan$fit # the lavaan model itself, for lavaan's own functions
+```
+
+```{r lavaan-end, include = FALSE}
+seconds_lavaan <- as.numeric(difftime(Sys.time(), time_start, units = "secs"))
+```
+
+It took `r format_number(x = seconds_lavaan, d = 1)` seconds.
+
+### Fit it in Stan
+
+Stan fits the same model the Bayesian way. Instead of looking for the single best value of each parameter, it draws thousands of plausible values of every parameter and of every person's scores, in four independent runs called chains. Bayesian models start from priors, beliefs held before seeing the data; the package sets them for you, for example loadings near 1, or near −1 for negatively keyed statements. Here the four chains ran side by side:
+
+```{r stan-start, include = FALSE}
+time_start <- Sys.time()
+```
+
+```{r fit-stan}
+fit_stan <- fit_TIRT_stan(data = data_tirt, chains = 4, cores = 4, seed = 2026, refresh = 0)
+```
+
+```{r stan-end, include = FALSE}
+seconds_stan <- as.numeric(difftime(Sys.time(), time_start, units = "secs"))
+```
+
+It took `r format_number(x = seconds_stan, d = 0)` seconds. Before using the draws, check that the four chains agree. R-hat compares them, in the improved version of Vehtari et al. (2021), and values below 1.01 mean that they found the same answer:
+
+```{r rhat}
+draws <- as.array(fit_stan$fit) # the draws after the warm-up: iterations × chains × parameters
+rhat <- apply(draws, 3, rstan::Rhat)
+max(rhat, na.rm = TRUE) # NA for the parameters that are fixed and do not vary
+```
+
+```{r rhat-guard, include = FALSE}
+stopifnot(max(rhat, na.rm = TRUE) < 1.01)
+```
+
+The largest is `r format_number(x = max(rhat, na.rm = TRUE), d = 3)`, so the chains agree.
+
+## Step 5 · Check the fit
+
+### Does the model describe the answers?
+
+`gof()` gives the χ² test of the model and its RMSEA, with one correction:
+
+```{r gof}
+gof(object = fit_lavaan)
+```
+
+```{r gof-numbers, include = FALSE}
+fit_gof <- gof(object = fit_lavaan)
+fit_indices <- lavaan::fitMeasures(object = model, fit.measures = c("df.scaled", "cfi.scaled", "tli.scaled", "srmr"))
+n_blocks <- length(blocks$blocks)
+```
+
+lavaan counts `r fit_indices[["df.scaled"]]` degrees of freedom. But with blocks of three, the comparisons of each block hold one piece of information twice, which lavaan does not know, so the model really has `r fit_indices[["df.scaled"]]` − `r n_blocks` = `r fit_gof[["df"]]` (Brown & Maydeu-Olivares, 2012). `gof()` makes this correction and computes the p-value and the RMSEA again. The table adds three indices that lavaan computes, with the usual rules of thumb (Hu & Bentler, 1999):
+
+```{r fit-table}
+#| code-fold: true
+# &nbsp; keeps each number next to its name when the column wraps on a phone
+fit_table <- data.frame(
+  Index = c("χ² test", "RMSEA", "CFI", "TLI", "SRMR"),
+  Value = c(
+    sprintf(
+      "χ²&nbsp;=&nbsp;%s, df&nbsp;=&nbsp;%d<br>p&nbsp;=&nbsp;%s", format_number(x = fit_gof[["chi_sq"]], d = 1),
+      as.integer(fit_gof[["df"]]), format_number(x = fit_gof[["p_val"]])
+    ),
+    format_number(x = c(fit_gof[["RMSEA"]], fit_indices[c("cfi.scaled", "tli.scaled", "srmr")]), d = 3)
+  ),
+  "Good fit when" = c("p is above 0.05", "0.06 or less", "0.95 or more", "0.95 or more", "0.08 or less"),
+  good = c(
+    fit_gof[["p_val"]] > 0.05, fit_gof[["RMSEA"]] <= 0.06, fit_indices[["cfi.scaled"]] >= 0.95,
+    fit_indices[["tli.scaled"]] >= 0.95, fit_indices[["srmr"]] <= 0.08
+  ),
+  check.names = FALSE
+)
+# a mark after each value, ✓ for a good fit and ✗ for a poor one, instead of a fourth column
+fit_table$Value <- paste0(fit_table$Value, "&nbsp;", ifelse(fit_table$good, "✓", "✗"))
+generate_table(
+  df = fit_table[, c("Index", "Value", "Good fit when")],
+  caption = "How well the model fits (the χ² test and the RMSEA with gof()'s correction)", align = "lll"
+)
+```
+
+```{r fit-guard, include = FALSE}
+stopifnot(fit_gof[["df"]] == fit_indices[["df.scaled"]] - n_blocks, all(fit_table$good))
+```
+
+By all five, the model fits the answers well. That is no surprise: the answers were simulated from this kind of model. With real answers, a poor fit would be the time to read the full lavaan output at the end of the page, modification indices included.
+
+### How strongly each statement reflects its trait
+
+A statement's loading says how much its utility moves with its trait: the further it is from 0, the more the statement's place in the ranking tells about the trait. The figure shows lavaan's loadings; pointing at a dot shows the statement and its numbers.
+
+```{r loadings-plot, fig.height = 5}
+#| code-fold: true
+# lavaan names the loading of statement k Lk, or Lkn where the statement is the second of a pair, with the
+# opposite sign; turn the Lkn back and keep one loading per statement
+estimates <- lavaan::parameterEstimates(object = model)
+loadings <- estimates[estimates$op == "=~", c("label", "est", "ci.lower", "ci.upper")]
+loadings <- loadings[order(grepl("n$", loadings$label)), ] # the Lk before the Lkn
+loadings$item <- paste0("i", sub("^L([0-9]+)n?$", "\\1", loadings$label))
+flip <- grepl("n$", loadings$label)
+loadings[flip, c("est", "ci.lower", "ci.upper")] <- -loadings[flip, c("est", "ci.upper", "ci.lower")]
+loadings <- loadings[!duplicated(loadings$item), ]
+loadings <- merge(loadings, questionnaire, by = "item")
+loadings <- loadings[order(match(loadings$trait, traits), loadings$block), ] # Teamwork first, then Drive and Calm
+loadings$hover <- sprintf(
+  "%s “%s”<br>%s, %s keyed<br>loading %s (95%%: %s to %s)", loadings$item, wordings[loadings$item], loadings$trait,
+  ifelse(loadings$sign > 0, "positively", "negatively"), format_signed(x = loadings$est),
+  format_signed(x = loadings$ci.lower), format_signed(x = loadings$ci.upper)
+)
+loading_chart <- plotly::plot_ly()
+for (tr in traits) {
+  d <- loadings[loadings$trait == tr, ]
+  loading_chart <- loading_chart |>
+    plotly::add_trace(
+      type = "scatter", mode = "markers", x = d$est, y = d$item, name = tr, customdata = d$hover,
+      error_x = list(
+        type = "data", symmetric = FALSE, array = d$ci.upper - d$est, arrayminus = d$est - d$ci.lower,
+        color = trait_cols[[tr]], thickness = 1.5, width = 0
+      ),
+      marker = list(color = trait_cols[[tr]], size = 10, line = list(color = "white", width = 1)),
+      hovertemplate = paste0("%{customdata}<extra>", tr, "</extra>")
+    )
+}
+loading_chart <- loading_chart |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "How strongly each statement reflects its trait",
+      subtitle = "lavaan's loadings, with 95% intervals;<br>negatively keyed statements fall below 0"
+    ),
+    font = plotly_font, hovermode = "closest", margin = list(l = 50, r = 20, t = 83, b = 55),
+    xaxis = get_plotly_axis(title = "loading"),
+    # the first statement at the top: plotly puts the first category of the array at the bottom
+    yaxis = get_plotly_axis(title = "", categoryorder = "array", categoryarray = rev(loadings$item), showgrid = FALSE),
+    shapes = list(list(
+      type = "line", x0 = 0, x1 = 0, y0 = 0, y1 = 1, yref = "paper", layer = "below",
+      line = list(color = axis_col, width = 1.5)
+    ))
+  )
+finish_plotly(chart = loading_chart)
+```
+
+```{r loadings-guard, include = FALSE}
+weakest <- loadings[which.min(abs(loadings$est)), ]
+stopifnot(
+  nrow(loadings) == 12, all(sign(loadings$est) == loadings$sign), # every loading has the sign of its key
+  all(loadings$ci.lower > 0 | loadings$ci.upper < 0) # no interval crosses 0
+)
+```
+
+Every statement loads on its trait in the expected direction: the nine positively keyed statements above 0, the three negatively keyed ones below. No 95% interval crosses 0, but the intervals are wide: `r n_people` people and four statements per trait leave the loadings uncertain. The weakest statement is `r weakest$item`, "`r wordings[[weakest$item]]`", with a loading of `r format_signed(x = weakest$est)`.
+
+### How the traits go together
+
+The model also estimates how the three traits are correlated in this population. Both fits give the numbers; the 95% interval follows each one.
+
+```{r correlations}
+#| code-fold: true
+cors_lavaan <- estimates[estimates$op == "~~" & estimates$lhs != estimates$rhs & grepl("^trait", estimates$lhs), ]
+cors_stan <- rstan::summary(object = fit_stan$fit, pars = "Cor_trait")$summary
+correlations <- data.frame(
+  first = get_trait_name(code = cors_lavaan$lhs), second = get_trait_name(code = cors_lavaan$rhs),
+  lavaan = cors_lavaan$est, lavaan_lower = cors_lavaan$ci.lower, lavaan_upper = cors_lavaan$ci.upper
+)
+stan_rows <- sprintf("Cor_trait[%s,%s]", sub("^trait", "", cors_lavaan$lhs), sub("^trait", "", cors_lavaan$rhs))
+correlations$stan <- cors_stan[stan_rows, "mean"]
+correlations$stan_lower <- cors_stan[stan_rows, "2.5%"]
+correlations$stan_upper <- cors_stan[stan_rows, "97.5%"]
+generate_table(
+  df = data.frame(
+    Traits = sprintf("%s and %s", correlations$first, correlations$second),
+    lavaan = format_interval(estimate = correlations$lavaan, lower = correlations$lavaan_lower, upper = correlations$lavaan_upper),
+    Stan = format_interval(estimate = correlations$stan, lower = correlations$stan_lower, upper = correlations$stan_upper)
+  ),
+  caption = "Correlations between the traits, with 95% intervals", align = "lcc"
+)
+```
+
+```{r correlations-guard, include = FALSE}
+rownames(correlations) <- paste(correlations$first, correlations$second)
+format_correlation <- function(pair) {
+  return(format_signed(x = correlations[pair, "lavaan"]))
+}
+stopifnot(
+  correlations["Drive Calm", "lavaan_lower"] > 0, # clearly above 0
+  correlations["Teamwork Drive", "lavaan"] < 0, correlations["Teamwork Drive", "lavaan_upper"] > 0, # below 0, but the interval includes 0
+  abs(correlations["Teamwork Calm", "lavaan"]) < 0.15, # almost 0
+  all(abs(correlations$stan - correlations$lavaan) < 0.1) # Stan's are close
+)
+```
+
+Only Drive and Calm clearly go together (`r format_correlation(pair = "Drive Calm")`): their interval stays above 0. Teamwork and Drive may pull apart a little (`r format_correlation(pair = "Teamwork Drive")`), but the interval includes 0, and Teamwork and Calm are almost unrelated (`r format_correlation(pair = "Teamwork Calm")`). Stan's estimates are close to lavaan's.
+
+## Step 6 · Score people
+
+### Scores from lavaan
+
+`predict()` gives every person a score on every trait. With a lavaan fit it passes the work to `lavaan::lavPredict()`, and for a questionnaire of triplets lavaan answers with a warning:
+
+```{r scores-default, warning = TRUE}
+scores_default <- predict(object = fit_lavaan)
+```
+
+lavaan tried to score the three comparisons of each block together, found that it could not for some blocks, and scored those comparisons one at a time instead. Which blocks fail depends on rounding errors in the last digits, so these scores are hard to reproduce; [Chapter 13 of Thurstonian IRT Scoring](EXAMPLE_TIRT_SCORING.Rmd#ch13) shows why. With `local_independence = TRUE` lavaan scores every comparison one at a time, and the scores are stable:
+
+```{r scores-lavaan}
+scores_lavaan <- predict(object = fit_lavaan, local_independence = TRUE)
+scores_wide <- reshape(data = as.data.frame(scores_lavaan), direction = "wide", idvar = "id", timevar = "trait")
+names(scores_wide) <- c("person", traits) # the columns are trait1, trait2 and trait3: Teamwork, Drive and Calm
+rownames(scores_wide) <- NULL # reshape() keeps the row numbers of the long data: 1, 4, 7 and so on
+head(round(scores_wide, 2))
+```
+
+```{r scores-lavaan-guard, include = FALSE}
+both_lavaan <- merge(scores_default, scores_lavaan, by = c("id", "trait"), suffixes = c("_default", "_independent"))
+gap_default <- abs(both_lavaan$estimate_default - both_lavaan$estimate_independent)
+n_differ <- length(unique(both_lavaan$id[gap_default > 0.05]))
+scores_sam <- unlist(scores_wide[scores_wide$person == 1, traits])
+# the scores the page Thurstonian IRT Scoring finds for Sam with rwf's score_tirt_pattern()
+stopifnot(
+  # reshape() makes the columns in the order the traits first appear, which the names of scores_wide follow
+  identical(as.character(unique(scores_lavaan$trait)), c("trait1", "trait2", "trait3")),
+  max(abs(scores_sam - c(0.2996, -1.2077, 0.1426))) < 0.001, n_differ > 0
+)
+```
+
+The two ways differ by up to `r format_number(x = max(gap_default))` here, and `r n_differ` of the `r n_people` people differ by more than 0.05 on at least one trait. The first person, Sam, gets `r format_signed(x = scores_sam[["Teamwork"]])` for Teamwork, `r format_signed(x = scores_sam[["Drive"]])` for Drive and `r format_signed(x = scores_sam[["Calm"]])` for Calm, the scores that [Thurstonian IRT Scoring](EXAMPLE_TIRT_SCORING.Rmd) works out by hand.
+
+### Scores from Stan
+
+With a Stan fit, `predict()` summarizes each person's draws: `estimate` is their mean, `se` their standard deviation, and `lower_ci` and `upper_ci` mark off the middle 95% of them.
+
+```{r scores-stan}
+scores_stan <- predict(object = fit_stan)
+head(scores_stan)
+```
+
+The figure puts the two sets of scores side by side, one dot per person and trait.
+
+```{r agreement-plot, fig.height = 5.6}
+#| code-fold: true
+both <- merge(
+  data.frame(id = scores_lavaan$id, trait = get_trait_name(code = scores_lavaan$trait), lavaan = scores_lavaan$estimate),
+  data.frame(id = scores_stan$id, trait = get_trait_name(code = scores_stan$trait), stan = scores_stan$estimate),
+  by = c("id", "trait")
+)
+limit <- ceiling(max(abs(c(both$lavaan, both$stan))) * 10) / 10 + 0.1
+agreement <- plotly::plot_ly()
+for (tr in traits) {
+  d <- both[both$trait == tr, ]
+  # the hover text is written here rather than with %{x:.2f}, which would print −1.17 as -1.17
+  d$hover <- sprintf("person %d<br>lavaan %s<br>Stan %s", d$id, format_signed(x = d$lavaan), format_signed(x = d$stan))
+  agreement <- agreement |>
+    plotly::add_trace(
+      type = "scatter", mode = "markers", x = d$lavaan, y = d$stan, name = tr, customdata = d$hover,
+      marker = list(color = trait_cols[[tr]], size = 7, opacity = 0.85, line = list(color = "white", width = 1)),
+      hovertemplate = paste0("%{customdata}<extra>", tr, "</extra>")
+    )
+}
+agreement <- agreement |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "Stan's scores against lavaan's",
+      subtitle = "One dot per person and trait; on the<br>gray line the two agree exactly"
+    ),
+    font = plotly_font, hovermode = "closest", margin = list(l = 60, r = 20, t = 83, b = 55),
+    # equal units on both axes, so that the gray line runs at 45 degrees; "domain" makes plotly narrow the
+    # plot to a square instead of widening the ranges
+    xaxis = get_plotly_axis(title = "lavaan score", range = c(-limit, limit), constrain = "domain"),
+    yaxis = get_plotly_axis(title = "Stan score", range = c(-limit, limit), scaleanchor = "x", constrain = "domain"),
+    shapes = list(list( # the gray line: Stan = lavaan
+      type = "line", x0 = -5, y0 = -5, x1 = 5, y1 = 5, layer = "below", line = list(color = axis_col, width = 1.5)
+    ))
+  )
+finish_plotly(chart = agreement)
+```
+
+```{r agreement-guard, include = FALSE}
+r_traits <- sapply(traits, function(tr) {
+  return(cor(both$lavaan[both$trait == tr], both$stan[both$trait == tr]))
+})
+loading_stan <- rstan::summary(object = fit_stan$fit, pars = "lambda")$summary[, "mean"]
+stopifnot(
+  all(r_traits > 0.99), sd(both$stan) > sd(both$lavaan), # Stan's scores spread wider
+  mean(abs(loading_stan)) > mean(abs(loadings$est)) # and its loadings are larger
+)
+```
+
+The two fits agree: per trait the correlations are `r knitr::combine_words(format_number(x = r_traits, d = 3), oxford_comma = FALSE)`, and a person's two scores differ by `r format_number(x = mean(abs(both$stan - both$lavaan)))` on average. Stan's scores spread a little wider (standard deviation `r format_number(x = sd(both$stan))` against `r format_number(x = sd(both$lavaan))`). Its loadings came out somewhat larger than lavaan's (`r format_number(x = mean(abs(loading_stan)))` against `r format_number(x = mean(abs(loadings$est)))` on average), and with larger loadings every answer says more about a person, so the scores are pulled less toward the average.
+
+### How sure are the scores?
+
+A score is a best guess, and Stan says how sure it is: the middle 95% of a person's draws. The figure sorts the people from the lowest score to the highest; the buttons choose the trait.
+
+```{r uncertainty-plot, fig.height = 5}
+#| code-fold: true
+scores_stan$trait_name <- get_trait_name(code = scores_stan$trait)
+uncertainty <- plotly::plot_ly()
+for (tr in traits) {
+  d <- scores_stan[scores_stan$trait_name == tr, ]
+  d <- d[order(d$estimate), ]
+  uncertainty <- uncertainty |>
+    plotly::add_trace(
+      type = "scatter", mode = "markers", x = seq_len(nrow(d)), y = d$estimate, name = tr, visible = tr == traits[[1]],
+      text = sprintf(
+        "person %d<br>score %s<br>95%%: %s to %s", d$id, format_signed(x = d$estimate),
+        format_signed(x = d$lower_ci), format_signed(x = d$upper_ci)
+      ),
+      error_y = list(
+        type = "data", symmetric = FALSE, array = d$upper_ci - d$estimate, arrayminus = d$estimate - d$lower_ci,
+        color = get_rgba(color = trait_cols[[tr]], alpha = 0.35), thickness = 1, width = 0
+      ),
+      marker = list(color = trait_cols[[tr]], size = 4),
+      hovertemplate = paste0("%{text}<extra>", tr, "</extra>")
+    )
+}
+uncertainty <- uncertainty |>
+  plotly::layout(
+    title = get_plotly_title(
+      title = "How sure are the scores?",
+      subtitle = "Every person's score from Stan, sorted,<br>with the middle 95% of its draws"
+    ),
+    font = plotly_font, hovermode = "closest", showlegend = FALSE, margin = list(l = 60, r = 20, t = 83, b = 55),
+    xaxis = get_plotly_axis(title = "people, sorted by their score", showticklabels = FALSE, showgrid = FALSE),
+    yaxis = get_plotly_axis(title = "score"),
+    shapes = list(list(
+      type = "line", x0 = 0, x1 = 1, xref = "paper", y0 = 0, y1 = 0, layer = "below", line = list(color = axis_col, width = 1.5)
+    )),
+    updatemenus = get_plotly_buttons(labels = unname(traits), visible = lapply(traits, function(tr) {
+      return(traits == tr)
+    }))
+  )
+finish_plotly(chart = uncertainty)
+```
+
+```{r uncertainty-guard, include = FALSE}
+width_mean <- mean(scores_stan$upper_ci - scores_stan$lower_ci)
+share_clear <- mean(scores_stan$lower_ci > 0 | scores_stan$upper_ci < 0)
+stopifnot(width_mean > 2, share_clear < 0.5)
+```
+
+Four statements per trait give rough scores. On average a person's 95% interval spans `r format_number(x = width_mean, d = 1)` standard deviations of the trait: someone who scores 0 could well be anywhere from about −`r format_number(x = width_mean / 2, d = 1)` to `r format_number(x = width_mean / 2, d = 1)`. Only `r format_number(x = 100 * share_clear, d = 0)`% of the scores are clearly above or below average, with an interval that leaves out 0. More blocks would narrow the intervals.
+
+### Scoring new people
+
+New people are scored with what the model has already learned about the statements. For a Stan fit, `predict()` with `newdata` holds every statement's parameters at the middle (the median) of their draws and draws only the new people's scores, which takes a moment. Here the first two people are scored again, as if they were new:
+
+```{r scores-new}
+data_new <- make_TIRT_data(
+  data = triplets[1:2, ], blocks = blocks, direction = "larger", format = "pairwise", family = "bernoulli", range = c(0, 1)
+)
+scores_new <- predict(object = fit_stan, newdata = data_new, seed = 2026, refresh = 0)
+scores_new
+```
+
+```{r scores-new-guard, include = FALSE}
+both_new <- merge(scores_new, scores_stan, by = c("id", "trait"), suffixes = c("_new", "_full"))
+gap_new <- max(abs(both_new$estimate_new - both_new$estimate_full))
+# lavaan stops when a comparison has only one of its two answers among the new people
+lavaan_new <- try(predict(object = fit_lavaan, newdata = data_new, local_independence = TRUE), silent = TRUE)
+stopifnot(nrow(both_new) == 6, gap_new < 0.1, inherits(lavaan_new, "try-error"), grepl("number of categories", lavaan_new))
+```
+
+Their scores are within `r format_number(x = gap_new)` of the ones from the full fit; the small differences come from holding the statements' parameters fixed, and from new draws. A lavaan fit cannot do this for these two people: `predict()` with `newdata` stops with an error unless every comparison has both answers, 0 and 1, among the new people, and two people rarely give them.
+
+## The full lavaan output
+
+Everything lavaan reports about the model, for readers who want the details.
+
+::: {.callout-note collapse="true" title="Fit indices, explained variance, estimates and modification indices"}
 ```{r evaluate}
-# Fit indices (ULSMV estimator: robust chi-square-based indices; AIC/BIC are not available)
-fit_index<-data.frame(fit=lavaan::fitMeasures(model,c("chisq.scaled","df.scaled","pvalue.scaled","cfi.scaled","tli.scaled","rmsea.scaled","srmr","gfi")))
-round(fit_index,2)
+# Fit indices (ULSMV estimator: robust chi-square-based indices; AIC/BIC are not available); the chi-square
+# test and the RMSEA here are without gof()'s correction
+fit_index <- data.frame(fit = lavaan::fitMeasures(
+  object = model,
+  fit.measures = c("chisq.scaled", "df.scaled", "pvalue.scaled", "cfi.scaled", "tli.scaled", "rmsea.scaled", "srmr", "gfi")
+))
+round(fit_index, 2)
 
 # Explained variance
-r_squared<-data.frame(r_squared=lavaan::inspect(model,"rsquare"))
+r_squared <- data.frame(r_squared = lavaan::inspect(object = model, what = "rsquare"))
 r_squared
 
 # Estimates
-unstandardized_estimates<-lavaan::inspect(model,"est")
+unstandardized_estimates <- lavaan::inspect(object = model, what = "est")
 unstandardized_estimates
-standardized_estimates<-lavaan::inspect(model,"std")
+standardized_estimates <- lavaan::inspect(object = model, what = "std")
 standardized_estimates
 
-lavaan::parameterEstimates(model,se=TRUE,
-                           zstat=TRUE,
-                           pvalue=TRUE,
-                           ci=TRUE,
-                           level=0.95,
-                           standardized=TRUE,
-                           fmi=FALSE,
-                           remove.system.eq=TRUE,
-                           remove.eq=FALSE,
-                           remove.ineq=FALSE,
-                           remove.def=FALSE,
-                           rsquare=TRUE,
-                           add.attributes=TRUE)
+lavaan::parameterEstimates(
+  object = model,
+  se = TRUE,
+  zstat = TRUE,
+  pvalue = TRUE,
+  ci = TRUE,
+  level = 0.95,
+  standardized = TRUE,
+  fmi = FALSE,
+  remove.system.eq = TRUE,
+  remove.eq = FALSE,
+  remove.ineq = FALSE,
+  remove.def = FALSE,
+  rsquare = TRUE,
+  add.attributes = TRUE
+)
 # Modification indices
-lavaan::modificationIndices(model,
-                            standardized=TRUE,
-                            cov.std=TRUE,
-                            information="expected",
-                            power=TRUE,
-                            delta=0.1,
-                            alpha=0.05,
-                            high.power=0.75,
-                            sort.=TRUE,
-                            minimum.value=0,
-                            free.remove=FALSE,
-                            na.remove=TRUE,
-                            op=NULL)
-
+lavaan::modificationIndices(
+  object = model,
+  standardized = TRUE,
+  cov.std = TRUE,
+  information = "expected",
+  power = TRUE,
+  delta = 0.1,
+  alpha = 0.05,
+  high.power = 0.75,
+  sort. = TRUE,
+  minimum.value = 0,
+  free.remove = FALSE,
+  na.remove = TRUE,
+  op = NULL
+)
 ```
+:::
 
+::: {.callout-note collapse="true" title="The path diagrams that semPlot draws"}
+The model as semPlot draws it: the three traits on the left, the twelve comparisons on the right. With every comparison tied to two traits the picture gets crowded; the loadings figure above shows the same estimates. The first diagram shows the estimates, the second the standardized estimates, and the third only the paths.
 
-## Score data
-
-```{r score,message=FALSE}
-score<-predict(fit_lavaan)
-score<-data.frame(score)
-score<-reshape(score, direction="wide", idvar="id", timevar="trait")
-
-triplets_new<-make_TIRT_data(data=triplets[1:2,],blocks=blocks,direction="larger",format="pairwise",family="bernoulli",range=c(0,1))
-score_new<-predict(fit_stan,newdata=triplets_new)
-score_new<-data.frame(score_new)
-score_new<-reshape(score_new[,c("id","trait","estimate")], direction="wide", idvar="id", timevar="trait")
-
+```{r sem-paths, fig.height = 7}
+semPlot::semPaths(object = model, what = "est", rotation = 2, reorder = FALSE)
+semPlot::semPaths(object = model, what = "std", rotation = 2, reorder = FALSE)
+semPlot::semPaths(object = model, what = "paths", rotation = 2, reorder = FALSE)
 ```
-
-## Print Scores
-
-`score` contains lavaan (ULSMV) factor-score estimates for all `r nrow(score)` respondents; `score_new` contains Bayesian (Stan) posterior-mean estimates for two respondents treated as new data, so small differences between the two are expected.
-
-```{r score_new}
-
-head(score)
-
-score_new
-
-```
+:::
 
 ## References
 
-Brown, A., & Maydeu-Olivares, A. (2011). Item response modeling of forced-choice questionnaires. *Educational and Psychological Measurement, 71*(3), 460–502. https://doi.org/10.1177/0013164410375112
+- Brown, A., & Maydeu-Olivares, A. (2011). Item response modeling of forced-choice questionnaires. *Educational and Psychological Measurement, 71*(3), 460–502. <https://doi.org/10.1177/0013164410375112>
+- Brown, A., & Maydeu-Olivares, A. (2012). Fitting a Thurstonian IRT model to forced-choice data using Mplus. *Behavior Research Methods, 44*(4), 1135–1147. <https://doi.org/10.3758/s13428-012-0217-x>
+- Bürkner, P.-C. (2019). thurstonianIRT: Thurstonian IRT models in R. *Journal of Open Source Software, 4*(42), 1662. <https://doi.org/10.21105/joss.01662>
+- Bürkner, P.-C., Schulte, N., & Holling, H. (2019). On the statistical and practical limitations of Thurstonian IRT models. *Educational and Psychological Measurement, 79*(5), 827–854. <https://doi.org/10.1177/0013164419832063>
+- Hu, L., & Bentler, P. M. (1999). Cutoff criteria for fit indexes in covariance structure analysis: Conventional criteria versus new alternatives. *Structural Equation Modeling, 6*(1), 1–55. <https://doi.org/10.1080/10705519909540118>
+- Rosseel, Y. (2012). lavaan: An R package for structural equation modeling. *Journal of Statistical Software, 48*(2), 1–36. <https://doi.org/10.18637/jss.v048.i02>
+- Stan Development Team (`r citation("rstan")$year`). RStan: The R interface to Stan (R package version `r packageVersion("rstan")`). <https://mc-stan.org/>
+- Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis, 16*(2), 667–718. <https://doi.org/10.1214/20-BA1221>
 
-Bürkner, P.-C., Schulte, N., & Holling, H. (2019). On the statistical and practical limitations of Thurstonian IRT models. *Educational and Psychological Measurement, 79*(5), 827–854. https://doi.org/10.1177/0013164419832063
+## Acknowledgments
 
-
-
-
-
-
-
-
-
-
+The example data, `triplets`, and the functions that write, fit and score the models come from the R package thurstonianIRT by Paul-Christian Bürkner (Bürkner, 2019), free software under the GNU General Public License (version 3 or later), as this site is. The models are fitted with lavaan by Yves Rosseel and its other authors (Rosseel, 2012), free software under the GNU General Public License (version 2 or later), and with Stan through rstan (Stan Development Team, `r citation("rstan")$year`), free software under the GNU General Public License (version 3 or later). The path diagrams are drawn with semPlot.

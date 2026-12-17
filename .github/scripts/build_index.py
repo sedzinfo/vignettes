@@ -1,12 +1,16 @@
 """Build docs/index.html: a landing page that links every rendered site in docs/<name>/ and the RSS feed.
 
-Title and description come from the `website:` block of quarto/<name>/_quarto.yml.
+The title of each site comes from the `website:` block of quarto/<name>/_quarto.yml. The text of its card
+is the `description` of the site's home page, quarto/<name>/index.qmd, which the home page also shows under
+its title and search results show under its link. The build stops when one is missing or longer than
+CARD_LIMIT characters, so every card stays as short as the others.
 Styled with the same Bootswatch theme (flatly) the Quarto sites use.
 Set DOCS_DIR to write somewhere else (render.R uses _preview/ for local builds).
 """
 import html
 import os
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,6 +21,9 @@ REPO_URL = "https://github.com/sedzinfo/vignettes"
 TITLE = "R tutorials on psychometrics, statistics and data visualization"
 DESCRIPTION = ("Free R tutorials with code: computerized adaptive testing and IRT, validation of psychological tests, "
                "machine learning and data visualization with real data.")
+# the longest text a card may have: its site's home page description, of which search results show 160
+# characters too
+CARD_LIMIT = 160
 CONSENT = (QUARTO / "_shared" / "_ga_consent.html").read_text(encoding="utf-8")  # cookie banner + Google Analytics, shared with the Quarto sites
 
 
@@ -26,6 +33,15 @@ def website_field(config: str, key: str) -> str:
     if not block:
         return ""
     match = re.search(rf"^  {key}:\s*(.+)$", block.group(1), re.M)
+    return match.group(1).strip().strip("\"'") if match else ""
+
+
+def page_description(page: Path) -> str:
+    """Read the one-line `description:` from the front matter of a page ("" when there is none)."""
+    if not page.is_file():
+        return ""
+    front = re.match(r"---\n(.*?)\n---\n", page.read_text(encoding="utf-8"), re.S)
+    match = re.search(r"^description:\s*(.+)$", front.group(1), re.M) if front else None
     return match.group(1).strip().strip("\"'") if match else ""
 
 
@@ -44,9 +60,15 @@ for config_path in sorted(QUARTO.glob("*/_quarto.yml")):
     sites.append({
         "name": name,
         "title": website_field(config, "title") or name,
-        "description": website_field(config, "description"),
+        "description": page_description(project / "index.qmd"),
         "pages": page_count(project),
     })
+
+wrong = [f'quarto/{s["name"]}/index.qmd ({len(s["description"])} characters)'
+         for s in sites if not 0 < len(s["description"]) <= CARD_LIMIT]
+if wrong:
+    sys.exit(f"The description of a site's home page is the text of its card on the landing page, so it must have "
+             f"1 to {CARD_LIMIT} characters. Change it in: {', '.join(wrong)}")
 
 nav_links = "\n".join(
     f'          <li class="nav-item"><a class="nav-link" href="{s["name"]}/">{html.escape(s["title"])}</a></li>'
