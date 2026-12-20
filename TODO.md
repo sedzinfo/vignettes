@@ -37,3 +37,9 @@
   `indicator_change()` of golemworldbank, a page its site will not have after the rebuild. The
   header of the copy also says that golemworldbank keeps its data in Git LFS, which it no longer
   does.
+- The four copies of rwf in `cat_irt_eap/R/code_rwf.R`, `example/R/code_rwf.R`,
+  `illustration/R/code_rwf.R` and `validation/R/code_rwf.R` (found 20/12/2026): `cdf()` and
+  `cdff()` (lines 2697 and 2833) still call `future::availableCores("mc.cores")`, which future
+  deprecates; rwf now calls `parallelly::availableCores()` and restores the caller's plan in
+  `cdf()`. Copy the functions again from `rwf/working_functions/FUNCTIONS_CHECK_DATAFRAME.R`?
+  Your decision.
