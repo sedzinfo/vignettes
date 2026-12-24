@@ -43,3 +43,53 @@
   deprecates; rwf now calls `parallelly::availableCores()` and restores the caller's plan in
   `cdf()`. Copy the functions again from `rwf/working_functions/FUNCTIONS_CHECK_DATAFRAME.R`?
   Your decision.
+- The same four copies of rwf (found 24/12/2026) keep the help pages of the data sets that rwf
+  corrected on 24/12/2026, such as "Items are rated on a 1-6 Likert scale" for `df_personality`
+  (line 187), which is rated 1-5, and "Sexual Compatibility Data" for `df_sexual_comp`, which is
+  the Sexual Compulsivity Scale. Copy `rwf/working_functions/DATA.R` into them again? Your
+  decision.
+- `validation/VALIDATION_BFI44.rmd` and its script `code/validation_BFI44.R` (found 24/12/2026):
+  they reverse the keyed items of `df_personality` with 7 - x ("1-6 scale"; lines 28-35 of the
+  page, 17-24 of the script), but the items are rated 1-5, so the reversed items come out one
+  point too high and the subscale means the page prints are off (correlations are not affected).
+  Line 114 of the page says the scale runs to 6 (*Agree strongly*). Fix: 6 - x and "1 to 5", set
+  the single 6 of pers03 (row 180), which is outside the scale, to NA, and render the page again.
+- `validation/VALIDATION_OCEAN.rmd` and its script `code/validation_OCEAN.R` (found 24/12/2026):
+  they reverse the keyed items of `df_ocean` with 5 - x and keep the 0 codes (missed), so the
+  reversed items run 0-4 instead of 1-5 and a missed answer becomes 5 (page lines 29 and 118,
+  script lines 12 and 20). Line 116 gives the anchors as *Very Inaccurate* to *Very Accurate*,
+  but this test used 1=Disagree, 3=Neutral, 5=Agree (the codebook). And
+  `validation/VALIDATION_DESCRIPTIVES_OCEAN.rmd` line 150 quotes the codebook's "6=other
+  source", while the data use 5 for it. Fix: set 0 to NA in all 50 items, reverse with 6 - x
+  (as rwf's help example of `df_ocean` does), correct the anchors, note the 5 under line 150,
+  and render the pages again. Your decision.
+- `illustration/ILLUSTRATION_COLOR_CHART.Rmd` (found 24/12/2026): its chunks adapt, and its
+  appendix copies, Earl F. Glynn's ColorChart.R (2004-2005), which has never had a license; the
+  terms of use of the Stowers Institute's website forbid copying its content (see the COLOR
+  PALETTES.R item in rwf's TODO.md). Ask him for a license, replace the code with your own, or
+  take the page down? Your decision. Its `author` line says "efg": his name is Earl F. Glynn, and
+  his page now exists only in the Wayback Machine:
+  https://web.archive.org/web/20161126191558/http://research.stowers-institute.org:80/efg/R/Color/Chart/index.htm
+- `illustration/_freeze/ILLUSTRATION_ILLUSIONS/figure-html/` (found 24/12/2026): `fraser-spiral-1.png`,
+  `muller-lyer-1.png`, `peripheral-drift-1-1.png` and `whites-illusion-1.png` are pictures made
+  under the old chunk labels, which were renamed with the headings on 24/12/2026. No page shows
+  them, but rendering still copies them into the site. Delete them? Your decision.
+- Licenses of what the pages thank (found 24/12/2026). AGENTS.md wants a check that the license
+  of the data and code of others allows publishing. `example/EXAMPLE_GENERALIZED.rmd`,
+  `validation/VALIDATION_BFI44.rmd`, `VALIDATION_OCEAN.rmd`, `VALIDATION_DESCRIPTIVES_OCEAN.rmd` and
+  `VALIDATION_LATENT_PROFILES.rmd` use rwf's data sets, so the licenses item of rwf's TODO.md
+  applies here too: UCLA allows `df_admission` only "for nonprofit purposes", the BFI items, which
+  VALIDATION_BFI44 lists, are "for non-commercial uses only", and most of the others state no
+  license; `example/data/` holds copies of three of them, so the public repository shares them.
+  `illustration/ILLUSTRATION_CLIMATE_HIGHCHARTER.Rmd` follows the 2016 version of Joshua Kunst's
+  post, which stated no license; the MIT license that the page quotes covers his revised version
+  of 2026. Ask him to confirm? The page also loads Highcharts, which Highsoft gives free only under
+  its Personal Use license, "for purposes that are entirely non-commercial, non-professional, and
+  for personal enjoyment or self-education" (https://shop.highcharts.com/license-eula): does this
+  site count? And the other pages credit their data under a Sources, Data or References heading
+  rather than Acknowledgments: keep them, or rename? Your decision.
+- `illustration/_freeze/site_libs/` (found 24/12/2026): `highcharts-9.3.1/` and
+  `highchart-binding-0.9.5/` are no longer used. Since highcharter 12.6.0, which no longer
+  exports `%>%` (so the climate page now uses `|>`), the climate page, the only one that draws
+  with Highcharts, loads `highcharts-12.6.2/` and `highchart-binding-12.6.0/`. Delete the two old
+  folders? Your decision.
