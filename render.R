@@ -128,6 +128,13 @@ if (preview) {
     site_dir <- file.path(root, "quarto", site)
     started <- Sys.time()
     status <- render_site(site_dir)
+    # On Windows a virus scanner or indexer can still have a page open that Quarto has just written,
+    # and Quarto then stops with "user-mapped section open (os error 1224)" although nothing is wrong
+    # with the page: a second render, from _freeze/, gets past it. A page with a real error fails again
+    if (status != 0) {
+      cat("\nRendering", site, "failed: rendering it once more, in case a file was locked\n")
+      status <- render_site(site_dir)
+    }
     # A page saved while its site was rendering keeps the results of the version that Quarto read at
     # the start, under the fingerprint of the version saved, so it would never run again: its
     # _freeze/ is removed and the site rendered once more, which runs it
