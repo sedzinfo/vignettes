@@ -1,8 +1,7 @@
 ---
 title: "R Colors: Names, RGB/HSV, and Building a Color Chart"
 description: "The 657 named colors of R: how R stores colors as names, hex codes and RGB or HSV, with color charts sorted by hue and a contrast rule for readable text."
-author: "efg, Stowers Institute for Medical Research (original script); annotated version"
-shift-heading-level-by: 1   # its sections are # headings: they become h2, the title stays the only h1
+author: ""
 ---
 
 ```{r setup, include=FALSE}
@@ -12,316 +11,140 @@ if(rstudioapi::isAvailable())
 source(paste0(directory,"R/code_options.R"))
 ```
 
-# Background
+## Background
 
-R ships with a built-in palette of named colors, returned by `colors()`. As of this
-writing (and for a long time now) it holds **657** names — things like `"steelblue"`,
-`"tomato3"`, or `"gray42"`. This document walks through a classic script by efg
-(Stowers Institute) that turns that list into a printable reference chart, and along
-the way explains the underlying R color machinery: how names map to RGB, how RGB maps
-to HSV, and how to pick readable text/background combinations automatically.
+R knows **657** colors by name, such as `"steelblue"`, `"tomato3"` or `"gray42"`. `colors()` returns their names. This page puts them all in one table, draws them as color charts, first in the order R lists them and then sorted by hue, and ends with a table you can search. On the way it shows how R stores a color, how RGB turns into HSV, and how to choose black or white text that stays readable on any background.
 
-The original script writes everything to a file called `COLOR_CHART.pdf`. Here we
-reproduce each piece as an inline, explained chunk so it renders directly in this
-document; the full original (PDF-producing) script is included as an appendix at the
-end for reference.
+## Packages
 
-```{r sanity-check}
-# The chart layout below hard-codes 25 columns x 27 rows = 675 slots for 657 colors.
-# This assumes the palette size hasn't changed between R versions.
-length(colors())
+```{r packages}
+# install.packages(c("ggplot2", "DT"))
+library(ggplot2) # the charts
+# DT draws the table at the end; it is called as DT::
 ```
 
-# How R represents colors
+## How R represents colors
 
-R gives you three interchangeable ways to specify a color:
+A color can be given to R in three ways:
 
-1. **By name** — a string from `colors()`, e.g. `"firebrick"`.
-2. **By hex code** — `"#FF0000"`, the familiar web-style RRGGBB (optionally with alpha, RRGGBBAA).
-3. **By numeric index** — a legacy palette (`palette()`), rarely used now.
+1. **By name**: one of the names in `colors()`, such as `"firebrick"`.
+2. **By hex code**: `"#B22222"`, two hexadecimal digits each for red, green and blue, optionally followed by two more for transparency.
+3. **By number**: an index into the current `palette()`, a short list of 8 colors that older code uses.
 
-`col2rgb()` converts any of the first two into the underlying 0–255 RGB triplet:
+`col2rgb()` turns names and hex codes into the three numbers R stores, red, green and blue, each from 0 to 255:
 
 ```{r col2rgb-demo}
-col2rgb("yellow")
-col2rgb("steelblue")
+col2rgb(c("firebrick", "steelblue", "#B22222"))
 ```
 
-RGB is how the color is stored, but it is not how humans reason about color. For
-that, R (via `rgb2hsv()`) can convert to **HSV** — Hue, Saturation, Value — which
-separates *what color* (hue, as an angle 0–1 representing 0–360°) from *how vivid*
-(saturation) and *how bright* (value):
+RGB is how a screen mixes a color, but not how people describe one. `rgb2hsv()` gives **HSV** instead: the hue (which color, as a fraction of the way around the color wheel, from 0 to 1), the saturation (how vivid; 0 is gray) and the value (how bright; 0 is black):
 
 ```{r rgb2hsv-demo}
 rgb2hsv(col2rgb("steelblue"))
 ```
 
-Sorting colors by hue-then-saturation-then-value is what makes the second chart
-below ("sorted by hue") group visually similar colors together, instead of the
-arbitrary alphabetical-ish order `colors()` returns them in.
+## One table of all the colors
 
-# Choosing readable text color: a contrast heuristic
+Everything the charts need goes into one data frame: the index of each color in `colors()`, its name, its hex code, its RGB values and its HSV values.
 
-Rectangles need a label (the color's name and index) drawn *on top of* them. White
-text on `"yellow"` is unreadable; black text on `"navy"` is unreadable. The script
-uses a cheap luminance heuristic: average the R, G, and B channels, and if that
-average is above the midpoint (127.5), the background is "light" so use black text;
-otherwise use white text.
-
-```{r contrast-function}
-get_contrast_color<-function(color) {
-  contrast<-ifelse(mean(col2rgb(color))>127,"black","white")
-  return(contrast)
-}
-
-get_contrast_color("white")
-get_contrast_color("black")
-get_contrast_color("red")
-get_contrast_color("yellow")
+```{r color-table}
+rgb_values <- t(col2rgb(colors()))
+hsv_values <- t(rgb2hsv(t(rgb_values)))
+palette_table <- data.frame(
+  index = seq_along(colors()),
+  name = colors(),
+  hex = rgb(rgb_values, maxColorValue = 255),
+  rgb_values,
+  hsv_values
+)
+nrow(palette_table)
+head(palette_table)
 ```
 
-This is a simplification — perceptual luminance weights green much more heavily
-than blue (roughly `0.299*R + 0.587*G + 0.114*B`), so a plain channel average can
-misjudge some saturated blues or reds. It's good enough for a quick reference
-chart, though, which is the point here.
+## Readable text on any color
 
-We precompute the contrast color for every entry in `colors()` once, so the
-plotting loops below can just look it up instead of recomputing it per rectangle:
+Each square of a chart carries a label, and the label has to be readable on the square's color: white text disappears on `"yellow"`, black text on `"navy"`. The eye finds green much brighter than red, and red brighter than blue, so the brightness of a color weighs the three channels differently (the weights of ITU-R BT.601):
 
-```{r contrast-vector}
-contrast_colors<-unlist(lapply(colors(),get_contrast_color))
-table(contrast_colors)
+$$Y = 0.299\,R + 0.587\,G + 0.114\,B$$
+
+A color with $Y$ of 128 or more, about half of 255, is light and gets black text; a darker one gets white text:
+
+```{r contrast}
+palette_table$brightness <- with(palette_table, 0.299 * red + 0.587 * green + 0.114 * blue)
+palette_table$label <- ifelse(palette_table$brightness >= 128, "black", "white")
+table(palette_table$label)
 ```
 
-# Chart 1a: colors in index order
+A plain average of the three channels would treat them as equally bright. These are the colors where it would choose the other text color:
 
-The simplest chart just walks `colors()` in the order R returns it, laying out
-25 colors per row. Each rectangle is drawn with `rect()`, positioned by its
-row/column, filled with the color itself, and labeled with its numeric index
-(`get_contrast_color` decides whether that label is black or white).
-
-```{r chart-index-order, fig.height=11}
-col_count<-25 # number of rectangles per row
-row_count<-ceiling(length(colors())/col_count)
-
-old_par<-par(mar=c(1,1,2,1))
-
-plot(c(1,col_count),c(0,row_count),type="n",ylab="",xlab="",axes=FALSE,ylim=c(row_count,0))
-title("R colors (index order)")
-
-for(j in 0:(row_count-1)) {
-  base<-j*col_count
-  remaining<-length(colors())-base
-  row_size<-ifelse(remaining<col_count,remaining,col_count)
-  cells<-base+(1:row_size)
-  rect((1:row_size)-0.5,j-0.5,(1:row_size)+0.5,j+0.5,border="black",col=colors()[cells])
-  text((1:row_size),j,paste(cells),cex=0.7,col=contrast_colors[cells])
-}
-
-par(old_par)
+```{r contrast-average}
+plain_average <- rowMeans(palette_table[, c("red", "green", "blue")])
+differ <- (plain_average >= 128) != (palette_table$brightness >= 128)
+palette_table$name[differ]
 ```
 
-Notice how little visual structure there is: R's `colors()` order is alphabetical
-by name (with numbered variants like `"blue1"`..`"blue4"` interleaved), not by
-appearance, so neighboring cells jump around the color wheel.
+The average would put black text on `r sum(differ & plain_average >= 128)` blues, purples and pinks, which look darker than their average, and white text on `r sum(differ & plain_average < 128)` greens, yellows and oranges, which look lighter.
 
-# Chart 1b: colors sorted by hue, saturation, value
+## Chart 1: the order of `colors()`
 
-To get a chart that actually reads as a gradient, we convert every color to HSV
-and sort by hue first, then saturation, then value. `order()` gives us the
-permutation of indices that achieves that sort, and we index into `colors()`
-with it.
+`plot_color_grid()` lays the colors out in rows of 25 squares, each square filled with its color and labeled with its index in `colors()`, in black or white as chosen above:
 
-```{r chart-hue-order, fig.height=11}
-rgb_colors<-col2rgb(colors())
-hsv_colors<-rgb2hsv(rgb_colors[1,],rgb_colors[2,],rgb_colors[3,],maxColorValue=255)
-hue_order<-order(hsv_colors[1,],hsv_colors[2,],hsv_colors[3,])
-
-old_par<-par(mar=c(1,1,2,1))
-
-plot(0,type="n",ylab="",xlab="",axes=FALSE,ylim=c(row_count,0),xlim=c(1,col_count))
-title("R colors -- sorted by hue, saturation, value")
-
-for(j in 0:(row_count-1)) {
-  for(i in 1:col_count) {
-    k<-j*col_count+i
-    if(k<=length(colors())) {
-      rect(i-0.5,j-0.5,i+0.5,j+0.5,border="black",col=colors()[hue_order[k]])
-      text(i,j,paste(hue_order[k]),cex=0.7,col=contrast_colors[hue_order[k]])
-    }
-  }
-}
-
-par(old_par)
-```
-
-The label in each cell is still the *original* index into `colors()` — so you can
-look up a color visually here, then use that number (or better, `colors()[index]`)
-to reference it by name in code.
-
-# Getting a color's hex and decimal RGB
-
-For a reference sheet you usually want the exact hex code (for CSS/HTML/design
-tools) alongside the decimal RGB triplet (for R/plotting code). `sprintf()` builds
-both from `col2rgb()`'s output in one line:
-
-```{r hex-and-decimal}
-get_hex_decimal<-function(color) {
-  x<-col2rgb(color)
-  result<-sprintf("#%02X%02X%02X %3d %3d %3d",x[1],x[2],x[3],x[1],x[2],x[3])
+```{r chart-function}
+plot_color_grid <- function(table, title, columns = 25) {
+  column <- row <- hex <- index <- label <- NULL
+  table$column <- (seq_len(nrow(table)) - 1) %% columns
+  table$row <- (seq_len(nrow(table)) - 1) %/% columns
+  result <- ggplot(table, aes(x = column, y = row)) +
+    geom_tile(aes(fill = hex), color = "white", linewidth = 0.4) +
+    geom_text(aes(label = index, color = label), size = 2.8) +
+    scale_fill_identity() +
+    scale_color_identity() +
+    scale_y_reverse() +
+    coord_equal() +
+    labs(title = title) +
+    theme_void(base_size = 10)
   return(result)
 }
-
-get_hex_decimal("yellow")
-get_hex_decimal("steelblue")
 ```
 
-# Chart 2: paginated detail sheet (name + hex + decimal)
-
-The final part of the original script produces a multi-page listing: two columns
-of 50 colors each per page, each row showing a filled swatch, the color's index,
-its name, and its hex/decimal RGB (in a monospace font so the numbers align).
-Below is a single representative page reproduced inline; the appendix has the
-full paging loop that generates every page (this is what the original script
-writes across the multi-page PDF).
-
-```{r chart-detail-page, fig.height=11}
-index<-paste(1:length(colors()))
-hex_decimal<-unlist(lapply(colors(),get_hex_decimal))
-per_column<-50
-per_page<-2*per_column
-
-page<-1
-old_par<-par(mar=c(1,1,1,1))
-
-plot(0,type="n",ylab="",xlab="",axes=FALSE,ylim=c(per_column,0),xlim=c(0,1))
-title("R colors")
-mtext(paste("page",page),side=1,adj=1,line=-1)
-
-base<-per_page*(page-1)
-
-# column 1: the colors of the page up to per_column
-remaining<-length(colors())-base
-column_size<-ifelse(remaining<per_column,remaining,per_column)
-cells<-(base+1):(base+column_size)
-rect(0.00,0:(column_size-1),0.49,1:column_size,border="black",col=colors()[cells])
-text(0.045,0.45+(0:(column_size-1)),adj=1,index[cells],cex=0.6,col=contrast_colors[cells])
-text(0.06,0.45+(0:(column_size-1)),adj=0,colors()[cells],cex=0.6,col=contrast_colors[cells])
-old_family<-par(family="mono")
-text(0.25,0.45+(0:(column_size-1)),adj=0,hex_decimal[cells],cex=0.6,col=contrast_colors[cells])
-par(old_family)
-
-# column 2: the rest of the page
-if(remaining>per_column) {
-  remaining2<-remaining-per_column
-  column_size2<-ifelse(remaining2<per_column,remaining2,per_column)
-  cells2<-(base+per_column+1):(base+per_column+column_size2)
-  rect(0.51,0:(column_size2-1),1.00,1:column_size2,border="black",col=colors()[cells2])
-  text(0.545,0.45+(0:(column_size2-1)),adj=1,index[cells2],cex=0.6,col=contrast_colors[cells2])
-  text(0.56,0.45+(0:(column_size2-1)),adj=0,colors()[cells2],cex=0.6,col=contrast_colors[cells2])
-  old_family<-par(family="mono")
-  text(0.75,0.45+(0:(column_size2-1)),adj=0,hex_decimal[cells2],cex=0.6,col=contrast_colors[cells2])
-  par(old_family)
-}
-
-par(old_par)
+```{r chart-index-order, fig.height = 8, fig.alt = "The 657 named colors of R in 27 rows of 25 squares, in the order of colors(), each labeled with its index"}
+plot_color_grid(table = palette_table, title = "R colors in the order of colors()")
 ```
 
-To generate *every* page (not just page 1) and get the full multi-page reference
-sheet, wrap that same block in a loop over `page in 1:ceiling(length(colors())/per_page)`
-and, when knitting, either emit one PDF page per iteration or (for HTML) let each
-iteration produce its own plot — see the appendix for the loop as written in the
-original script.
+`colors()` lists the names in alphabetical order, with the numbered shades of a color (`"blue1"` to `"blue4"`) after its name, so neighboring squares jump around the color wheel.
 
-# Takeaways
+## Chart 2: sorted by hue
 
-- `colors()` is R's built-in named palette (657 entries); `col2rgb()` and
-  `rgb2hsv()` convert between name/hex, RGB, and HSV representations.
-- Sorting by HSV hue (not the default alphabetical order) is what makes a color
-  chart visually navigable.
-- A simple average-of-channels test is a cheap-but-imperfect way to auto-pick
-  readable black/white text on an arbitrary background color.
-- `sprintf("#%02X%02X%02X ...")` is the idiomatic way to format an RGB triplet
-  as both hex and decimal in one string.
+Sorting by hue, then saturation, then value puts similar colors next to each other. The grays have no hue (their saturation is 0), so they go last, from black to white:
 
-# Appendix: original script (writes `COLOR_CHART.pdf`)
-
-```{r original-script, eval=FALSE}
-# efg, Stowers Institute for Medical Research
-# efg's Research Notes: http://research.stowers-institute.org/efg/R/Color/Chart 6 July 2004. Modified 23 May 2005.
-pdf("COLOR_CHART.pdf", width = 10, height = 10)
-# save to reset at end
-oldparameters <- par(mar = c(1, 1, 2, 1), mfrow = c(2, 1))
-# Be cautious in case definition of "colors" changes. Use some hard-coded constants since this is not expected to change.
-stopifnot(length(colors()) == 657)
-# 0. Setup
-SetTextContrastColor <- function(color) {ifelse(mean(col2rgb(color)) > 127, "black", "white")}
-TextContrastColor <- unlist(lapply(colors(), SetTextContrastColor))
-# 1a. Plot matrix of R colors, in index order, 25 per row.
-colCount <- 25
-rowCount <- 27
-plot(c(1, colCount), c(0, rowCount), type = "n", ylab = "", xlab = "", axes = FALSE, ylim = c(rowCount, 0))
-title("R colors")
-mtext("http://research.stowers-institute.org/efg/R/Color/Chart", cex = 0.6)
-for (j in 0:(rowCount - 1)) {
-  base <- j * colCount
-  remaining <- length(colors()) - base
-  RowSize <- ifelse(remaining < colCount, remaining, colCount)
-  rect((1:RowSize) - 0.5, j - 0.5, (1:RowSize) + 0.5, j + 0.5, border = "black", col = colors()[base + (1:RowSize)])
-  text((1:RowSize), j, paste(base + (1:RowSize)), cex = 0.7, col = TextContrastColor[base + (1:RowSize)])
-}
-# 1b. Plot matrix of R colors, in "hue" order, 25 per row.
-RGBColors <- col2rgb(colors()[1:length(colors())])
-HSVColors <- rgb2hsv(RGBColors[1, ], RGBColors[2, ], RGBColors[3, ], maxColorValue = 255)
-HueOrder <- order(HSVColors[1, ], HSVColors[2, ], HSVColors[3, ])
-plot(0, type = "n", ylab = "", xlab = "", axes = FALSE, ylim = c(rowCount, 0), xlim = c(1, colCount))
-title("R colors -- Sorted by Hue, Saturation, Value")
-for (j in 0:(rowCount - 1)) {
-  for (i in 1:colCount) {
-    k <- j * colCount + i
-    if (k <= length(colors())) {
-      rect(i - 0.5, j - 0.5, i + 0.5, j + 0.5, border = "black", col = colors()[HueOrder[k]])
-      text(i, j, paste(HueOrder[k]), cex = 0.7, col = TextContrastColor[HueOrder[k]])
-    }
-  }
-}
-# 2. Create 7-page color chart showing rectangle block of color, along with index, color name, and RGB constants in hex and decimal.
-GetColorHexAndDecimal <- function(color) {
-  c <- col2rgb(color)
-  sprintf("#%02X%02X%02X %3d %3d %3d", c[1], c[2], c[3], c[1], c[2], c[3])
-}
-par(oldparameters)
-oldparameters <- par(mar = c(1, 1, 1, 1))
-index <- paste(1:length(colors()))
-HexAndDec <- unlist(lapply(colors(), GetColorHexAndDecimal))
-PerColumn <- 50
-PerPage <- 2 * PerColumn
-for (page in 1:(trunc(length(colors()) + (PerPage - 1)) / PerPage)) {
-  plot(0, type = "n", ylab = "", xlab = "", axes = FALSE, ylim = c(PerColumn, 0), xlim = c(0, 1))
-  title("R colors")
-  mtext(paste("page ", page), SOUTH <- 1, adj = 1, line = -1)
-  base <- PerPage * (page - 1)
-  # Column 1
-  remaining <- length(colors()) - base
-  ColumnSize <- ifelse(remaining < PerColumn, remaining, PerColumn)
-  rect(0.00, 0:(ColumnSize - 1), 0.49, 1:ColumnSize, border = "black", col = colors()[(base + 1):(base + ColumnSize)])
-  text(0.045, 0.45 + (0:(ColumnSize - 1)), adj = 1, index[(base + 1):(base + ColumnSize)], cex = 0.6, col = TextContrastColor[(base + 1):(base + ColumnSize)])
-  text(0.06, 0.45 + (0:(ColumnSize - 1)), adj = 0, colors()[(base + 1):(base + ColumnSize)], cex = 0.6, col = TextContrastColor[(base + 1):(base + ColumnSize)])
-  save <- par(family = "mono")
-  text(0.25, 0.45 + (0:(ColumnSize - 1)), adj = 0, HexAndDec[(base + 1):(base + ColumnSize)], cex = 0.6, col = TextContrastColor[(base + 1):(base + ColumnSize)])
-  par(save)
-  # Column 2
-  if (remaining > PerColumn) {
-    remaining <- remaining - PerColumn
-    ColumnSize <- ifelse(remaining < PerColumn, remaining, PerColumn)
-    rect(0.51, 0:(ColumnSize - 1), 1.00, 1:ColumnSize, border = "black", col = colors()[(base + PerColumn + 1):(base + PerColumn + ColumnSize)])
-    text(0.545, 0.45 + (0:(ColumnSize - 1)), adj = 1, index[(base + PerColumn + 1):(base + PerColumn + ColumnSize)], cex = 0.6, col = TextContrastColor[(base + PerColumn + 1):(base + PerColumn + ColumnSize)])
-    text(0.56, 0.45 + (0:(ColumnSize - 1)), adj = 0, colors()[(base + PerColumn + 1):(base + PerColumn + ColumnSize)], cex = 0.6, col = TextContrastColor[(base + PerColumn + 1):(base + PerColumn + ColumnSize)])
-    save <- par(family = "mono")
-    text(0.75, 0.45 + (0:(ColumnSize - 1)), adj = 0, HexAndDec[(base + PerColumn + 1):(base + PerColumn + ColumnSize)], cex = 0.6, col = TextContrastColor[(base + PerColumn + 1):(base + PerColumn + ColumnSize)])
-    par(save)
-  }
-}
-par(oldparameters)
-dev.off()
+```{r chart-hue-order, fig.height = 8, fig.alt = "The 657 named colors of R sorted by hue, from red through yellow, green and blue to purple, with the grays from black to white at the end"}
+gray <- palette_table$s == 0
+by_hue <- palette_table[order(gray, palette_table$h, palette_table$s, palette_table$v), ]
+plot_color_grid(table = by_hue, title = "R colors sorted by hue, saturation and value")
 ```
+
+The label of each square is still its index in `colors()`: find a color here, then use `colors()[index]` to get its name.
+
+## A table to search
+
+The charts show where a color is; the table gives its name and numbers. Type a name, a hex code or a number in the search box:
+
+```{r color-search}
+sheet <- palette_table[, c("index", "name", "hex", "red", "green", "blue", "label")]
+names(sheet)[names(sheet) == "label"] <- "text"
+table_widget <- DT::datatable(sheet, rownames = FALSE, options = list(pageLength = 20))
+table_widget <- DT::formatStyle(table_widget, "hex", valueColumns = "hex", backgroundColor = DT::JS("value"))
+table_widget <- DT::formatStyle(table_widget, "hex", valueColumns = "text", color = DT::JS("value"))
+table_widget
+```
+
+## Takeaways
+
+- `colors()` holds the 657 color names of R; `col2rgb()` turns a name or hex code into RGB, and `rgb2hsv()` turns RGB into hue, saturation and value.
+- Sorted by hue instead of by name, the colors form a chart in which similar colors are neighbors.
+- Weighting the channels by how bright the eye finds them, $0.299\,R + 0.587\,G + 0.114\,B$, chooses black or white text that stays readable on every color.
+- `rgb()` writes RGB values as a hex code.
+
+## Acknowledgments
+
+The idea of a printed chart of R's named colors, sorted by hue and labeled in black or white by brightness, comes from Earl F. Glynn's *Chart of R Colors* (Stowers Institute for Medical Research, 2004–2005), which is now only in the [Internet Archive](https://web.archive.org/web/20161126191558/http://research.stowers-institute.org:80/efg/R/Color/Chart/index.htm). The code of this page is new and does not copy his script.

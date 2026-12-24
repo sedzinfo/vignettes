@@ -9,7 +9,7 @@ data(df_ocean)
 item_cols <- c(paste0("E", 1:10), paste0("N", 1:10),
                paste0("A", 1:10), paste0("C", 1:10), paste0("O", 1:10))
 
-# Reverse-scored items (IPIP-50 scoring key, 5 - x on 0-5 scale)
+# Reverse-scored items (IPIP-50 scoring key, 6 - x on the 1-5 scale; 0 = missed is set to NA)
 reverse_items <- c("E2","E4","E6","E8","E10",
                    "N2","N4",
                    "A1","A3","A5","A7",
@@ -17,7 +17,8 @@ reverse_items <- c("E2","E4","E6","E8","E10",
                    "O2","O4","O6")
 
 df <- df_ocean[, item_cols]
-for (v in reverse_items) df[[v]] <- 5 - df[[v]]
+df[df == 0] <- NA # 0 = missed
+for (v in reverse_items) df[[v]] <- 6 - df[[v]]
 
 # Rename columns: keep dimension prefix, add R for reverse items
 # e.g. E1, E2R, E3, E4R ...

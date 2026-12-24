@@ -1,13 +1,12 @@
 ##########################################################################################
 # Functions from golemworldbank (https://github.com/sedzinfo/golemworldbank), sourced by the
-# pages that use them so they render without installing the package: golemworldbank is not
-# on CRAN and keeps its data in Git LFS, so neither readers nor the GitHub workflow can
-# install it with install.packages(). The data the pages need is in mfi_greece.rds.
-# Copied from golemworldbank commit 892b08d; refresh it from there when the function changes.
+# pages that use them so they render without installing the package, which is not on CRAN.
+# The data the pages need is in mfi_greece.rds and mfi_euro_crisis.rds.
+# Copied from golemworldbank commit c0298d8; refresh it from there when the function changes.
 ##########################################################################################
 # FILE: golemworldbank/R/fct_change.R
 ##########################################################################################
-#' @title Indicators that rose or fell between two years for one country
+#' @title Compute indicators that rose or fell between two years for one country
 #' @description Compares every indicator a country has a value for in both years, for the
 #' Change (%) tab, and splits them into two tables: the ones that increased
 #' from `year1` to `year2` and the ones that decreased, each sorted by percent
@@ -46,13 +45,13 @@
 #'   the country has no data in either year.
 #' @export
 #' @examples
-#' res <- indicator_change(mfi, country = "Greece", year1 = 2000, year2 = 2020)
+#' res <- compute_indicator_change(mfi = get_mfi_table(), country = "Greece", year1 = 2000, year2 = 2020)
 #' head(res$increased)
 #' head(res$decreased)
-indicator_change <- function(mfi, country, year1, year2, include_rates = FALSE,
+compute_indicator_change <- function(mfi, country, year1, year2, include_rates = FALSE,
                              include_sign_change = FALSE) {
   temp <- mfi[mfi$`Country Name` %in% country &
-                as.character(mfi$Year) %in% as.character(c(year1, year2)), ]
+    as.character(mfi$Year) %in% as.character(c(year1, year2)), ]
   if (nrow(temp) == 0) stop("No data for ", country, " in ", year1, " or ", year2, call. = FALSE)
   v1 <- temp[as.character(temp$Year) == as.character(year1), c("Indicator Name", "value")]
   v2 <- temp[as.character(temp$Year) == as.character(year2), c("Indicator Name", "value")]
@@ -75,7 +74,8 @@ indicator_change <- function(mfi, country, year1, year2, include_rates = FALSE,
 
   as_table <- function(x) {
     out <- data.frame(x$`Indicator Name`, x$value_1, x$value_2, x$change, round(x$pct, 2),
-                      check.names = FALSE, stringsAsFactors = FALSE)
+      check.names = FALSE, stringsAsFactors = FALSE
+    )
     names(out) <- c("Indicator", as.character(year1), as.character(year2), "Change", "Change %")
     row.names(out) <- NULL
     out

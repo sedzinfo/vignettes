@@ -1,17 +1,16 @@
 ---
 title: "EAP PCM Ability Estimation in base R"
 description: "Masters' Partial Credit Model: ordered categories with item-specific step parameters."
-shift-heading-level-by: 1   # its sections are # headings: they become h2, the title stays the only h1
-toc-depth: 4                # and its ### headings, now h4, stay in the table of contents
+toc-depth: 4   # its #### headings stay in the table of contents
 ---
 
-# Background
+## Background
 
-## Acknowledgment
+### Acknowledgment
 
 The functions in [`cat_eap_common.R`](https://github.com/sedzinfo/rwf/blob/main/working_examples/cat_eap_common.R) and [`cat_eap_pcm.R`](https://github.com/sedzinfo/rwf/blob/main/working_examples/cat_eap_pcm.R) are adapted from the source code of the **catR** package by David Magis, Gilles Raîche and Juan Ramón Barrada (Magis & Raîche, 2012; Magis & Barrada, 2017). The model parameterizations, the formulas for the response probabilities and their derivatives, the item information, maximum-information item selection and the trapezoidal EAP integration all follow catR's `Pi()`, `Ii()`, `nextItem()`, `eapEst()`, `eapSem()` and `integrate.catR()`, and much of the code keeps catR's structure line for line. The purpose of the rewrite is teaching, not replacement: every step is written out in plain base R so that it can be read, and catR remains the reference implementation that every function is checked against below. catR is free software distributed under the GNU General Public License (version 3 or later).
 
-## Description
+### Description
 
 The **Partial Credit Model (PCM)** of Masters (1982) is a Rasch model for items scored in ordered categories $0, 1, \ldots, m_j$, where each item has its **own** set of step parameters. It was designed for tasks that award partial credit — a multi-step problem scored by the number of steps completed, a rubric-scored essay — and it is equally usable for rating-scale items whose response options cannot be assumed to work the same way on every item. That last point is what separates it from the Rating Scale Model (RSM), in which every item shares one set of category thresholds. The PCM keeps the Rasch-family properties of the RSM — no discrimination parameter, and a raw score that is a sufficient statistic for ability — while letting each item have its own category curves and its own information curve.
 
@@ -40,9 +39,9 @@ source("R/cat_eap_rsm.R", local = knitr::knit_global())
 
 ---
 
-## Theoretical Background
+### Theoretical Background
 
-### From steps to categories
+#### From steps to categories
 
 A polytomous item scored $0,1,\ldots,m_j$ needs $m_j+1$ category response curves that sum to 1 at every ability level. The PCM builds them from $m_j$ **steps**: to reach category $k$ a respondent has to complete steps $1$ to $k$, and step $t$ of item $j$ has its own difficulty $\delta_{jt}$.
 
@@ -64,7 +63,7 @@ Given that the response is either $k-1$ or $k$, the item behaves like a dichotom
 
 The **Rating Scale Model** is the special case $\delta_{jk} = \lambda_j + \delta_k$: one location per item plus one set of thresholds shared by the whole bank (Andrich, 1978). A bank of $n$ items with $m$ steps each needs $n \times m$ step parameters under the PCM but only $n + m - 1$ free parameters under the RSM: $n$ locations and $m$ thresholds, less one, because adding a constant to every $\lambda_j$ and subtracting it from every $\delta_k$ leaves every $\delta_{jk}$ unchanged. Adding an item-specific discrimination $a_j$, that is replacing every $D(\theta - \delta_{jt})$ above by $Da_j(\theta - \delta_{jt})$, gives the generalized partial credit model, which is not covered here; the PCM is its special case $a_j = 1$.
 
-### The bank layout
+#### The bank layout
 
 `cat_eap_pcm.R` expects one row per item and one column per step:
 
@@ -74,7 +73,7 @@ The **Rating Scale Model** is the special case $\delta_{jk} = \lambda_j + \delta
 - responses are scored $0, 1, \ldots, m_j$;
 - a bank calibrated in `mirt` with `itemtype = "Rasch"` maps directly, $\delta_{jt} = b_{jt}$, where $b_{jt}$ are the columns `b1` to `bm` of `pars$items` with `pars <- mirt::coef(model, IRTpars = TRUE, simplify = TRUE)`; a dichotomous item's single `b` goes in the first column. It is used with $D = 1$ and, because `mirt` estimates the latent variance of a Rasch model, with `priorPar = c(0, sqrt(pars$cov))`.
 
-### Derivatives and the metric constant
+#### Derivatives and the metric constant
 
 Write $E_j$, $V_j$ and $\kappa_{3j}$ for the mean, the variance and the third central moment of the item score at $\theta$, so that $E_j = E(X_j\mid\theta)$ and $V_j = \mathrm{Var}(X_j\mid\theta)$:
 
@@ -102,11 +101,11 @@ $$\dot P_{jk} = \frac{P'_{jk}}{D} = P_{jk}\,(k-E_j)
 
 With $D = 1$ the returned and the exact derivatives coincide. With $D = 1.702$ the probabilities are still exact, but `dPi` is the true slope divided by $D$, and each higher derivative loses one more factor of $D$. The function keeps catR's convention on purpose so that the two return the same numbers. The validation of the probabilities below confirms the factors against finite differences; the subsections on next-item selection and on EAP explain why the convention changes neither item selection nor EAP scoring.
 
-### No probability floor
+#### No probability floor
 
 Unlike `compute_pi_dichotomous()`, `compute_pi_pcm()` applies no probability floor, and neither does the polytomous branch of `catR::Pi()`. None is needed: every category probability is a positive exponential divided by a sum of positive exponentials, and the information below divides each squared slope by its own category probability, never by $1-P_{jk}$, so a probability that rounds to exactly 1 far out in a tail cannot make it infinite. The only guards are the `NA` rule of the bank layout and `na.rm = TRUE` in the category sums of `compute_ii_pcm()`, which skips the `NA` categories of padded items.
 
-### Item information
+#### Item information
 
 $$I_j(\theta) = \sum_{k=0}^{m_j} \frac{P'^2_{jk}(\theta)}{P_{jk}(\theta)} = D^2\,V_j$$
 
@@ -138,7 +137,7 @@ $$I(\theta) = \sum_{j=1}^{n} I_j(\theta)$$
 
 and at $D = 1.702$ the sum of the returned `Ii` has to be multiplied by $D^2$ before it is used as a number, for instance in a maximum-likelihood standard error $1/\sqrt{I(\theta)}$.
 
-### Next-item selection
+#### Next-item selection
 
 An adaptive test picks, at each step, the unadministered item that is most informative at the current ability estimate — the **Maximum Fisher Information (MFI)** criterion:
 
@@ -150,7 +149,7 @@ The $D$ convention does not affect selection: at a given $D$ the information of 
 
 The `randomesque` argument draws at random from the $k$ most informative available items instead of always taking the single best, which is standard exposure control. Exactly: with $k = \max\big(1, \min(\lfloor\texttt{randomesque}\rfloor,\ \text{number of available items})\big)$, the available items are ranked by decreasing $I_j(\hat\theta)$, ties broken by item order as `order()` does, and the next item is drawn uniformly from the first $k$; with $k = 1$ there is no draw and the result is $j^{*}$, the first of any tied maxima. Two edge cases are documented in the source: when several items tie exactly for the maximum, `catR` draws one of them at random whereas `compute_next_item_pcm()` takes the first; and with `randomesque` above 1 `catR` also keeps every item tied with the last one kept, so it can draw from more than $k$ items.
 
-### Likelihood of a response pattern
+#### Likelihood of a response pattern
 
 Under **local independence**, the likelihood of a response pattern $\mathbf{x} = (x_1,\ldots,x_n)$, with each $x_j \in \{0,\ldots,m_j\}$, is
 
@@ -158,7 +157,7 @@ $$L(\theta) = \prod_{j=1}^{n} P_{jx_j}(\theta)$$
 
 `compute_pi_pcm()` returns one row per item and one column per category, so the response to item $j$ selects column `x[j]+1`; the `+1` is index bookkeeping, because categories start at 0 and R columns start at 1. `catR` computes this product inside `eapEst()` and `eapSem()` without exporting it; `compute_likelihood_pcm()` exposes it as a function of its own, and `compute_eap_pcm()` and `compute_eap_se_pcm()` call it.
 
-### EAP and its standard error
+#### EAP and its standard error
 
 A **prior** $\pi(\theta)$ on ability — normal with `priorPar = c(mean, sd)`, standard normal by default — turns the likelihood into a posterior, and EAP (Bock & Mislevy, 1982) reports its mean:
 
@@ -203,7 +202,7 @@ The defaults are `nqp = 33`, `lower = -4` and `upper = 4`, as in `catR`. Only th
 
 `compute_eap_se_pcm()` takes the evaluation point `theta` as a free argument, which takes the place of $\hat\theta_{EAP}$ in $g_{SE}$. Passing the EAP estimate returns the posterior standard deviation; any other value returns the posterior root mean squared deviation around that point, which is larger.
 
-### Numerical integration
+#### Numerical integration
 
 Neither integral has a closed form, so the integrands are evaluated at the $Q$ **quadrature points** $\theta_1<\cdots<\theta_Q$ of the grid above and integrated with the **trapezoidal rule**, which approximates the area between two adjacent points by a trapezoid, the width times the average of the two heights:
 
@@ -213,7 +212,7 @@ $$\int f(\theta)\,d\theta \approx \operatorname{Trap}(X,\,f(X)) = \sum_{q=1}^{Q-
 
 $$\pi(\theta) = \frac{1}{\sigma\sqrt{2\pi}}\exp\!\left(-\frac{(\theta-\mu)^2}{2\sigma^2}\right), \qquad (\mu,\sigma) = \texttt{priorPar}$$
 
-### A Rasch-family consequence: the raw score is sufficient
+#### A Rasch-family consequence: the raw score is sufficient
 
 Writing out the likelihood of a PCM response pattern,
 
@@ -223,9 +222,9 @@ The denominator depends on $\theta$ and on the items but not on the responses, a
 
 ---
 
-# Validation
+## Validation
 
-## The item bank
+### The item bank
 
 The bank from the roxygen examples of `cat_eap_pcm.R`: five items, four steps each, so five categories scored 0 to 4.
 
@@ -244,9 +243,9 @@ Unlike the RSM bank, no column is constant: every item has its own steps. Item `
 
 ---
 
-## Validating each piece against `catR`
+### Validating each piece against `catR`
 
-### Normal density
+#### Normal density
 
 ```{r density_check}
 v <- seq(-3, 3, by = 0.1)
@@ -267,7 +266,7 @@ ggplot(comparison, aes(x = x)) +
 
 The function writes out the normal density of the theory section longhand, and it agrees with `dnorm()` for the standard normal and for a prior with mean 0.5 and standard deviation 2. It uses `exp(1)` rather than a hard-coded `2.71828`, which is accurate to only six significant digits and, according to its documentation, shifts the EAP estimate in the seventh decimal.
 
-### Numerical integration
+#### Numerical integration
 
 ```{r integration_check}
 x <- seq(from = -3, to = 3, length = 33)
@@ -278,7 +277,7 @@ all.equal(integrate_cat(x, y), catR::integrate.catR(x, y))
 
 Both apply the trapezoidal rule to the same 33 points, an approximation of $\int_{-3}^{3} e^x\,dx$, and return the same number.
 
-### Category response probabilities and their derivatives
+#### Category response probabilities and their derivatives
 
 The probabilities at $\theta = 0$, then the largest absolute difference from `catR::Pi()` in each returned element, over a range of abilities that includes the far tails and at both values of the metric constant:
 
@@ -372,7 +371,7 @@ rbind(compute_pi_pcm = compute_pi_pcm(theta = 0, item_gap)$Pi[1, ],
 
 The categories that do not exist are `NA` in the same cells as in `catR`, the remaining probabilities of each item still sum to 1, and everything else agrees. An `NA` in the middle of a row does not skip a step, because every later cumulative sum inherits it: it removes categories 2, 3 and 4 and leaves a dichotomous item, in `catR` as well.
 
-### Item information
+#### Item information
 
 The information and its two derivatives at $\theta = 0$, then the largest absolute difference from `catR::Ii()` over all three, at the same abilities and metric constants, for the full and the `NA`-padded bank:
 
@@ -447,7 +446,7 @@ c(D_squared = 1.702^2)
 
 At both values of $D$ the returned `Ii`, `dIi` and `d2Ii` are the second, third and fourth cumulants of the item score. At $D = 1$ they are the information and its exact first and second derivatives; at $D = 1.702$ the exact information is `r round(information_check["exact_over_Ii", "D = 1.702"], 4)` $= D^2$ times the returned value, and the slope and the curvature of the returned `Ii` are $D$ times `dIi` and $D^2$ times `d2Ii`.
 
-### Next-item selection
+#### Next-item selection
 
 ```{r next_item_check}
 mine   <- compute_next_item_pcm(theta = 0, bank)
@@ -488,7 +487,7 @@ table(same_pick)
 
 The same item is drawn under all `r length(same_pick)` seeds. This bank has no exact ties in information; with ties, the two functions would differ in the way described in the theory section.
 
-### Likelihood
+#### Likelihood
 
 `catR` has no exported likelihood function to compare against, so the check reconstructs the same product from `catR`'s own probability matrix, at both values of $D$:
 
@@ -515,7 +514,7 @@ ggplot(df_lik, aes(x = theta, y = likelihood)) +
   theme_bw(base_size = 12)
 ```
 
-### EAP ability estimate and standard error
+#### EAP ability estimate and standard error
 
 Eight patterns on the full bank, including the two extreme ones for which maximum likelihood has no finite estimate, and three on the `NA`-padded bank, at both values of the metric constant:
 
@@ -547,9 +546,9 @@ Both the estimate and its standard error reproduce `catR` to within $`r signif(m
 
 ---
 
-# Examples
+## Examples
 
-## Worked example: the rating scale model is a constrained partial credit model
+### Worked example: the rating scale model is a constrained partial credit model
 
 The RSM writes every step as $\lambda_j + \delta_k$. Any RSM bank is therefore also a PCM bank, with step matrix $\delta_{jk} = \lambda_j + \delta_k$. Take the RSM bank from the companion vignette and rewrite it:
 
@@ -605,7 +604,7 @@ In the first matrix every row is the same; in the second no two rows are. The RS
 
 ---
 
-## Worked example: every item has its own information curve
+### Worked example: every item has its own information curve
 
 A few per-item summaries show how the items of the PCM bank differ:
 
@@ -649,7 +648,7 @@ table(MFI_choice = factor(mfi, levels = 1:5))
 
 The location rule agrees with MFI at only `r sum(mfi == nearest)` of `r length(grid)` points. Item `r paste(setdiff(1:5, mfi), collapse = ", ")` is never the most informative item anywhere between $-4$ and $4$, although its mean step (`r round(bank_summary$mean_step[setdiff(1:5, mfi)], 3)`) sits well inside the range of the bank: at every ability, some other item is more informative. It would still be administered once better items had been used up, which is why `compute_next_item_pcm()` evaluates every available item rather than looking up locations.
 
-### What shapes the curve
+#### What shapes the curve
 
 With the height and shape set by the spacing of the steps alone, synthetic items make the pattern easy to see. All have four steps, so the returned information cannot exceed $m_j^2/4 = 4$:
 
@@ -697,7 +696,7 @@ A tall, narrow curve is not simply a better item. With strongly reversed steps t
 
 ---
 
-## Worked example: the raw score is all that matters
+### Worked example: the raw score is all that matters
 
 Five response patterns, all summing to 10, spread over the items in completely different ways:
 
@@ -766,7 +765,7 @@ The table belongs to these five items. In an adaptive test different examinees a
 
 ---
 
-## Worked example: threshold ordering and modal categories
+### Worked example: threshold ordering and modal categories
 
 In item 3 the second step is easier than the first ($\delta_{32}$ = `r bank[3, 2]` < $\delta_{31}$ = `r bank[3, 1]`). Such **reversed** steps are allowed by the PCM and are common in real data. The first check is that adjacent curves really do cross at the step parameters:
 
@@ -834,7 +833,7 @@ Every category probability stays positive whatever the order of the steps, becau
 
 ---
 
-## Worked example: a short adaptive test
+### Worked example: a short adaptive test
 
 A five-item bank is too small to show adaptivity — any five-item test uses all five items — so this section simulates a 40-item PCM bank: each item gets a location between $-2.5$ and $2.5$, four steps spaced roughly one unit apart around it, and some noise in each step.
 
@@ -906,7 +905,7 @@ ggplot(trace, aes(x = step, y = theta_EAP)) +
 
 The standard error falls `r if (all(diff(trace$SE) < 0)) "at every step" else "overall"`, from `r round(trace$SE[1], 3)` after the first item to `r round(trace$SE[nrow(trace)], 3)` after the `r nrow(trace)`th, and the final estimate is `r round(trace$theta_EAP[nrow(trace)], 3)` for a true ability of `r true_theta`. The first item is chosen at $\theta = 0$; once the estimate moves up, the mean steps of the items chosen move up with it (`r round(trace$mean_step[1], 3)` for the first item, `r round(mean(trace$mean_step[-1]), 3)` on average for the other `r nrow(trace) - 1`). The information column also shows that the chosen items differ in how much they deliver at the moment they are chosen.
 
-### Exposure control
+#### Exposure control
 
 Pure MFI is deterministic: every examinee starting at $\theta = 0$ receives the same first item. The `randomesque` argument draws at random from the $k$ best instead:
 
@@ -944,7 +943,7 @@ Randomesque lowers the highest exposure rate from `r exposure_summary$max_exposu
 
 ---
 
-## Worked example: the numerical settings
+### Worked example: the numerical settings
 
 The EAP integrals are approximations, and four arguments control them. None of these is a free choice to make casually.
 
@@ -983,7 +982,7 @@ Three different kinds of effect are visible here, and they should not be confuse
 
 ---
 
-# Conclusion
+## Conclusion
 
 The six PCM functions in `cat_eap_pcm.R`, together with the two helpers in `cat_eap_common.R`, reproduce their `catR` counterparts: the normal density, the trapezoidal integrator, the PCM category probabilities and all three of their derivatives, the item information and its two derivatives, MFI item selection with and without `out` and with randomesque under a common seed, and the two integrals that define EAP scoring, at $D = 1$ and at $D = 1.702$; the probabilities, the information and the EAP estimates also for an `NA`-padded bank. The likelihood, which `catR` does not export, matches the product rebuilt from `catR`'s own probabilities, and the closed-form moment expressions and central finite differences confirm the derivatives independently of `catR`, at both metric constants.
 
@@ -991,7 +990,7 @@ Written out, the model's character is easy to see. Each item has its own steps, 
 
 ---
 
-# References
+## References
 
 - Andrich, D. (1978). A rating formulation for ordered response categories. *Psychometrika, 43*(4), 561–573.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement, 6*(4), 431–444.

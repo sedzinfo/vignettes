@@ -1,17 +1,16 @@
 ---
 title: "EAP RSM Ability Estimation in base R"
 description: "Andrich's Rating Scale Model: one shared set of thresholds for every Likert item."
-shift-heading-level-by: 1   # its sections are # headings: they become h2, the title stays the only h1
-toc-depth: 4                # and its ### headings, now h4, stay in the table of contents
+toc-depth: 4   # its #### headings stay in the table of contents
 ---
 
-# Background
+## Background
 
-## Acknowledgment
+### Acknowledgment
 
 The functions in [`cat_eap_common.R`](https://github.com/sedzinfo/rwf/blob/main/working_examples/cat_eap_common.R) and [`cat_eap_rsm.R`](https://github.com/sedzinfo/rwf/blob/main/working_examples/cat_eap_rsm.R) are adapted from the source code of the **catR** package by David Magis, Gilles Raîche and Juan Ramón Barrada (Magis & Raîche, 2012; Magis & Barrada, 2017). The model parameterizations, the formulas for the response probabilities and their derivatives, the item information, maximum-information item selection and the trapezoidal EAP integration all follow catR's `Pi()`, `Ii()`, `nextItem()`, `eapEst()`, `eapSem()` and `integrate.catR()`, and much of the code keeps catR's structure line for line. The purpose of the rewrite is teaching, not replacement: every step is written out in plain base R so that it can be read, and catR remains the reference implementation that every function is checked against below. catR is free software distributed under the GNU General Public License (version 3 or later).
 
-## Description
+### Description
 
 Andrich's **Rating Scale Model (RSM)** is the Rasch-family model for questionnaires in which every item shares one ordered response format: a Likert scale with categories such as "strongly disagree" … "strongly agree", scored $0, 1, \ldots, m$. Each item has its own location on the latent trait, but the thresholds between adjacent categories are common to the whole scale, so the model assumes the response format works the same way for every item (Andrich, 1978). That makes it the natural model for attitude, personality and satisfaction scales, and the most economical of the polytomous models in this series.
 
@@ -39,9 +38,9 @@ source("R/cat_eap_rsm.R", local = knitr::knit_global())
 
 ---
 
-## Theoretical Background
+### Theoretical Background
 
-### From right/wrong to ordered categories
+#### From right/wrong to ordered categories
 
 A dichotomous model needs one curve per item: the probability of a correct response. A polytomous item scored $0,1,\ldots,m$ needs $m+1$ curves, one per category, that sum to 1 at every ability level. The RSM builds those curves from a step-by-step argument: to land in category $k$ an examinee has to pass each of the $k$ thresholds below it.
 
@@ -67,7 +66,7 @@ $$P_{j1}(\theta) = \frac{e^{D(\theta - b_j)}}{1 + e^{D(\theta - b_j)}}, \qquad b
 
 the 4PL model with $a_j = 1$, $c_j = 0$ and $d_j = 1$.
 
-### The layout of the item bank
+#### The layout of the item bank
 
 `compute_pi_rsm()` reads the bank one row per item:
 
@@ -80,7 +79,7 @@ so the number of response categories is `ncol(bank)`: a five-point scale scored 
 
 An item with fewer categories than the widest item is padded with `NA` at the end of its row. Because the exponent is accumulated threshold by threshold, an `NA` makes every later category disappear too, which is why the padding has to be trailing. The exact rule is: if the first missing threshold of item $j$ is $\delta_t$, the item has $m_j = t - 1$ thresholds and the categories $0, \ldots, m_j$, whatever the later columns hold. The missing categories are dropped before anything is summed, so every sum over the categories of item $j$ below runs over $h = 0, \ldots, m_j$; $P_{jk}$ and its derivatives are returned as `NA` for $k > m_j$, and the information sums skip those cells (`na.rm = TRUE`).
 
-### Derivatives of the category probabilities and the role of $D$
+#### Derivatives of the category probabilities and the role of $D$
 
 For item $j$ with categories $k = 0, 1, \ldots, m$, the code builds
 
@@ -132,7 +131,7 @@ $$
 
 **No probability floor.** The dichotomous code replaces a probability of exactly 0 or 1 with $10^{-10}$ or $1-10^{-10}$; `compute_pi_rsm()`, like `catR::Pi()` for the RSM, applies no floor, clipping or renormalization, and needs none. Every $\gamma_{jk}$ is a positive exponential, so every $P_{jk}$ is positive at any ability a quadrature grid would use, and the information below divides only by the $P_{jk}$ themselves, never by $1 - P_{jk}$. The only special values are the `NA`s of the padding, handled by the rule in the previous section.
 
-### Item information and its derivatives
+#### Item information and its derivatives
 
 For a dichotomous item, Fisher information is the familiar $P'^2 / \big(P(1-P)\big)$. The polytomous generalization sums the same quantity over categories:
 
@@ -156,7 +155,7 @@ $$\texttt{Ii} = V_j, \qquad \texttt{dIi} = M_j, \qquad \texttt{d2Ii} = \sum_{h} 
 
 Because $P'$, $P''$ and $P'''$ carry catR's $D$ convention, so does the information: `Ii` is $I_j/D^2$, `dIi` is $D^{-3}\,\partial I_j/\partial\theta$ and `d2Ii` is $D^{-4}\,\partial^2 I_j/\partial\theta^2$. They are the information about $D\theta$ and its derivatives with respect to $D\theta$, so as functions of $\theta$ they are not even consistent with one another: the $\theta$-derivative of the returned `Ii` is $D$ times `dIi`.
 
-### Next-item selection
+#### Next-item selection
 
 An adaptive test picks, at each step, the unadministered item that is most informative at the current ability estimate, the **Maximum Fisher Information (MFI)** criterion:
 
@@ -173,7 +172,7 @@ The RSM gives this rule a special structure. Since $P_{jk}$ depends on $\theta$ 
 1. Every item in the bank has the **same maximum information**. Items differ only in *where* on the $\theta$ axis they are useful, never in *how* useful they can be.
 2. MFI is close to a **nearest-neighbor lookup on $\lambda_j$**. It is exactly one only if $f$ is symmetric about its peak, which is a property of the thresholds and has to be checked.
 
-### Likelihood of a response pattern
+#### Likelihood of a response pattern
 
 Under **local independence**, the likelihood of a response pattern $\mathbf{x} = (x_1,\ldots,x_n)$, with each $x_j \in \{0,\ldots,m\}$ the category observed on item $j$ (0-based, as in the code), is
 
@@ -181,7 +180,7 @@ $$L(\theta) = \prod_{j=1}^{n} P_{jx_j}(\theta)$$
 
 This is the polytomous counterpart of $\prod P_j^{x_j}(1-P_j)^{1-x_j}$. The dichotomous version uses the exponents $x_j$ and $1-x_j$ as a switch between two probabilities; with more than two categories the response simply indexes the right column of the probability matrix. The `x[i]+1` in `compute_likelihood_rsm()` is index bookkeeping: categories start at 0, R columns start at 1. The product runs over the first $n$ = `length(x)` rows of the bank, so `bank` and `x` must list the items in the same order. The likelihood uses only the probabilities, never their derivatives.
 
-### EAP and its standard error
+#### EAP and its standard error
 
 A **prior** $\pi(\theta)$ on ability turns the likelihood into a posterior, and EAP reports its mean and standard deviation (Bock & Mislevy, 1982). The prior is normal, with mean and SD `priorPar` (standard normal by default):
 
@@ -229,7 +228,7 @@ $$
 
 The normal prior is what makes EAP usable at the edges of the score range. Maximum Likelihood has no finite maximum for a pattern in which every response sits in the lowest or the highest category, whereas the prior keeps both integrals, and so the estimate and its standard error, finite.
 
-### Numerical integration
+#### Numerical integration
 
 Neither integral has a closed form, so the integrands are evaluated at the $Q$ quadrature points and integrated with the **trapezoidal rule**, which approximates the area between two adjacent points by a trapezoid, the width times the average of the two heights:
 
@@ -237,7 +236,7 @@ $$\int f(\theta)\,d\theta \approx \sum_{q=1}^{Q-1} (\theta_{q+1}-\theta_q)\,\fra
 
 `integrate_cat()` implements exactly this sum, with its `x` the grid and its `y` the integrand evaluated on it; `density_function()` supplies $\pi(\theta)$.
 
-### A Rasch-family consequence: the raw score is sufficient
+#### A Rasch-family consequence: the raw score is sufficient
 
 The RSM has no discrimination parameter. Writing out the likelihood,
 
@@ -247,9 +246,9 @@ the denominator does not depend on the responses, and in the numerator $\theta$ 
 
 ---
 
-# Validation
+## Validation
 
-## The item bank
+### The item bank
 
 The bank from the roxygen examples in `cat_eap_rsm.R`. $\lambda_j$ varies across items; the thresholds are common to all of them.
 
@@ -269,9 +268,9 @@ That is `r nrow(bank)` items with `r ncol(bank)` response categories each, score
 
 ---
 
-## Validating each piece against `catR`
+### Validating each piece against `catR`
 
-### Normal density
+#### Normal density
 
 ```{r density_check}
 v <- seq(-3, 3, by = 0.1)
@@ -292,7 +291,7 @@ ggplot(comparison, aes(x = x)) +
 
 The hand-written density and `dnorm()` differ by at most `r format(max(abs(comparison$density_function - comparison$dnorm)), digits = 2)`, which is rounding error.
 
-### Numerical integration
+#### Numerical integration
 
 ```{r integration_check}
 x <- seq(from = -3, to = 3, length = 33)
@@ -303,7 +302,7 @@ all.equal(integrate_cat(x, y), catR::integrate.catR(x, y))
 
 Both approximate $\int_{-3}^{3} e^x\,dx$ from the same 33 rounded values on the same grid and return the same number.
 
-### Response probabilities and derivatives
+#### Response probabilities and derivatives
 
 All four elements of the returned list (`Pi`, `dPi`, `d2Pi`, `d3Pi`) are compared with `catR::Pi()` at seven ability values, out to the tails at $\pm 6$, and both metric constants. `all.equal()` is applied to the whole list, so names and dimnames are compared as well as values:
 
@@ -382,7 +381,7 @@ fd_check
 
 At $D = 1$ the returned derivatives agree with the finite differences to within finite-difference error. At $D = 1.702$, taken at face value, they are wrong by up to `r sprintf("%.3f", fd_check$max_error_at_face_value[4])`, `r sprintf("%.3f", fd_check$max_error_at_face_value[5])` and `r sprintf("%.3f", fd_check$max_error_at_face_value[6])`; multiplied by $D$, $D^2$ and $D^3$ they agree again, as the theory section says.
 
-### Item information
+#### Item information
 
 All three elements returned by `compute_ii_rsm()` (`Ii`, `dIi`, `d2Ii`) against `catR::Ii()`, at the same points:
 
@@ -454,7 +453,7 @@ ggplot(df_test, aes(x = theta, y = information)) +
 
 The test information is the sum of the five item curves. That every item curve is the same curve shifted by its $\lambda_j$ is checked in the worked example on MFI and the nearest item location below.
 
-### Next-item selection
+#### Next-item selection
 
 ```{r next_item_check}
 mine   <- compute_next_item_rsm(theta = 0, bank)
@@ -487,7 +486,7 @@ c(settings = nrow(selection_check),
 
 `compute_next_item_rsm()` picks the same item as `catR::nextItem()` in `r sum(selection_check$mine == selection_check$catR)` of `r nrow(selection_check)` settings, and reports the same information.
 
-### Likelihood
+#### Likelihood
 
 `catR` has no exported likelihood function, so the check reconstructs the same product from `catR`'s own probability matrix, for several patterns, ability values and both metric constants:
 
@@ -524,7 +523,7 @@ ggplot(df_lik, aes(x = theta, y = likelihood)) +
   theme_bw(base_size = 12)
 ```
 
-### EAP ability estimate and standard error
+#### EAP ability estimate and standard error
 
 Seven patterns, including the two extreme ones for which Maximum Likelihood has no finite estimate, at both metric constants. The standard error is evaluated at the function's own EAP estimate in both implementations:
 
@@ -556,9 +555,9 @@ Both the point estimate and the standard error reproduce `catR` across all `r nr
 
 ---
 
-# Examples
+## Examples
 
-## Worked example: the raw score is all that matters
+### Worked example: the raw score is all that matters
 
 Five response patterns, all with a total of 10, spread over the items in completely different ways:
 
@@ -592,7 +591,7 @@ This is the Rasch-family property in action: with no discrimination parameter, $
 
 ---
 
-## Worked example: EAP and its standard error across the score range
+### Worked example: EAP and its standard error across the score range
 
 Because the raw score is sufficient, one pattern per total covers every possible estimate for this bank. The chunk builds one pattern for each total from 0 to 20 by filling the items in order:
 
@@ -630,7 +629,7 @@ The estimate rises strictly with the raw score, from `r sprintf("%.3f", min(resu
 
 The standard error is smallest at a raw score of `r results$raw_score[which.min(results$SE)]` (`r sprintf("%.3f", min(results$SE))`) and largest at the two ends, `r sprintf("%.3f", results$SE[1])` at a score of 0 and `r sprintf("%.3f", results$SE[21])` at 20. A zero or a perfect score is compatible with a wide range of low (or high) abilities, so the posterior stays broad; a mid-range score pins $\theta$ down much more tightly against this bank.
 
-### The standard error as a function of the evaluation point
+#### The standard error as a function of the evaluation point
 
 `compute_eap_se_rsm()` takes `theta` as a free argument. Passing the EAP estimate returns the posterior standard deviation; passing anything else returns the posterior root mean squared deviation around that point.
 
@@ -681,7 +680,7 @@ In practice the two functions are always paired, `compute_eap_se_rsm(compute_eap
 
 ---
 
-## Worked example: the RSM as a constrained partial credit model
+### Worked example: the RSM as a constrained partial credit model
 
 The theory section describes the RSM as the PCM with steps $\delta_{jk} = \lambda_j + \delta_k$. That can be checked against `catR`'s own PCM, whose bank holds the steps directly (one column per step, no location column):
 
@@ -709,7 +708,7 @@ The rating scale assumption therefore lives entirely in the bank: the code compu
 
 ---
 
-## Worked example: threshold ordering
+### Worked example: threshold ordering
 
 The thresholds in this bank are `r paste(sprintf("%.3f", bank[1, 2:5]), collapse = ", ")`, which is **not increasing**. Disordered thresholds are common in real data. They mean that some categories are never the most probable response at any ability level, although every category keeps a positive probability everywhere.
 
@@ -784,7 +783,7 @@ Disordered thresholds concentrate information: item 1 peaks at `r sprintf("%.3f"
 
 ---
 
-## Worked example: items with different numbers of categories
+### Worked example: items with different numbers of categories
 
 Items need not all share a category count. A four-point item in a five-point bank pads its unused threshold with `NA`, and its responses are then scored 0 to 3. In `bank_mixed`, the bank of the probability check in the validation section, item 5 is such an item, and its information agrees with `catR` too:
 
@@ -823,7 +822,7 @@ round(compute_pi_rsm(theta = 0, bank_hole)$Pi[5, ], 6)
 
 ---
 
-## Worked example: MFI and the nearest item location
+### Worked example: MFI and the nearest item location
 
 The theory section predicts that every item in this bank reaches the same maximum information, and that MFI is close to, but not necessarily exactly, a nearest-neighbor lookup on $\lambda_j$. The first claim is easy to check: locate each item's information peak numerically.
 
@@ -894,7 +893,7 @@ MFI and "closest $\lambda_j$" disagree at `r sum(mfi != nearest)` of `r length(g
 
 ---
 
-## Worked example: a short adaptive test
+### Worked example: a short adaptive test
 
 Everything above assembles into an adaptive loop. At each step, pick the most informative unadministered item at the current estimate, collect a response, rescore, repeat. Responses are simulated from an examinee whose true ability is 1.
 
@@ -967,7 +966,7 @@ data.frame(item = left, lambdaj = lambdaj[left],
 
 After the first response the estimate is `r sprintf("%.4f", th_step2)`. Of the items left, item `r left[which.min(abs(th_step2 - lambdaj[left]))]` has the closest location, yet MFI chooses item `r trace$item[2]`, whose information there is higher. The estimate fell between the midpoint `r sprintf("%.3f", crossings$midpoint[4])` of the two items' locations and the point `r sprintf("%.3f", crossings$crossing[4])` where their information curves actually cross.
 
-### Exposure control
+#### Exposure control
 
 Pure MFI is deterministic: every examinee starting at $\theta = 0$ receives the same first item. The `randomesque` argument draws at random from the $k$ best instead.
 
@@ -993,7 +992,7 @@ Spreading exposure over the three best items keeps `r sprintf("%.1f%%", 100 * me
 
 ---
 
-## Worked example: the numerical settings
+### Worked example: the numerical settings
 
 The EAP integrals are approximations, and four arguments control them. None of them is a free choice to make casually. The all-maximum pattern is used because its posterior sits furthest from the center of the grid, which makes it the hardest case for the quadrature. The bounds are varied with the number of points scaled to keep the spacing at 0.25, so that the two sources of error are not confounded, and a reference value is computed with a much wider and much finer grid.
 
@@ -1036,7 +1035,7 @@ Three different kinds of effect are visible here, and they should not be confuse
 
 ---
 
-# Conclusion
+## Conclusion
 
 All eight functions reproduce their `catR` counterparts: the normal density, the trapezoidal integrator, the RSM category probabilities with all three derivatives (also for an item padded with `NA`), the item information with both derivatives, MFI item selection with and without excluded items, the likelihood (rebuilt from `catR`'s probabilities, since `catR` does not export one), and the two integrals that define EAP scoring, at both $D = 1$ and $D = 1.702$ and for extreme as well as ordinary patterns. Finite differences check the derivatives independently of `catR`: they are exact at $D = 1$ and too small by powers of $D$ at $D = 1.702$. Together they run a complete polytomous adaptive test in a few hundred lines of base R.
 
@@ -1044,7 +1043,7 @@ Writing the model out makes its character visible in a way a package call does n
 
 ---
 
-# References
+## References
 
 - Andrich, D. (1978). A rating formulation for ordered response categories. *Psychometrika, 43*(4), 561–573.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement, 6*(4), 431–444.

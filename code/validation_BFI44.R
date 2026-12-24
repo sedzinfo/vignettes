@@ -14,13 +14,14 @@ factors <- list(
   Openness         = c(5, 10, 15, 20, 25, 30, 35, 40, 41, 44)
 )
 
-# Reverse-scored items (1-6 scale: subtract from 7)
+# Reverse-scored items (1-5 scale: subtract from 6)
 reverse_items <- c(2, 6, 8, 9, 12, 18, 21, 23, 24, 27, 31, 34, 35, 37, 41, 43)
 
 df <- df_personality
+df$pers03[df$pers03 == 6] <- NA # the one 6 in the data (row 180) is outside the 1-5 scale
 for (i in reverse_items) {
   col <- sprintf("pers%02d", i)
-  df[[col]] <- 7 - df[[col]]
+  df[[col]] <- 6 - df[[col]]
 }
 
 # Build item labels: E01, A02, C03, N04, O05, E06 ...

@@ -1,17 +1,16 @@
 ---
 title: "EAP NRM Ability Estimation in base R"
 description: "Bock's Nominal Response Model: unordered categories, each with its own slope and intercept."
-shift-heading-level-by: 1   # its sections are # headings: they become h2, the title stays the only h1
-toc-depth: 4                # and its ### headings, now h4, stay in the table of contents
+toc-depth: 4   # its #### headings stay in the table of contents
 ---
 
-# Background
+## Background
 
-## Acknowledgment
+### Acknowledgment
 
 The functions in [`cat_eap_common.R`](https://github.com/sedzinfo/rwf/blob/main/working_examples/cat_eap_common.R) and [`cat_eap_nrm.R`](https://github.com/sedzinfo/rwf/blob/main/working_examples/cat_eap_nrm.R) are adapted from the source code of the **catR** package by David Magis, Gilles Raîche and Juan Ramón Barrada (Magis & Raîche, 2012; Magis & Barrada, 2017). The model parameterizations, the formulas for the response probabilities and their derivatives, the item information, maximum-information item selection and the trapezoidal EAP integration all follow catR's `Pi()`, `Ii()`, `nextItem()`, `eapEst()`, `eapSem()` and `integrate.catR()`, and much of the code keeps catR's structure line for line. The purpose of the rewrite is teaching, not replacement: every step is written out in plain base R so that it can be read, and catR remains the reference implementation that every function is checked against below. catR is free software distributed under the GNU General Public License (version 3 or later).
 
-## Description
+### Description
 
 Every other model in this series assumes that the response categories of an item are **ordered**: a higher code means more of the trait. Bock's **Nominal Response Model (NRM)** drops that assumption (Bock, 1972). Each category gets its own slope and its own intercept, and the data decide how the categories line up along the ability scale. This is the natural model for a multiple-choice item scored by *which* option was chosen, not only whether it was the key, because the distractors may carry information about ability. It is equally useful for a rating item whose category order you would rather check than impose. The ordered-category Rasch models come out as special cases, as one of the worked examples below shows.
 
@@ -42,9 +41,9 @@ source("R/cat_eap_pcm.R", local = knitr::knit_global())
 
 ---
 
-## Theoretical Background
+### Theoretical Background
 
-### From ordered steps to unordered categories
+#### From ordered steps to unordered categories
 
 An item $j$ with categories $0,1,\ldots,m_j$ needs $m_j+1$ curves that sum to 1 at every ability level. The NRM builds them with a multinomial logit. Every category $k$ has its own linear predictor $\alpha_{jk}\theta + c_{jk}$:
 
@@ -61,7 +60,7 @@ $$\log\frac{P(X_j=k\mid\theta)}{P(X_j=0\mid\theta)} = \alpha_{jk}\,\theta + c_{j
 
 The **most probable (modal) category** at any $\theta$ is the one whose line is highest. Far out to the right that is the line with the largest slope, and far out to the left the one with the smallest slope. In between, the categories take turns on top in the order of their **slopes**, not of their codes. A category whose line never reaches the upper envelope is never modal at all. The codes $0,\ldots,m_j$ are only labels, and that is what "nominal" means.
 
-### The bank layout
+#### The bank layout
 
 `cat_eap_nrm.R` expects one row per item and the parameters in **pairs**, one pair for each non-reference category:
 
@@ -79,7 +78,7 @@ $$\alpha_{jk} = \texttt{a1}_j\,\texttt{ak}_{jk}, \qquad c_{jk} = \texttt{d}_{jk}
 
 `mirt` numbers the observed categories of each item from 0, and the responses passed to these functions must be coded the same way.
 
-### Response probabilities and their derivatives
+#### Response probabilities and their derivatives
 
 Write $\gamma_{jk} = \exp(\alpha_{jk}\theta + c_{jk})$ and $S_j = \sum_{h=0}^{m_j} \gamma_{jh}$, so that $P_{jk} = \gamma_{jk}/S_j$. Each derivative of $\gamma_{jk}$ just multiplies it by its slope again, so each derivative of $S_j$ is a slope-weighted sum:
 
@@ -107,7 +106,7 @@ A category's probability rises with $\theta$ exactly when its slope is above the
 
 **The metric constant.** The NRM has no $D$. A constant multiplying the exponent would just be absorbed into the slopes and intercepts. Every function in the file still accepts `D` so that it has the same interface as the other model files, but ignores it, as `catR` does. This is checked below.
 
-### Item information and its derivatives
+#### Item information and its derivatives
 
 The polytomous Fisher information of an item is
 
@@ -141,7 +140,7 @@ $$I'''_j = \sum_{k=0}^{m_j}\left(\frac{6P''_{jk}P'''_{jk} + 2P'_{jk}P^{(4)}_{jk}
 
 The identity is an independent way to check them.
 
-### Next-item selection
+#### Next-item selection
 
 An adaptive test picks, at each step, the unadministered item that is most informative at the current ability estimate. This is the **Maximum Fisher Information (MFI)** criterion. `compute_next_item_nrm()` computes $I_j(\hat\theta)$ for every item not listed in `out`, the indices of the items already administered, and returns the index of the best one, its information, and the indices that were available:
 
@@ -155,7 +154,7 @@ $$K = \max\big(1,\ \min(\lfloor\texttt{randomesque}\rfloor,\ \text{number of ava
 
 the next item is drawn uniformly at random from the $K$ available items with the largest $I_j(\hat\theta)$, instead of always taking the single best; ties in that ranking are broken by item order, as `order()` does. The file's documentation notes two deliberate differences from `catR::nextItem()` that only matter in edge cases. When several items tie exactly, `catR` draws one of them at random and this function takes the first. With `randomesque` above 1, `catR` also keeps every item tied with the last one kept.
 
-### Likelihood of a response pattern
+#### Likelihood of a response pattern
 
 Under local independence the likelihood of a pattern $\mathbf{x} = (x_1,\ldots,x_n)$, with each $x_j$ coded $0,\ldots,m_j$, is
 
@@ -169,7 +168,7 @@ The denominator depends on $\theta$ but not on the responses, and the intercept 
 
 The same formula shows where Maximum Likelihood breaks down. If every response falls in the category with the largest slope on its item, each factor $P_{j,x_j}$ keeps rising with $\theta$ and the likelihood has no finite maximum. The same holds at the other end for the smallest slopes.
 
-### EAP and its standard error
+#### EAP and its standard error
 
 As in the other models, a **prior** $\pi(\theta)$ on ability turns the likelihood into a posterior. The prior is the normal density that `density_function()` writes out, standard normal by default:
 
@@ -203,7 +202,7 @@ where $g(X)=(g(\theta_1),\ldots,g(\theta_Q))$, and likewise for $g_{SE}$ and $h$
 
 All four integrals are finite, and both denominators are positive, for every response pattern: $0<L(\theta)\le 1$ and the normal prior has a finite mean and variance. This is what rescues the patterns where Maximum Likelihood has no answer, whose likelihood never shrinks to zero in one tail and so cannot be integrated on its own. `compute_eap_se_nrm()` takes `theta` as a free argument, the value used for $\hat\theta_{EAP}$ in $g_{SE}$. Passing the EAP estimate gives the posterior standard deviation; any other value gives the root mean squared deviation around that value.
 
-### Numerical integration
+#### Numerical integration
 
 None of these integrals has a closed form, so the integrands are evaluated at the `nqp` **quadrature points** $\theta_1<\cdots<\theta_Q$ and integrated with the **trapezoidal rule**, which approximates the area between two adjacent points by a trapezoid, the width times the average of the two heights:
 
@@ -213,9 +212,9 @@ $$\int_{\texttt{lower}}^{\texttt{upper}} f(\theta)\,d\theta \approx \operatornam
 
 ---
 
-# Validation
+## Validation
 
-## The item bank
+### The item bank
 
 This is the five-item, five-category bank from the roxygen examples of `cat_eap_nrm.R`. Categories are coded 0 to 4, so there are $4 \times 2 = 8$ columns.
 
@@ -239,9 +238,9 @@ Every slope is positive, so the reference category 0 has the smallest slope on e
 
 ---
 
-## Validating each piece against `catR`
+### Validating each piece against `catR`
 
-### Normal density
+#### Normal density
 
 ```{r density_check}
 v <- seq(-3, 3, by = 0.1)
@@ -260,7 +259,7 @@ ggplot(comparison, aes(x = x)) +
 
 The function writes out the textbook normal density longhand. It uses `exp(1)` instead of a hard-coded `2.71828`; the documentation notes that the literal is accurate to only six significant digits and shifts the EAP estimate in the seventh decimal.
 
-### Numerical integration
+#### Numerical integration
 
 ```{r integration_check}
 x <- seq(from = -3, to = 3, length = 33)
@@ -272,7 +271,7 @@ c(integrate_cat  = integrate_cat(x, y),
 
 Both approximate $\int_{-3}^{3} e^x\,dx$, with the heights rounded to two decimals, on the same 33-point trapezoidal grid and return the same number.
 
-### Response probabilities and derivatives
+#### Response probabilities and derivatives
 
 `catR` returns four matrices and `compute_pi_nrm()` returns five. The four they share are compared at seven values of $\theta$, out to $\pm 6$, and at both values of $D$, as the largest absolute difference for each matrix. `D_ignored` checks that both functions return the same output for $D = 1.702$ as for $D = 1$:
 
@@ -338,7 +337,7 @@ ggplot(df_long, aes(x = theta, y = P, color = category)) +
 
 The five curves sum to 1 at every $\theta$ on the grid. For item 1 the slopes increase with the code, so the curves look like those of an ordered model: category 0 at the bottom of the scale, category 4 at the top, the others in order in between. The worked example on nominal categories below looks at items where that picture breaks.
 
-### Item information
+#### Item information
 
 The same comparison for the information and the two derivatives `catR` returns:
 
@@ -407,7 +406,7 @@ ggplot(df_test, aes(x = theta, y = information)) +
   theme_bw(base_size = 12)
 ```
 
-### Next-item selection
+#### Next-item selection
 
 ```{r next_item_check}
 mine   <- compute_next_item_nrm(theta = 0, bank)
@@ -425,7 +424,7 @@ c(mine_item = mine$item, catR_item = theirs$item,
   mine_info = mine$info, catR_info = theirs$info)
 ```
 
-### Likelihood
+#### Likelihood
 
 `catR` has no exported likelihood function to compare against, so the check rebuilds the same product from `catR`'s own probability matrix, for several patterns at every $\theta$ above. The likelihood spans many orders of magnitude over that range, so the table reports the largest relative difference for each pattern:
 
@@ -459,7 +458,7 @@ ggplot(df_lik_long, aes(x = theta, y = likelihood, color = pattern)) +
 
 The likelihood of (4, 3, 2, 1, 0) has an interior maximum. Category 4 has the largest slope and category 0 the smallest on every item, so the all-4 likelihood rises and the all-0 likelihood falls over the whole range, and neither has a finite maximum, as the theory section predicts.
 
-### EAP ability estimate and standard error
+#### EAP ability estimate and standard error
 
 ```{r eap_check}
 patterns <- list(c(0, 0, 0, 0, 0), c(1, 1, 1, 1, 1), c(2, 2, 2, 2, 2),
@@ -485,9 +484,9 @@ Both the point estimate and the standard error reproduce `catR` to machine preci
 
 ---
 
-# Examples
+## Examples
 
-## Worked example: the categories are nominal
+### Worked example: the categories are nominal
 
 Slopes and intercepts are easier to read with the reference category put back in as a column of zeros:
 
@@ -501,7 +500,7 @@ data.frame(slopes, slopes_increase_with_code = apply(slopes, 1, function(s) !is.
 
 In four of the five items the slopes happen to increase with the category code. Item 4 is the exception: its category 1 has a steeper slope ($`r slopes[4, "cat1"]`$) than its category 2 ($`r slopes[4, "cat2"]`$). A model for ordered categories could not represent this item.
 
-### The slopes decide which category is modal
+#### The slopes decide which category is modal
 
 The modal category is the top line of $\alpha_{jk}\theta + c_{jk}$, so the sequence of modal categories can be computed exactly. Start from the flattest line (on the far left it is on top) and repeatedly move to the steeper line that overtakes the current one first. Line $h$ overtakes line $k$ at $\theta = (c_{jk}-c_{jh})/(\alpha_{jh}-\alpha_{jk})$.
 
@@ -580,7 +579,7 @@ ggplot(both, aes(x = theta, y = P, color = category)) +
   theme_bw(base_size = 12)
 ```
 
-### The codes are only labels
+#### The codes are only labels
 
 If the codes carry no order, relabeling the categories of an item, and recoding its responses to match, must change nothing. The next chunk swaps categories 1 and 2 of item 4, so that its codes now follow its slopes:
 
@@ -606,7 +605,7 @@ Probabilities, information and the EAP estimate come out the same. Under an orde
 
 ---
 
-## Worked example: items with fewer categories
+### Worked example: items with fewer categories
 
 `bank_mixed`, from the check of the probabilities above, gives item 5 only four categories, scored 0 to 3. A response pattern on that bank is scored the same way, and agrees with `catR`:
 
@@ -638,7 +637,7 @@ Item 5's missing column comes out as `cat4`, not `cat2`. A response coded 3 on t
 
 ---
 
-## Worked example: the partial credit model inside the nominal model
+### Worked example: the partial credit model inside the nominal model
 
 The Partial Credit Model (Masters, 1982) with $D = 1$ gives category $k$ the exponent $\sum_{t=1}^{k}(\theta - \delta_{jt}) = k\,\theta - (\delta_{j1}+\cdots+\delta_{jk})$. That is an NRM exponent with
 
@@ -714,7 +713,7 @@ Probabilities and EAP estimates agree. The derivatives do not: the NRM's `dPi` i
 
 ---
 
-## Worked example: the sum of the chosen slopes is the score
+### Worked example: the sum of the chosen slopes is the score
 
 Under the PCM the raw score is sufficient. Under the NRM the raw score means nothing, since the codes are labels, and the sufficient statistic is $\sum_j\alpha_{j,x_j}$. Slopes given to three decimals repeat their sums quite often, so the example bank contains distinct patterns with exactly the same slope sum. Here are four of them:
 
@@ -784,7 +783,7 @@ Against the slope sum, all `r nrow(all_eap)` estimates fall on a single non-decr
 
 ---
 
-## Worked example: information is the spread of the slopes
+### Worked example: information is the spread of the slopes
 
 Under the Rating Scale Model every item has the same maximum information. Under the NRM each item has its own. Because information is a variance of slopes, no item can exceed $(\text{slope range})^2/4$:
 
@@ -815,7 +814,7 @@ On this grid, items `r paste(setdiff(1:5, unique(sapply(winner_grid, function(th
 
 ---
 
-## Worked example: a short adaptive test
+### Worked example: a short adaptive test
 
 Everything above fits into an adaptive loop. At each step the loop picks the most informative unadministered item at the current estimate, collects a response, rescores and repeats. Responses are simulated from an examinee with a known true ability.
 
@@ -871,7 +870,7 @@ ggplot(trace, aes(x = step, y = theta_EAP)) +
 
 The test opens with item `r trace$item[1]`, the most informative item at $\theta = 0$. The standard error falls with every item, from `r sprintf("%.3f", trace$SE[1])` to `r sprintf("%.3f", tail(trace$SE, 1))`. After five items the estimate is `r sprintf("%.3f", tail(trace$theta_EAP, 1))` for a true ability of `r true_theta`. With a five-item bank the loop has to use every item, so adaptivity only decides the order. The final EAP depends only on the five responses, not on the order in which they were collected. The `chosen_slope` column is what actually moves the estimate, since the slope sum is the sufficient statistic.
 
-### Exposure control
+#### Exposure control
 
 Pure MFI is deterministic: every examinee starting at $\theta = 0$ receives the same first item. The `randomesque` argument draws at random from the $K$ best instead.
 
@@ -894,7 +893,7 @@ On average the randomesque first item keeps about `r round(100 * mean(sort(info_
 
 ---
 
-## Worked example: the numerical settings
+### Worked example: the numerical settings
 
 The EAP integrals are approximations, and four arguments control them. The all-4 pattern is used because it is the hardest case for the integration in this bank, since its posterior sits furthest from the prior mean.
 
@@ -947,7 +946,7 @@ Three different kinds of effect are visible here, and they should be kept apart.
 
 ---
 
-# Conclusion
+## Conclusion
 
 All eight functions used here reproduce their `catR` counterparts for the Nominal Response Model: the normal density, the trapezoidal integrator, the category probabilities and their first three derivatives, the item information and its first two derivatives (also for an item padded with `NA`), MFI item selection with and without exclusions, the likelihood (rebuilt from `catR`'s probabilities), and the two integrals that define EAP scoring. The probabilities and the information are identical to `catR`'s, not merely close. The two quantities `catR` does not compute, `d4Pi` and `d3Ii`, agree with central finite differences, and `d3Ii` also satisfies the exact cumulant identity, as do the information and its other two derivatives.
 
@@ -955,7 +954,7 @@ Writing the model out makes its character plain. The codes are labels. Each cate
 
 ---
 
-# References
+## References
 
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika, 37*(1), 29–51.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement, 6*(4), 431–444.

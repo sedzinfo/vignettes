@@ -1,17 +1,16 @@
 ---
 title: "EAP Modified GRM Ability Estimation in base R"
 description: "Muraki's modified graded response model (catR MGRM, mirt grsm): GRM slopes with shared category thresholds."
-shift-heading-level-by: 1   # its sections are # headings: they become h2, the title stays the only h1
-toc-depth: 4                # and its ### headings, now h4, stay in the table of contents
+toc-depth: 4   # its #### headings stay in the table of contents
 ---
 
-# Background
+## Background
 
-## Acknowledgment
+### Acknowledgment
 
 The functions in [`cat_eap_common.R`](https://github.com/sedzinfo/rwf/blob/main/working_examples/cat_eap_common.R) and [`cat_eap_ggrm.R`](https://github.com/sedzinfo/rwf/blob/main/working_examples/cat_eap_ggrm.R) are adapted from the source code of the **catR** package by David Magis, Gilles Raîche and Juan Ramón Barrada (Magis & Raîche, 2012; Magis & Barrada, 2017). The model parameterizations, the formulas for the response probabilities and their derivatives, the item information, maximum-information item selection and the trapezoidal EAP integration all follow catR's `Pi()`, `Ii()`, `nextItem()`, `eapEst()`, `eapSem()` and `integrate.catR()`, and much of the code keeps catR's structure line for line. The purpose of the rewrite is teaching, not replacement: every step is written out in plain base R so that it can be read, and catR remains the reference implementation that every function is checked against below. catR is free software distributed under the GNU General Public License (version 3 or later).
 
-## Description
+### Description
 
 The companion vignette on dichotomous items builds the whole EAP pipeline, item information and next-item selection included, for items scored right/wrong under the 4PL model. This vignette does the same job for **polytomous** items — a Likert scale scored 0, 1, 2, 3, 4 — under Muraki's **modified graded response model**.
 
@@ -43,9 +42,9 @@ source("R/cat_eap_grm.R", local = knitr::knit_global())
 
 ---
 
-## Theoretical Background
+### Theoretical Background
 
-### Cumulative curves first, categories second
+#### Cumulative curves first, categories second
 
 A dichotomous model needs one curve per item: the probability of a correct response. A polytomous item scored $0,1,\ldots,m$ needs $m+1$ curves — one per category — that sum to 1 at every ability level. The graded response family builds them in two steps. First, for each $k = 1,\ldots,m$ it models the **cumulative** probability of responding in category $k$ *or above* with a 2PL curve,
 
@@ -57,7 +56,7 @@ $$P_{jk}(\theta) = P(X_j = k \mid \theta) = P^*_{jk}(\theta) - P^*_{j,k+1}(\thet
 
 so the lowest category has $P_{j0} = 1 - P^*_{j1}$ and the highest $P_{jm} = P^*_{jm}$. This makes the model **cumulative**: the threshold $\beta_{jk}$ is the ability at which "category $k$ or above" becomes more likely than "below $k$". The rating scale and partial credit models are **adjacent-category** models instead: they compare each category with its neighbor and divide by a normalizing total. For every difference to be a positive probability the cumulative curves must never cross or coincide, and since all $m$ curves of an item share the slope $\alpha_j$, that means the thresholds must be strictly increasing, $\beta_{j1} < \beta_{j2} < \cdots < \beta_{jm}$.
 
-### The modified GRM: a location and shared category parameters
+#### The modified GRM: a location and shared category parameters
 
 In Samejima's GRM every item has its own $m$ thresholds. Muraki's modification writes each threshold as an item location minus a category parameter,
 
@@ -79,7 +78,7 @@ $$\big(b_j + t\big) - \big(c_k + t\big) = b_j - c_k = \beta_{jk}.$$
 
 One constraint per block pins the parameters down. Muraki centers the $c_k$ of each block at zero, $\sum_{k=1}^{m} c_k = 0$, which any solution reaches with $t = -\bar c$, $\bar c = \frac{1}{m}\sum_{k=1}^{m} c_k$; `mirt` instead sets $b_j = 0$ for the first item of each block, which any solution reaches with $t$ equal to minus that item's location. Both conventions describe the same model and give the same probabilities, which a worked example below demonstrates.
 
-### The bank layout
+#### The bank layout
 
 `cat_eap_ggrm.R` expects one row per item:
 
@@ -93,7 +92,7 @@ A bank for items with $m+1$ categories therefore has $m+2$ columns, and the numb
 
 The columns are read by position, not by name, and each row is read on its own: nothing in the code checks that the rows of a block really share their $c_k$, and a bank in which every row had its own $c_k$ would simply be a GRM bank written in another form. `compute_pi_ggrm()`, which every other model function calls directly or through another one, begins with `bank <- rbind(bank)`, so a single item may also be passed as a plain vector `c(alpha, b, c1, ..., cm)`.
 
-### Derivatives
+#### Derivatives
 
 Item information needs the first derivative of each category probability, and its own derivatives need the second and third. All of them come from the cumulative curves, using the logistic identity $\frac{d}{d\theta}P^* = D\alpha_j P^*(1-P^*)$ repeatedly. `compute_pi_ggrm()` evaluates them recursively, as `catR::Pi()` does:
 
@@ -120,11 +119,11 @@ $$
 
 `compute_pi_ggrm()` returns the four matrices `Pi`, `dPi`, `d2Pi` and `d3Pi`, holding $P_{jk}$, $P'_{jk}$, $P''_{jk}$ and $P'''_{jk}$, one row per item and one column per category: column $k+1$ (named `cat0`, `cat1`, …) holds category $k$. For an item with $m_j < m$ category parameters, the entries for the categories $k = m_j+1,\ldots,m$ are `NA` in all four matrices.
 
-### No probability floor
+#### No probability floor
 
 The dichotomous code replaces a probability of exactly 0 or 1 by $10^{-10}$ or $1-10^{-10}$, as `catR::Pi()` does for dichotomous items. For the MGRM neither `compute_pi_ggrm()` nor `catR::Pi()` floors, clips or renormalizes anything: the category probabilities are exactly the differences above. They are positive and sum to 1 when the category parameters are strictly decreasing, but far above an item's thresholds every category except the highest is the difference of two cumulative probabilities close to 1, so it loses precision and can come out as exactly 0; a worked example below measures the error. The only numerical guard is in `compute_ii_ggrm()`, which sums the information terms with `na.rm = TRUE`. That skips the `NA` entries of padded categories, and also any term that is $0/0$ because $P_{jk}$ has rounded to exactly 0 (its derivatives, computed from the same rounded cumulative probabilities, are then exactly 0 as well), so the information stays finite.
 
-### The metric constant $D$
+#### The metric constant $D$
 
 $D$ appears only in the product $D\alpha_j$, so for every $\theta$
 
@@ -132,7 +131,7 @@ $$P_{jk}\big(\theta;\,D,\,\alpha_j\big) = P_{jk}\big(\theta;\,1,\,D\alpha_j\big)
 
 Setting $D = 1.702$ is therefore exactly the same model as keeping $D = 1$ and multiplying every discrimination by 1.702: it rescales the slopes and leaves the locations and category parameters alone. `catR::Pi(model = "MGRM")` applies $D$ in the same place, and every function that takes $D$ is checked against `catR` at both values below. $D$ must match the metric on which the item parameters were calibrated; parameters from `mirt` are on the $D = 1$ metric.
 
-### Item information
+#### Item information
 
 For a dichotomous item Fisher information is $I_j(\theta) = P'^2/\big(P(1-P)\big)$. The polytomous generalization sums the same quantity over categories, and **test information** is the sum of the item informations:
 
@@ -152,7 +151,7 @@ $$I_j(\theta) = D^2\alpha_j^2 \sum_{k=0}^{m} \frac{\big[\psi(z_{jk}) - \psi(z_{j
 
 with the boundary conventions $z_{j0} = +\infty$ and $z_{j,m+1} = -\infty$, so that $\Psi(z_{j0}) = 1$, $\Psi(z_{j,m+1}) = 0$ and $\psi(z_{j0}) = \psi(z_{j,m+1}) = 0$. Two things can be read off. The ability enters only through $\theta - b_j$, and the $c_k$ are shared, so **two items of a block with the same $\alpha_j$ have the same information curve, shifted by the difference of their $b_j$**. And $\alpha_j$ enters twice: as the factor $\alpha_j^2$ in front, and inside $z_{jk}$, where it sets how far apart the thresholds are relative to the width of each logistic step. So a larger $\alpha_j$ gives a taller curve whose height grows *roughly*, not exactly, with $\alpha_j^2$, and a curve that is narrower around each threshold. Both statements are checked numerically in a worked example below.
 
-### Next-item selection
+#### Next-item selection
 
 An adaptive test picks, at each step, the unadministered item that is most informative at the current ability estimate — the **Maximum Fisher Information (MFI)** criterion. `compute_next_item_ggrm()` takes the indices of the items already administered in `out` and chooses among the rest:
 
@@ -168,7 +167,7 @@ the next item is drawn with equal probabilities from the $k$ available items wit
 
 Two documented differences from `catR::nextItem()` matter only for exact ties. When several items tie for the maximum, `catR` draws one of them at random while `compute_next_item_ggrm()` takes the first; and with `randomesque` above 1, `catR` also keeps every item tied with the last one kept, so it can draw from more than $k$ items. With `randomesque = 1` and no exact tie the two always choose the same item.
 
-### Likelihood of a response pattern
+#### Likelihood of a response pattern
 
 Under **local independence**, the likelihood of a response pattern $\mathbf{x} = (x_1,\ldots,x_n)$, with each response coded from 0, $x_j \in \{0,\ldots,m\}$, is
 
@@ -176,7 +175,7 @@ $$L(\theta) = \prod_{j=1}^{n} P_{j x_j}(\theta).$$
 
 This is the polytomous counterpart of $\prod_j P_j^{x_j}(1-P_j)^{1-x_j}$: with more than two categories there is nothing for the exponents to switch between, so the response simply indexes a column of the probability matrix. The `x[i]+1` in `compute_likelihood_ggrm()` is index bookkeeping — categories start at 0, R columns at 1 — so $P_{jx_j}$ is read from column $x_j+1$ of row $j$.
 
-### EAP and its standard error
+#### EAP and its standard error
 
 A **prior** $\pi(\theta)$ on ability (standard normal by default) turns the likelihood into a posterior, and EAP (Bock & Mislevy, 1982) reports its mean and standard deviation:
 
@@ -206,7 +205,7 @@ where $g(X)=(g(\theta_1),\ldots,g(\theta_Q))$, likewise for $h$ and $g_{SE}$, an
 
 Maximum Likelihood has no finite maximum for a pattern in which every response sits in the lowest category, or every response in the highest: the likelihood keeps increasing towards $\theta = -\infty$ or $\theta = +\infty$. As long as the category parameters are strictly decreasing, $0 < L(\theta) \le 1$; since the normal prior has a finite mean and variance, all three integrals are then finite and the denominator positive for every response pattern, which is how the prior keeps the estimate and its standard error finite.
 
-### Numerical integration and the prior
+#### Numerical integration and the prior
 
 None of these integrals has a closed form, so the integrands are evaluated at the `nqp` quadrature points $\theta_1<\cdots<\theta_Q$ and integrated with the **trapezoidal rule**, which approximates the area between two adjacent points by a trapezoid, the width times the average of the two heights:
 
@@ -220,9 +219,9 @@ with the default `priorPar = c(0, 1)`, the standard normal.
 
 ---
 
-# Validation
+## Validation
 
-## The item bank
+### The item bank
 
 The bank from the examples in `cat_eap_ggrm.R`: five items on one five-point rating scale. $\alpha_j$ and $b_j$ vary across items; the four category parameters are common to all of them.
 
@@ -243,9 +242,9 @@ The bank has `r ncol(bank)` columns for `r ncol(bank) - 1` response categories. 
 
 ---
 
-## Validating each piece against `catR`
+### Validating each piece against `catR`
 
-### Normal density
+#### Normal density
 
 ```{r density_check}
 v <- seq(-3, 3, by = 0.1)
@@ -265,7 +264,7 @@ ggplot(comparison, aes(x = x)) +
 
 The function writes out the textbook normal density longhand. It uses `exp(1)` rather than a hard-coded `2.71828`, which is accurate to only six significant digits and, according to its documentation, shifts the EAP estimate in the seventh decimal.
 
-### Numerical integration
+#### Numerical integration
 
 ```{r integration_check}
 x <- seq(from = -3, to = 3, length = 33)
@@ -276,7 +275,7 @@ all.equal(integrate_cat(x, y), catR::integrate.catR(x, y))
 
 Both approximate $\int_{-3}^{3} e^x\,dx$ on the same 33-point trapezoidal grid and return the same number.
 
-### Category response probabilities and derivatives
+#### Category response probabilities and derivatives
 
 At $\theta = 0$, the probabilities; then, at nine abilities from $-6$ to $6$ and at both metric constants, the largest absolute difference from `catR::Pi()` in each of the four returned matrices, and whether the whole returned list, dimension names included, is identical to `catR`'s:
 
@@ -349,7 +348,7 @@ ggplot(df_long, aes(x = theta, y = P, color = curve)) +
 
 The top panel shows four parallel 2PL curves, one per threshold of item 1, all with the slope $\alpha_1$; the bottom panel shows the gaps between them.
 
-### Item information
+#### Item information
 
 At $\theta = 0$, the information of each item next to `catR::Ii()`; then every element — `Ii`, `dIi` and `d2Ii` — on the same grid of abilities and metric constants, as the largest absolute difference in each:
 
@@ -398,7 +397,7 @@ ggplot(df_test, aes(x = theta, y = information)) +
 
 The curves differ in height and in shape, not only in position; the worked example on the information curves below separates the part of that caused by the discriminations from the part caused by the shared category parameters.
 
-### Next-item selection
+#### Next-item selection
 
 At $\theta = 0$, and then across a grid of abilities at both metric constants:
 
@@ -442,7 +441,7 @@ table(catR = sapply(1:200, function(s)
 
 `compute_next_item_ggrm()` takes the first of the tied items every time; `catR` draws between them at random. With continuous item parameters exact ties are rare, which is why the grid comparison above agrees everywhere.
 
-### Likelihood
+#### Likelihood
 
 `catR` has no exported likelihood function to compare against, so the check reconstructs the same product from `catR`'s own probability matrix, $\prod_j P_{jx_j}$ with $P_{jx_j}$ taken from column $x_j + 1$, at several abilities and both metric constants:
 
@@ -474,7 +473,7 @@ ggplot(df_lik, aes(x = theta, y = likelihood)) +
   theme_bw(base_size = 12)
 ```
 
-### EAP ability estimate and standard error
+#### EAP ability estimate and standard error
 
 Eight patterns on the five-item bank — the five uniform ones, including the two extremes, and three mixed ones — and one on the two-block bank with its `NA` padding, where items 6 to 8 can only be scored 0 to 3, at both metric constants:
 
@@ -507,9 +506,9 @@ Both the point estimate and the standard error reproduce `catR` to machine preci
 
 ---
 
-# Examples
+## Examples
 
-## Worked example: a restricted graded response model
+### Worked example: a restricted graded response model
 
 Computing the thresholds $\beta_{jk} = b_j - c_k$ turns an MGRM bank into an ordinary GRM bank, laid out the way `cat_eap_grm.R` expects (discrimination, then the $m$ thresholds), with the discriminations unchanged:
 
@@ -557,7 +556,7 @@ t(apply(grm_example[, 2:5], 1, diff))
 
 Every item has its own gaps, so no choice of $b_j$ and shared $c_k$ can reproduce these thresholds. The MGRM spends `r 2 * nrow(bank) + (ncol(bank) - 2) - 1` item parameters on a five-item, five-category block where the GRM spends `r nrow(bank) * (ncol(bank) - 1)`, and the price is exactly this assumption: the rating scale is used with the same spacing on every item.
 
-### What the restriction does not buy: a sufficient raw score
+#### What the restriction does not buy: a sufficient raw score
 
 Under the rating scale model the raw score is a sufficient statistic, so patterns with the same total get the same estimate. The MGRM shares the rating scale model's idea of a common set of step parameters, but not that property. Five patterns that all sum to 10, scored with the bank as given and with a copy in which every discrimination is set to the same value:
 
@@ -580,7 +579,7 @@ With the discriminations as given the five estimates range from `r round(min(suf
 
 ---
 
-## Worked example: shared category parameters and the information curves
+### Worked example: shared category parameters and the information curves
 
 The theory section showed that, within a block, an item's information depends on $\theta$ only through $\theta - b_j$ and on $\alpha_j$. The copy of the bank with equal discriminations isolates the first part. If the claim holds, each item's curve is item 1's curve shifted by $b_j - b_1$:
 
@@ -655,9 +654,9 @@ ggplot(info_both, aes(x = theta, y = information, color = item)) +
 
 ---
 
-## Worked example: identifiability and the ordering of the category parameters
+### Worked example: identifiability and the ordering of the category parameters
 
-### Adding a constant changes nothing
+#### Adding a constant changes nothing
 
 Adding the same constant to every $b_j$ and every $c_k$ ($t = 0.75$ below), or moving to `mirt`'s convention of $b_1 = 0$ ($t = -b_1$), leaves every threshold, and therefore every probability, where it was:
 
@@ -686,7 +685,7 @@ sprintf("%.12f", c(Muraki  = compute_eap_ggrm(bank, x),
 
 The differences are floating-point rounding in $b_j - c_k$, never more than `r format(signif(max(max_pi_difference(bank, bank_shifted), max_pi_difference(bank, bank_mirt_convention)), 2))` across all four matrices, and the EAP estimates agree to twelve decimals. The practical consequence: parameters from two calibrations can look very different and still describe the same items. Before comparing $b_j$ or $c_k$ across sources, put them on the same convention — for example center the $c_k$ of each block at zero, as this bank already is.
 
-### The category parameters must be strictly decreasing
+#### The category parameters must be strictly decreasing
 
 Neither `compute_pi_ggrm()` nor `catR::Pi()` checks the order of the category parameters. Two equal category parameters make two cumulative curves coincide, and the category between them gets probability zero:
 
@@ -720,7 +719,7 @@ c(bank = check_order(bank), two_blocks = check_order(bank_two_blocks),
 
 ---
 
-## Worked example: converting a `mirt` graded rating scale fit
+### Worked example: converting a `mirt` graded rating scale fit
 
 The documentation of `compute_pi_ggrm()` gives a recipe for turning a `mirt` model fitted with `itemtype = "grsm"` into a bank. `mirt` writes the cumulative curve as
 
@@ -782,7 +781,7 @@ On a common convention the estimates are close to the generating values, the lar
 
 ---
 
-## Worked example: a short adaptive test
+### Worked example: a short adaptive test
 
 Everything above assembles into an adaptive loop. At each step, pick the most informative unadministered item at the current estimate, collect a response, rescore, repeat.
 
@@ -838,7 +837,7 @@ ggplot(trace, aes(x = step, y = theta_EAP)) +
 
 The loop opens with item `r trace$item[1]`, the most discriminating item in the bank, and then takes the items in the order `r paste(trace$item, collapse = ", ")`, which is also the order of decreasing discrimination (`r paste(trace$alphaj, collapse = ", ")`). The standard error falls at every step, from `r round(trace$SE[1], 3)` after one item to `r round(trace$SE[5], 3)` after five, and the final estimate is `r round(trace$theta_EAP[5], 3)` for a true ability of `r true_theta`. Unlike a rating scale bank, where every item is equally good and only the targeting differs, the discrimination dominates the choice here.
 
-### Exposure control
+#### Exposure control
 
 Pure MFI is deterministic: every examinee starting at $\theta = 0$ receives the same first item. Across the whole ability range the steepest item is chosen most of the time:
 
@@ -871,7 +870,7 @@ Drawing from the top three keeps `r round(100 * randomesque_cost(bank)["proporti
 
 ---
 
-## Worked example: the numerical settings
+### Worked example: the numerical settings
 
 The EAP integrals are approximations, and four arguments control them. None of these is a free choice to make casually.
 
@@ -910,7 +909,7 @@ Three different kinds of effect are visible here, and they should not be confuse
 
 ---
 
-## Worked example: numerical precision of the category probabilities
+### Worked example: numerical precision of the category probabilities
 
 A category probability is a difference of two cumulative probabilities. Far above an item's thresholds both are close to 1, and their difference loses precision. The documentation of `compute_pi_ggrm()` warns about this, and it is easy to see on the steepest item: category 0 of item 5 is $1 - P^*_{51}$, which can also be computed accurately as the upper tail of the logistic distribution.
 
@@ -931,7 +930,7 @@ At $\theta = 4$, the upper integration bound, the relative error is `r format(si
 
 ---
 
-# Conclusion
+## Conclusion
 
 All eight functions used here reproduce their `catR` counterparts: the normal density, the trapezoidal integrator, the MGRM category probabilities with all three derivatives (for items padded with `NA` as well), the item information with both derivatives, MFI item selection with and without excluded items, the likelihood (rebuilt from `catR`'s probabilities, since `catR` does not export one), and the two integrals that define EAP scoring, at both metric constants and for extreme patterns as well as ordinary ones. The only documented differences, both in the handling of exactly tied items in selection, show up only when a tie is built in on purpose.
 
@@ -939,7 +938,7 @@ Written out, the model's character is easy to see. The MGRM is the graded respon
 
 ---
 
-# References
+## References
 
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement, 6*(4), 431–444.
 - Magis, D., & Barrada, J. R. (2017). Computerized adaptive testing with R: Recent updates of the package catR. *Journal of Statistical Software, Code Snippets, 76*(1), 1–19. https://doi.org/10.18637/jss.v076.c01
