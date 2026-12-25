@@ -1,6 +1,6 @@
 ---
 title: "Stepwise Regression: Which Body Measurements Predict Body Fat?"
-description: "Stepwise regression in R with step(), on body fat measured under water in 250 men and 13 tape measurements: forward, backward and both directions, AIC, BIC and p values by hand, all subsets, and why it is risky: findings in shuffled data, unstable choices under the bootstrap, inflated coefficients, optimistic fit, with cross-validation against the full model, lasso and ridge, and APA reporting."
+description: "Stepwise regression in R with step(), on body fat measured under water in 250 men and 13 candidate predictors (age, weight, height and 10 tape measurements): forward, backward and both directions, AIC, BIC and p values by hand, all subsets, and why it is risky: findings in shuffled data, unstable choices under the bootstrap, inflated coefficients, optimistic fit, with cross-validation against the full model, lasso and ridge, and APA reporting."
 author: ""
 ---
 
@@ -28,10 +28,8 @@ library(glmnet)    # lasso and ridge, for comparison
 # number formats for the text
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
-pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
 num  <- function(x) trimws(format(x, big.mark = ","))
 pct  <- function(x) paste0(formatC(100 * x, format = "f", digits = 0), "%")
 ```
@@ -85,7 +83,7 @@ That leaves `r nrow(men)` men between `r min(men$age)` and `r max(men$age)` year
 
 ```{r correlations, fig.height = 5.5}
 cors <- cor(men)
-ord  <- order(cors["fat", ])
+ord <- order(cors["fat", ])
 long <- as.data.frame(as.table(cors[ord, ord]))
 names(long) <- c("a", "b", "r")
 
@@ -93,19 +91,22 @@ ggplot(long, aes(a, b, fill = r)) +
   geom_tile(colour = "white") +
   geom_text(
     aes(
-      label = sub("^(-?)0\\.", "\\1.", sub("^-0.0$", "0.0", formatC(r, format = "f", digits = 1)))
+      label = sub("^(-?)0\\.", "\\1.", sub("^-0.0$", "0.0", formatC(r, format = "f", digits = 1))),
+      colour = abs(round(r, 1)) >= 0.9
     ),
-    size = 2.6
+    size = 2.8
   ) +
   scale_fill_gradient2(
-    low = "#eb6834",
-    mid = "white",
-    high = "#2a78d6",
+    low = "#d6604d",
+    mid = "#f7f7f7",
+    high = "#2166ac",
     limits = c(-1, 1),
     name = "r"
   ) +
+  # white numbers on the dark tiles
+  scale_colour_manual(values = c(`TRUE` = "white", `FALSE` = "black"), guide = "none") +
   labs(title = "Correlations, ordered by the correlation with body fat", x = NULL, y = NULL) +
-  theme_minimal() +
+  theme_bw() +
   theme(axis.text.x = element_text(angle = 45, hjust = 1), panel.grid = element_blank())
 ```
 
@@ -195,7 +196,6 @@ models <- list(
 chosen_table <- sapply(models, function(m) ifelse(predictors %in% vars_of(m), "x", ""))
 rownames(chosen_table) <- predictors
 print(chosen_table, quote = FALSE)
-in_all <- predictors[rowSums(chosen_table == "x") == length(models)]
 ```
 
 The directions do **not** agree. Forward selection keeps `r length(vars_of(forward))` predictors and backward elimination `r length(vars_of(backward))`, and they share only `r length(intersect(vars_of(forward), vars_of(backward)))` (`r paste(intersect(vars_of(forward), vars_of(backward)), collapse = ", ")`). Forward takes weight, backward throws it out and takes height, neck and chest instead. The data are the same, the criterion is the same. Only the route differs.
@@ -223,27 +223,44 @@ The *p* values, the confidence intervals and the $R^2$ of this output were all c
 ```{r all_subsets}
 subsets <- summary(regsubsets(fat ~ ., data = men, nvmax = 13))
 size <- 1:13
-best <- data.frame(size = size,
-                   adj_R2 = subsets$adjr2,
-                   AIC    = n * log(subsets$rss / n) + 2 * (size + 1),
-                   BIC    = n * log(subsets$rss / n) + log(n) * (size + 1))
+best <- data.frame(
+  size = size,
+  adj_R2 = subsets$adjr2,
+  AIC = n * log(subsets$rss / n) + 2 * (size + 1),
+  BIC = n * log(subsets$rss / n) + log(n) * (size + 1)
+)
 best$predictors <- apply(subsets$which[, -1], 1, function(w) paste(predictors[w], collapse = " "))
-best[c(1:4, which.min(best$AIC)), c("size", "adj_R2", "AIC", "predictors")]
+knitr::kable(
+  best[c(1:4, which.min(best$AIC)), c("size", "adj_R2", "AIC", "predictors")],
+  digits = c(0, 3, 1, 0),
+  col.names = c("Size", "Adjusted R²", "AIC", "Predictors"),
+  row.names = FALSE
+)
 ```
 
 ```{r subsets_chart}
-curve <- rbind(data.frame(size = size, value = best$AIC - min(best$AIC), criterion = "AIC"),
-               data.frame(size = size, value = best$BIC - min(best$BIC), criterion = "BIC"))
+curve <- rbind(
+  data.frame(size = size, value = best$AIC - min(best$AIC), criterion = "AIC"),
+  data.frame(size = size, value = best$BIC - min(best$BIC), criterion = "BIC")
+)
 
 ggplot(curve, aes(size, value, colour = criterion)) +
-  geom_line(linewidth = 0.8) + geom_point(size = 2) +
+  geom_hline(yintercept = 2, linetype = "dotted", colour = "grey50") +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2) +
   scale_colour_manual(values = c(AIC = "#2a78d6", BIC = "#eb6834"), name = NULL) +
   scale_x_continuous(breaks = size) +
   coord_cartesian(ylim = c(0, 40)) +
-  labs(title = "The best model of each size, compared with the best of all",
-       subtitle = "0 = the winner; differences of 1 or 2 mean next to nothing",
-       x = "number of predictors", y = "criterion minus its minimum") +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "The best model of each size, compared with the best of all",
+    subtitle = paste0(
+      "0 = the winner; differences of 1 or 2 mean next to nothing\n",
+      "(below the dotted line at 2)"
+    ),
+    x = "number of predictors", y = "criterion minus its minimum"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 near_best <- sum(best$AIC - min(best$AIC) < 2)
 ```
 
@@ -260,18 +277,20 @@ We **shuffle** the body-fat column. Now each man has the body fat of another man
 ```{r shuffle}
 set.seed(2026)
 shuffled <- t(replicate(500, {
-  fake     <- men
+  fake <- men
   fake$fat <- sample(fake$fat)
-  m  <- step(lm(fat ~ ., data = fake), trace = 0)
-  s  <- summary(m)
-  p  <- s$coefficients[-1, 4]
+  m <- step(lm(fat ~ ., data = fake), trace = 0)
+  s <- summary(m)
+  p <- s$coefficients[-1, 4]
   fs <- s$fstatistic
-  c(kept        = length(p),
+  c(
+    kept = length(p),
     significant = sum(p < .05),
-    R2          = s$r.squared,
-    p_model     = if (length(p)) pf(fs[[1]], fs[[2]], fs[[3]], lower.tail = FALSE) else 1)
+    R2 = s$r.squared,
+    p_model = if (length(p)) pf(fs[[1]], fs[[2]], fs[[3]], lower.tail = FALSE) else 1
+  )
 }))
-colMeans(shuffled[, 1:3])
+round(colMeans(shuffled[, 1:3]), 3)
 c(
   any_significant = mean(shuffled[, "significant"] > 0),
   model_significant = mean(shuffled[, "p_model"] < .05)
@@ -303,14 +322,17 @@ c(different_models = n_models, most_common = max(table(as_text)), ours = sum(as_
 ```
 
 ```{r bootstrap_chart}
-freq_data <- data.frame(predictor = factor(names(frequency), levels = rev(names(frequency))),
-                        share = frequency, chosen = names(frequency) %in% vars_of(backward))
+freq_data <- data.frame(
+  predictor = factor(names(frequency), levels = rev(names(frequency))),
+  share = frequency, chosen = names(frequency) %in% vars_of(backward)
+)
 
 ggplot(freq_data, aes(share, predictor, fill = chosen)) +
   geom_col(width = 0.7) +
   geom_vline(xintercept = 0.5, linetype = "dashed", colour = "grey40") +
   scale_fill_manual(
     values = c(`TRUE` = "#2a78d6", `FALSE` = "grey70"),
+    breaks = c(TRUE, FALSE),
     labels = c(`TRUE` = "in our backward model", `FALSE` = "not in it"),
     name = NULL
   ) +
@@ -418,7 +440,7 @@ ggplot(cv_data, aes(rmse, model)) +
 - On the men it was built from, the backward model misses by `r f2(apparent)` points. On new men, with an honest cross-validation, by `r f2(rmse[["backward"]])`.
 - If the selection is left out of the cross-validation, the error looks like `r f2(rmse[["chosen_before"]])`, better than it really is. This mistake is easy to make, and hard to see in a published paper.
 - Choosing did not help here. The full model, with all 13, has `r f2(rmse[["full"]])`, the lasso `r f2(rmse[["lasso"]])` and ridge `r f2(rmse[["ridge"]])`. Two predictors that a physician could have named beforehand, abdomen and weight, have `r f2(rmse[["abdomen_weight"]])`, and the abdomen alone `r f2(rmse[["abdomen"]])`.
-- Apart from the model with the abdomen alone, the differences are small next to the error itself: a tape measure predicts body fat to within about $\pm$ `r f1(2 * min(rmse))` points, whatever the model.
+- Apart from the model with the abdomen alone, the differences are small next to the error itself: a tape measure predicts body fat to within about $\pm$ `r f1(2 * min(rmse[names(rmse) != "chosen_before"]))` points, whatever the model.
 
 ---
 

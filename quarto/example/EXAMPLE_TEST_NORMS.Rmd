@@ -37,7 +37,10 @@ The `cNORM` package ships with `ppvt`: scores of children and adolescents on the
 
 ```{r data}
 data(ppvt, package = "cNORM")
-c(people = nrow(ppvt), youngest = min(ppvt$age), oldest = max(ppvt$age))
+norm_sample <- data.frame(
+  people = nrow(ppvt), youngest = round(min(ppvt$age), 1), oldest = round(max(ppvt$age), 1)
+)
+print(norm_sample, row.names = FALSE)
 table(age_in_years = floor(ppvt$age))
 round(100 * prop.table(table(region = ppvt$region)), 1)
 round(100 * c(female = mean(ppvt$sex == 2), migration_background = mean(ppvt$migration == 1)), 1)
@@ -47,9 +50,12 @@ A note on the data: `ppvt` is a practice dataset, not the published norm sample 
 
 ```{r raw_by_age}
 ggplot(ppvt, aes(age, raw)) +
-  geom_point(alpha = 0.15, size = 0.8, colour = "#0082c8") +
-  labs(title = "Vocabulary grows fast in childhood, then levels off", x = "age (years)",
-       y = "raw score (words known)")
+  geom_point(alpha = 0.15, size = 0.8, colour = "#2a78d6") +
+  labs(
+    title = "Vocabulary grows fast in childhood, then levels off", x = "Age (years)",
+    y = "Raw score (words known)"
+  ) +
+  theme_bw()
 ```
 
 Two things matter for the norms. The average raw score changes a lot with **age**, so a 10-year-old must be compared with 10-year-olds. And the **spread** changes too: wide in the middle years, narrower near the top of the test. Section 6 deals with age. Until then we work with one age group.
@@ -63,16 +69,24 @@ The `r nrow(subset(ppvt, age >= 10 & age < 11))` children aged 10 years (10.00 t
 ```{r age10}
 age10 <- subset(ppvt, age >= 10 & age < 11)
 x <- age10$raw
-c(n = length(x), mean = mean(x), sd = sd(x), median = median(x), min = min(x), max = max(x),
-  skewness = compute_skewness(x))   # compute_skewness() is from rwf
+age10_summary <- data.frame(
+  n = length(x), mean = mean(x), sd = sd(x), median = median(x), min = min(x), max = max(x),
+  skewness = compute_skewness(x) # compute_skewness() is from rwf
+)
+print(round(age10_summary, 2), row.names = FALSE)
 ```
 
 ```{r age10_histogram}
 ggplot(age10, aes(raw)) +
-  geom_histogram(aes(y = after_stat(density)), binwidth = 4, fill = "#0082c8", colour = "white") +
-  stat_function(fun = dnorm, args = list(mean = mean(x), sd = sd(x)), colour = "#E74C3C", linewidth = 1) +
-  labs(title = "Raw scores of the 10-year-olds,\nwith a normal curve of the same mean and SD",
-       x = "raw score", y = "density")
+  geom_histogram(aes(y = after_stat(density)), binwidth = 4, fill = "#2a78d6", colour = "white") +
+  stat_function(
+    fun = dnorm, args = list(mean = mean(x), sd = sd(x)), colour = "#eb6834", linewidth = 0.9
+  ) +
+  labs(
+    title = "Raw scores of the 10-year-olds,\nwith a normal curve of the same mean and SD",
+    x = "Raw score (words known)", y = "Density"
+  ) +
+  theme_bw()
 ```
 
 The distribution is **skewed to the left** (skewness `r sprintf("%.2f", compute_skewness(x))`): most children know most of the words for their age, and a long tail of children knows far fewer. This matters in section 3.
@@ -91,14 +105,16 @@ Without the half, the lowest score would always get PR 0 and the highest could n
 
 ```{r percentile_rank}
 pr_table <- function(x) {
-  f     <- table(x)                          # how many people have each score
+  f <- table(x) # how many people have each score
   score <- as.numeric(names(f))
-  below <- cumsum(f) - f                     # B(x): people below each score
-  data.frame(raw = score, n = as.numeric(f), below = as.numeric(below),
-             pr = as.numeric(100 * (below + 0.5 * f) / length(x)))
+  below <- cumsum(f) - f # B(x): people below each score
+  data.frame(
+    raw = score, n = as.numeric(f), below = as.numeric(below),
+    pr = as.numeric(100 * (below + 0.5 * f) / length(x))
+  )
 }
 tab <- pr_table(x)
-tab[tab$raw %in% c(min(x), 140, 150, 160, 170, 177, 180, 190, 200, max(x)), ]
+round(tab[tab$raw %in% c(min(x), 140, 150, 160, 170, 177, 180, 190, 200, max(x)), ], 1)
 ```
 
 For example, `r tab$below[tab$raw == 150]` of the `r length(x)` children scored below 150 and `r tab$n[tab$raw == 150]` scored exactly 150, so
@@ -148,14 +164,21 @@ The two disagree most in the **tails**:
 - The best child (`r max(x)` words) gets a linear T of only `r sprintf("%.1f", tab$T_linear[nrow(tab)])`, although nobody of their age scored higher; the normalized T is `r sprintf("%.1f", tab$T_norm[nrow(tab)])`.
 
 ```{r linear_vs_normalised}
-long <- rbind(data.frame(raw = tab$raw, T = tab$T_linear, type = "linear: 50 + 10 (x - mean) / SD"),
-              data.frame(raw = tab$raw, T = tab$T_norm,   type = "normalised: 50 + 10 qnorm(PR / 100)"))
+long <- rbind(
+  data.frame(raw = tab$raw, T = tab$T_linear, type = "linear: 50 + 10 (x - mean) / SD"),
+  data.frame(raw = tab$raw, T = tab$T_norm, type = "normalized: 50 + 10 qnorm(PR / 100)")
+)
 ggplot(long, aes(raw, T, colour = type)) +
-  geom_hline(yintercept = c(30, 50, 70), linetype = "dashed", colour = "grey60") +
-  geom_line(linewidth = 1.1) +
-  scale_colour_manual(values = c("#f39c12", "#0082c8")) +
-  labs(title = "Linear and normalised T-scores of the 10-year-olds", x = "raw score", y = "T-score",
-       colour = NULL) +
+  geom_hline(yintercept = c(30, 50, 70), linetype = "dashed", colour = "grey50", linewidth = 0.4) +
+  geom_line(linewidth = 0.9) +
+  scale_y_continuous(breaks = seq(0, 80, by = 10)) +
+  scale_colour_manual(values = c("#eb6834", "#2a78d6")) +
+  labs(
+    title = "Linear and normalized T-scores of the 10-year-olds",
+    subtitle = "Dashed lines: the mean (T = 50) and 2 SD either side of it",
+    x = "Raw score (words known)", y = "T-score", colour = NULL
+  ) +
+  theme_bw() +
   theme(legend.position = "bottom")
 ```
 
@@ -176,15 +199,17 @@ Under the normal curve: 68% of people lie within one SD of the mean (T 40 to 60,
 Stens and stanines cut the z-scale into bands half an SD wide. Each band is centered on its own value: sten $k$ covers $5.5 + 2z$ from $k - 0.5$ to $k + 0.5$, which in R is `floor(2 * z + 6)`; stanine $k$ is `floor(2 * z + 5.5)`. The ends are open: everything below the first band is 1, everything above the last is 10 (sten) or 9 (stanine).
 
 ```{r sten_stanine}
-to_sten    <- function(z) pmin(pmax(floor(2 * z + 6), 1), 10)
+to_sten <- function(z) pmin(pmax(floor(2 * z + 6), 1), 10)
 to_stanine <- function(z) pmin(pmax(floor(2 * z + 5.5), 1), 9)
-z_child <- qnorm(tab$pr[match(x, tab$raw)] / 100)   # every child's normalized z
+z_child <- qnorm(tab$pr[match(x, tab$raw)] / 100) # every child's normalized z
 stanine <- to_stanine(z_child)
 
 # stanines are often defined by fixed percentages: 4, 7, 12, 17, 20, 17, 12, 7 and 4%
 stanine_pct <- c(4, 7, 12, 17, 20, 17, 12, 7, 4)
-rbind(expected_percent = stanine_pct,
-      observed_percent = round(100 * as.numeric(table(factor(stanine, levels = 1:9))) / length(x), 1))
+rbind(
+  expected_percent = stanine_pct,
+  observed_percent = round(100 * prop.table(table(factor(stanine, levels = 1:9))), 1)
+)
 ```
 
 The fixed percentages are the areas of the normal curve between the stanine boundaries ($z = \pm 0.25, \pm 0.75, \pm 1.25, \pm 1.75$), rounded. The observed shares are close but not exact, because many children share a score and all of them must get the same stanine.
@@ -201,15 +226,15 @@ where $r_{xx}$ is the test's reliability. On the T scale the SD is 10, so $\text
 
 ```{r conversion_table}
 reliability <- 0.95
-sem_T   <- 10 * sqrt(1 - reliability)              # SEM on the T scale
-sem_raw <- sd(x) * sqrt(1 - reliability)           # the same in raw-score points
-c(sem_T = sem_T, sem_raw = sem_raw, ci95_halfwidth_T = 1.96 * sem_T)
+sem_T <- 10 * sqrt(1 - reliability) # SEM on the T scale
+sem_raw <- sd(x) * sqrt(1 - reliability) # the same in raw-score points
+round(c(sem_T = sem_T, sem_raw = sem_raw, ci95_halfwidth_T = 1.96 * sem_T), 2)
 
 manual <- data.frame(raw = tab$raw, PR = tab$pr, T = tab$T_norm)
-manual$T_low  <- manual$T - 1.96 * sem_T
+manual$T_low <- manual$T - 1.96 * sem_T
 manual$T_high <- manual$T + 1.96 * sem_T
-manual$IQ      <- 100 + 15 * tab$z_norm
-manual$sten    <- to_sten(tab$z_norm)
+manual$IQ <- 100 + 15 * tab$z_norm
+manual$sten <- to_sten(tab$z_norm)
 manual$stanine <- to_stanine(tab$z_norm)
 ```
 
@@ -231,7 +256,7 @@ knitr::kable(data.frame(Raw = show$raw, PR = sprintf("%.1f", show$PR), T = sprin
 
 A 10-year-old with 170 words has T = `r sprintf("%.0f", manual$T[manual$raw == 170])`, 95% CI [`r sprintf("%.0f", manual$T_low[manual$raw == 170])`, `r sprintf("%.0f", manual$T_high[manual$raw == 170])`]: a little below average on the point score, but the interval includes 50, so the test cannot tell this child apart from an average one. Reports that give only the point score suggest a precision the test does not have.
 
-Two refinements are common in manuals. Some center the interval on the **estimated true score**, $50 + r_{xx}(T - 50)$, which is pulled slightly towards the mean. And many use 90% instead of 95% intervals. `rawTable()` of cNORM produces both kinds of table from a norm model (section 6).
+Two refinements are common in manuals. Some center the interval on the **estimated true score**, $50 + r_{xx}(T - 50)$, which is pulled slightly toward the mean. And many use 90% instead of 95% intervals. `rawTable()` of cNORM produces both kinds of table from a norm model (section 6).
 
 The table has another flaw: the steps are uneven. Raw scores with many children jump, others barely move, and a single child more or less in the norm sample would change the values. Real norms are **smoothed**, which is one of the things continuous norming does.
 
@@ -243,27 +268,41 @@ The norm scores of the table are estimates from `r length(x)` children; another 
 
 ```{r norm_sample_size}
 set.seed(1)
-targets <- c("T = 30 (2nd percentile)" = pnorm(-2), "T = 40 (16th percentile)" = pnorm(-1),
-             "T = 50 (median)" = 0.5)
+targets <- c(
+  "T = 30 (2nd percentile)" = pnorm(-2), "T = 40 (16th percentile)" = pnorm(-1),
+  "T = 50 (median)" = 0.5
+)
 sizes <- c(50, 100, 200, 400)
 err <- expand.grid(n = sizes, point = names(targets), stringsAsFactors = FALSE)
 err$sd_raw <- mapply(function(n, point) {
   sd(replicate(2000, quantile(sample(x, n, replace = TRUE), targets[[point]])))
 }, err$n, err$point)
 err$point <- factor(err$point, levels = names(targets))
-reshape(err, idvar = "point", timevar = "n", direction = "wide")
+knitr::kable(reshape(err, idvar = "point", timevar = "n", direction = "wide"),
+  digits = 1, col.names = c("Point of the scale", paste(sizes, "children")),
+  format = "pipe", row.names = FALSE
+)
 ```
 
 ```{r norm_sample_size_plot}
+# colors of T = 30, 40, 50, 60 and 70, the same in every figure: red below the mean, blue above
+t_colors <- c("#d6604d", "#ef8a62", "black", "#67a9cf", "#2166ac")
 ggplot(err, aes(n, sd_raw, colour = point)) +
-  geom_hline(yintercept = sem_raw, linetype = "dashed") +
-  annotate("text", x = 400, y = sem_raw, label = "SEM of the test", vjust = -0.6, hjust = 1, size = 3.2) +
-  geom_line(linewidth = 1.1) +
-  geom_point(size = 2.5) +
+  geom_hline(yintercept = sem_raw, linetype = "dashed", colour = "grey50") +
+  annotate(
+    "text",
+    x = 400, y = sem_raw, label = "SEM of the test", vjust = -0.6, hjust = 1, size = 3.2
+  ) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2.2) +
   scale_x_continuous(breaks = sizes) +
-  scale_colour_manual(values = c("#E74C3C", "#f39c12", "#0082c8")) +
-  labs(title = "Sampling error of the norms: how much the raw score at each point varies",
-       x = "children in the norm group", y = "SD of the estimate (raw points)", colour = NULL) +
+  scale_colour_manual(values = t_colors[1:3]) +
+  labs(
+    title = "Sampling error of the norms, by size of the norm group",
+    subtitle = "SD of the raw score at each point over 2,000 bootstrap samples",
+    x = "Children in the norm group", y = "SD of the estimate (raw-score points)", colour = NULL
+  ) +
+  theme_bw() +
   theme(legend.position = "bottom")
 ```
 
@@ -309,14 +348,22 @@ $$\text{raw} = \sum_{s=0}^{k}\sum_{t=0}^{k} c_{st}\, L^s A^t$$
 The surface can then be read in both directions: the raw score for a given norm score and age (the percentile curves), or the norm score for a given raw score and age (the norm table). `cnorm()` does all three steps; `ppvt$group` holds the mean age of each child's age group:
 
 ```{r cnorm_all_terms}
-model_all <- cnorm(raw = ppvt$raw, group = ppvt$group, plot = FALSE)   # all candidate models
+model_all <- cnorm(raw = ppvt$raw, group = ppvt$group, plot = FALSE) # all candidate models
 adj_r2 <- model_all$model$subsets$adjr2
 ggplot(data.frame(terms = seq_along(adj_r2), adj_r2), aes(terms, adj_r2)) +
   geom_line(colour = "grey60") +
-  geom_point(colour = "#0082c8", size = 2.5) +
-  geom_point(data = data.frame(terms = 5, adj_r2 = adj_r2[5]), colour = "#E74C3C", size = 4) +
-  labs(title = "How well models with more terms describe the data", x = "number of terms",
-       y = expression("adjusted " * R^2))
+  geom_point(colour = "#2a78d6", size = 2.2) +
+  geom_point(data = data.frame(terms = 5, adj_r2 = adj_r2[5]), colour = "#eb6834", size = 3.5) +
+  annotate(
+    "text",
+    x = 5.6, y = adj_r2[5] - 0.01, label = "5 terms: the model we keep", hjust = 0,
+    size = 3.2
+  ) +
+  labs(
+    title = "How well models with more terms describe the data", x = "Number of terms",
+    y = expression("Adjusted " * R^2)
+  ) +
+  theme_bw()
 ```
 
 By default `cnorm()` picks the **largest** model without inconsistencies (`r length(attr(model_all$model$terms, "term.labels"))` terms here). But adjusted $R^2$ hardly grows after about 5 terms (`r sprintf("%.4f", adj_r2[5])` with 5, `r sprintf("%.4f", max(adj_r2))` at most), and simpler models are smoother and less likely to bend strangely at the edges. We keep 5:
@@ -345,16 +392,23 @@ For each T-score, the model gives the raw score needed at every age:
 ```{r percentile_curves}
 ages <- seq(3.2, 16.4, by = 0.1)
 norms <- c(30, 40, 50, 60, 70)
-curves <- do.call(rbind, lapply(norms, function(nt) data.frame(
-  age = ages, raw = sapply(ages, function(a) predictRaw(nt, a, model$model$coefficients)),
-  T = paste0("T = ", nt, " (PR ", sprintf("%.0f", 100 * pnorm((nt - 50) / 10)), ")"))))
+curves <- do.call(rbind, lapply(norms, function(nt) {
+  data.frame(
+    age = ages, raw = sapply(ages, function(a) predictRaw(nt, a, model$model$coefficients)),
+    T = paste0("T = ", nt, " (PR ", sprintf("%.0f", 100 * pnorm((nt - 50) / 10)), ")")
+  )
+}))
 curves$T <- factor(curves$T, levels = unique(curves$T))
 ggplot(ppvt, aes(age, raw)) +
   geom_point(alpha = 0.1, size = 0.7, colour = "grey50") +
-  geom_line(data = curves, aes(colour = T), linewidth = 1.1) +
-  scale_colour_manual(values = c("#E74C3C", "#f39c12", "black", "#0082c8", "#8E44AD")) +
-  labs(title = "Percentile curves from the continuous norm model", x = "age (years)",
-       y = "raw score", colour = NULL)
+  geom_line(data = curves, aes(colour = T), linewidth = 1) +
+  scale_colour_manual(values = t_colors) +
+  labs(
+    title = "Percentile curves from the continuous norm model", x = "Age (years)",
+    y = "Raw score (words known)", colour = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 Each curve is a smooth line through all ages: the black one is the average child (T = 50), the red one the lowest 2%. The curves fan out in the middle years and come together at the top, where the test runs out of hard words.
@@ -364,15 +418,27 @@ Each curve is a smooth line through all ages: the black one is the average child
 ```{r band_vs_continuous}
 fine_ages <- seq(7, 15.99, by = 0.02)
 cont_T <- predictNorm(rep(150, length(fine_ages)), fine_ages, model)
-comp <- rbind(data.frame(age = fine_ages, T = band_T[match(floor(fine_ages), bands)], method = "separate table for each year"),
-              data.frame(age = fine_ages, T = cont_T, method = "continuous norm model"))
+comp <- rbind(
+  data.frame(
+    age = fine_ages, T = band_T[match(floor(fine_ages), bands)],
+    method = "separate table for each year"
+  ),
+  data.frame(age = fine_ages, T = cont_T, method = "continuous norm model")
+)
 ggplot(comp, aes(age, T, colour = method)) +
-  geom_line(linewidth = 1.1) +
-  scale_colour_manual(values = c("#0082c8", "#E74C3C")) +
-  labs(title = "T-score of a child who knows 150 words, by age", x = "age (years)", y = "T-score",
-       colour = NULL) +
+  geom_line(linewidth = 0.9) +
+  scale_x_continuous(breaks = 7:16) +
+  scale_colour_manual(values = c("#2a78d6", "#eb6834")) +
+  labs(
+    title = "T-score of a child who knows 150 words, by age", x = "Age (years)", y = "T-score",
+    colour = NULL
+  ) +
+  theme_bw() +
   theme(legend.position = "bottom")
-round(c(day_before_10th_birthday = predictNorm(150, 9.99, model), day_after = predictNorm(150, 10.01, model)), 1)
+round(c(
+  day_before_10th_birthday = predictNorm(150, 9.99, model),
+  day_after = predictNorm(150, 10.01, model)
+), 1)
 ```
 
 The continuous model gives a T-score that falls smoothly with age: the same child gets the same score on either side of their birthday. The separate tables do not even fall steadily: from the 11-year-olds' table to the 12-year-olds' the T-score goes **up**, a fluke of two samples of a few hundred children each.

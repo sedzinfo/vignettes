@@ -73,10 +73,21 @@ There are `r num(nrow(stays))` stays in `r nlevels(stays$hospital)` hospitals (t
 
 ## 2. Look at the data
 
-```{r look, fig.height = 6}
+```{r look, fig.height = 6.5}
 pa <- ggplot(stays, aes(pmin(cost, 80000) / 1000)) +
-  geom_histogram(binwidth = 2, boundary = 0, fill = "#2a78d6", colour = "white", linewidth = 0.1) +
-  labs(title = "Cost of a stay (80 = 80 or more)", x = "thousand dollars", y = "stays") + theme_bw()
+  geom_histogram(
+    breaks = seq(0, 82, by = 2),
+    closed = "left", # so that the last bar holds only the stays of 80,000 dollars or more
+    fill = "#2a78d6",
+    colour = "white",
+    linewidth = 0.1
+  ) +
+  labs(
+    title = "Cost of a stay (the last bar: 80,000 dollars or more)",
+    x = "Cost (thousand dollars)",
+    y = "Stays"
+  ) +
+  theme_bw()
 spread <- do.call(
   rbind,
   lapply(split(stays$cost, stays$severity), function(v) {
@@ -97,11 +108,12 @@ pb <- ggplot(cell, aes(mean / 1000, sd / 1000, colour = severity)) +
   geom_abline(slope = mean(spread$cv), linetype = "dashed", colour = "grey50") +
   geom_point(aes(size = n)) +
   scale_size_area(max_size = 5, guide = "none") +
-  scale_colour_viridis_d(end = 0.9, name = NULL) +
+  scale_colour_viridis_d(end = 0.9, name = "Severity") +
   labs(
     title = "Mean and standard deviation in each hospital and severity class",
-    x = "mean (thousand dollars)",
-    y = "SD (thousand dollars)"
+    subtitle = "Dashed line: SD proportional to the mean (a constant CV)",
+    x = "Mean cost (thousand dollars)",
+    y = "SD of cost (thousand dollars)"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -139,7 +151,7 @@ shapes$shape <- factor(shapes$shape, levels = unique(shapes$shape))
 ggplot(shapes, aes(y, d, colour = shape)) +
   geom_line(linewidth = 0.9) +
   scale_colour_viridis_d(end = 0.9, name = NULL) +
-  labs(title = "Gamma distributions with a mean of 20", x = "y", y = "density") +
+  labs(title = "Gamma distributions with a mean of 20", x = "y", y = "Density") +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -163,7 +175,8 @@ $$\sum_i \frac{y_i - \mu_i}{\mu_i}\, x_i = 0$$
 The **relative** errors $(y - \mu)/\mu$ are balanced against each predictor. A 10% error counts the same for a cheap and for an expensive stay. All that the estimates need is that the mean model is right. The variance assumption decides only their precision and standard errors.
 
 ```{r by_hand}
-X <- model.matrix(~ severity + age + male + hospital, data = stays); y <- stays$cost
+X <- model.matrix(~ severity + age + male + hospital, data = stays)
+y <- stays$cost
 beta <- c(log(mean(y)), rep(0, ncol(X) - 1))
 for (it in 1:30) {
   # Fisher scoring: regress the relative error on X, and step
@@ -173,7 +186,7 @@ for (it in 1:30) {
   if (max(abs(step)) < 1e-10) break
 }
 fit <- glm(cost ~ severity + age + male + hospital, family = Gamma(link = "log"), data = stays)
-c(iterations = it, largest_difference = max(abs(beta - coef(fit))))
+data.frame(iterations = it, largest_difference = signif(max(abs(beta - coef(fit))), 2))
 ```
 
 With the log link, Fisher scoring is nothing but a repeated ordinary regression of the relative errors.
@@ -184,12 +197,12 @@ With the log link, Fisher scoring is nothing but a repeated ordinary regression 
 
 ```{r fit}
 sm <- summary(fit)
-round(sm$coefficients[1:7, ], 3)                                  # the hospitals are in section 5
-c(
-  dispersion = sm$dispersion,
-  CV = sqrt(sm$dispersion),
-  null_deviance = fit$null.deviance,
-  deviance = fit$deviance,
+round(sm$coefficients[1:7, ], 3) # the hospitals are in section 5
+data.frame(
+  dispersion = round(sm$dispersion, 3),
+  CV = round(sqrt(sm$dispersion), 3),
+  null_deviance = round(fit$null.deviance, 1),
+  deviance = round(fit$deviance, 1),
   df = fit$df.residual
 )
 ```
@@ -250,10 +263,13 @@ ggplot(hosp_data, aes(ratio, short)) +
   geom_vline(xintercept = 1, linetype = "dashed", colour = "grey50") +
   geom_pointrange(aes(xmin = low, xmax = high), colour = "#2a78d6", linewidth = 0.8) +
   scale_x_log10(breaks = c(0.4, 0.5, 0.6, 0.8, 1)) +
-  labs(title = "Cost of a stay compared with the largest hospital",
-       subtitle = paste0("Reference: ", levels(stays$hospital)[1], ". Same severity, age and sex"),
-       x = "ratio of mean costs (log scale)", y = NULL) +
-  theme_bw() + theme(plot.title.position = "plot")
+  labs(
+    title = "Cost of a stay compared with the largest hospital",
+    subtitle = paste0("Reference: ", levels(stays$hospital)[1], ". Same severity, age and sex"),
+    x = "Ratio of mean costs (log scale)", y = NULL
+  ) +
+  theme_bw() +
+  theme(plot.title.position = "plot")
 ```
 
 Among patients of the same severity class, age group and sex, the mean cost at the other hospitals is `r f2(min(hosp_data$ratio))` to `r f2(max(hosp_data$ratio))` times that of the university hospital, which is the reference. A difference in **cost** is not a difference in efficiency: the classes are coarse, a university hospital gets the complicated cases within each class, and the costs are estimated from each hospital's own accounts.
@@ -296,8 +312,9 @@ park <- glm(
   family = Gamma("log"),
   control = list(maxit = 100)
 )
-park_slope <- coef(park)[[2]]; park_se <- sqrt(vcovHC(park, type = "HC0")[2, 2])
-c(power = park_slope, SE = park_se)
+park_slope <- coef(park)[[2]]
+park_se <- sqrt(vcovHC(park, type = "HC0")[2, 2])
+round(c(power = park_slope, SE = park_se), 3)
 
 invg <- glm(
   cost ~ severity + age + male + hospital,
@@ -335,19 +352,23 @@ Hardly. The three models for the mean agree on the ratios to within a few percen
 chk <- data.frame(mu = fitted(fit), dev = rstandard(fit, type = "deviance"))
 chk$q <- qqnorm(chk$dev, plot.it = FALSE)$x
 pa <- ggplot(chk, aes(mu / 1000, dev)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") +
   geom_point(alpha = 0.15, size = 0.8) +
   geom_smooth(method = "loess", formula = y ~ x, se = FALSE, colour = "#eb6834") +
   labs(
     title = "Deviance residuals against the fitted mean",
-    x = "fitted mean (thousand dollars)",
-    y = "residual"
+    x = "Fitted mean cost (thousand dollars)",
+    y = "Deviance residual"
   ) +
   theme_bw()
 pb <- ggplot(chk, aes(q, dev)) +
-  geom_abline(colour = "grey60") +
+  geom_abline(linetype = "dashed", colour = "grey50") +
   geom_point(colour = "#2a78d6", alpha = 0.4, size = 0.9) +
-  labs(title = "Normal Q-Q plot of the deviance residuals", x = "normal quantile", y = "residual") +
+  labs(
+    title = "Normal Q-Q plot of the deviance residuals",
+    x = "Normal quantile",
+    y = "Deviance residual"
+  ) +
   theme_bw()
 patchwork::wrap_plots(pa, pb, ncol = 1)
 

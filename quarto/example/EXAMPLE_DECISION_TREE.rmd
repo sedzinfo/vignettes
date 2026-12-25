@@ -79,25 +79,26 @@ The classification tree predicts `case` (secondary infertility, from the classic
 `rtree_classification` was grown with rpart's default stopping rules (`cp = 0.01`, `minsplit = 20`, `minbucket = 7`) in the `create_models` chunk above. Here it is pruned back to the `CP` value that minimizes the cross-validated error (`xerror`) in its `cptable`.
 
 ```{r classification_prune,echo=TRUE}
-result<-data.frame(rtree_classification$cptable)
-result$nsplit<-factor(result$nsplit+1)
-minimun_size<-as.numeric(as.character(result[which.min(result[,"xerror"]),"nsplit"]))
-initial_model<-rtree_classification
-model<-rpart::prune(rtree_classification,
-                    cp=rtree_classification$cptable[which.min(rtree_classification$cptable[,"xerror"]),"CP"])
+model <- rpart::prune(rtree_classification,
+  cp = rtree_classification$cptable[which.min(rtree_classification$cptable[, "xerror"]), "CP"]
+)
 ```
 
 ### Variable importance
 
-```{r classification_importance,echo=TRUE}
-importance<-model$variable.importance
-importance<-data.frame(names=names(importance),importance=importance)
-importance$names<-factor(importance$names,levels=rev(as.character(importance$names)))
-plot_importance<-ggplot(importance,aes(x=names,y=importance))+
-  geom_bar(stat='identity')+
-  labs(title="Importance Plot",y="Importance (sum of split improvements)",x="Predictor")+
-  theme_bw(base_size=10)+
-  scale_x_discrete(limits=rev(levels(names)))+
+```{r classification_importance,echo=TRUE,fig.height=3.5}
+importance <- model$variable.importance
+importance <- data.frame(names = names(importance), importance = importance)
+importance$names <- factor(importance$names, levels = rev(as.character(importance$names)))
+plot_importance <- ggplot(importance, aes(x = names, y = importance)) +
+  geom_bar(stat = "identity", fill = "#2a78d6", width = 0.7) +
+  labs(
+    title = "Variable importance in the classification tree",
+    y = "Importance (sum of split improvements)",
+    x = "Predictor"
+  ) +
+  theme_bw(base_size = 10) +
+  scale_y_continuous(labels = scales::label_comma()) +
   coord_flip()
 plot_importance
 ```
@@ -114,7 +115,7 @@ This is the text representation of the tree *before* pruning — every line is o
 
 ### Choosing the tree size via cross-validation
 
-```{r classification_cv_size,echo=TRUE}
+```{r classification_cv_size,echo=TRUE,fig.height=4.5}
 rpart::plotcp(model)
 rpart::rsq.rpart(model)
 ```
@@ -123,21 +124,31 @@ rpart::rsq.rpart(model)
 
 ### Error-by-size summary
 
-```{r classification_prune_plot,echo=TRUE}
-error<-data.frame(model$cptable)
-error$nsplit<-factor(error$nsplit+1)
-tree_size<-error[which.min(error[,"xerror"]),"nsplit"]
-error<-reshape2::melt(error,id.vars="nsplit")
-names(error)<-c("Split","Metric","value")
-plot_prune<-ggplot(error,aes(x=Split,y=value,color=Metric))+
-  geom_line(aes(group=Metric))+
-  geom_point()+
-  labs(title=paste("Error Plot","Suggested Size:",tree_size),y="Metric value",x="Size of Tree")+
-  theme_bw(base_size=10)
+```{r classification_prune_plot,echo=TRUE,fig.height=4.5}
+error <- data.frame(model$cptable)
+error$nsplit <- factor(error$nsplit + 1)
+tree_size <- error[which.min(error[, "xerror"]), "nsplit"]
+error <- reshape2::melt(error, id.vars = "nsplit")
+names(error) <- c("Split", "Metric", "value")
+# one color and one label per cptable column, the same in both error plots
+metric_colors <- c(CP = "#2a78d6", rel.error = "#eb6834", xerror = "#1baf7a", xstd = "#eda100")
+metric_labels <- c(CP = "CP", rel.error = "rel error", xerror = "xerror", xstd = "xstd")
+plot_prune <- ggplot(error, aes(x = Split, y = value, color = Metric)) +
+  geom_line(aes(group = Metric), linewidth = 0.8) +
+  geom_point(size = 2) +
+  scale_color_manual(values = metric_colors, labels = metric_labels, name = NULL) +
+  labs(
+    title = "Complexity parameter table by tree size",
+    subtitle = paste("Suggested size, where xerror is lowest:", tree_size, "terminal nodes"),
+    y = "Value (relative to the root node's error)",
+    x = "Tree size (terminal nodes)"
+  ) +
+  theme_bw(base_size = 10) +
+  theme(legend.position = "bottom")
 plot_prune
 ```
 
-This re-plots all four `cptable` columns (`CP`, `rel error`, `xerror`, `xstd`) on one axis against tree size (number of terminal nodes = `nsplit + 1`), from a single node onward. The title reports the tree size at which `xerror` is minimized — the size the pruned `model` retains (here `r as.character(tree_size)` terminal nodes, i.e. the full tree).
+This re-plots all four `cptable` columns (`CP`, `rel error`, `xerror`, `xstd`) on one axis against tree size (number of terminal nodes = `nsplit + 1`), from a single node onward. The subtitle reports the tree size at which `xerror` is minimized — the size the pruned `model` retains (here `r as.character(tree_size)` terminal nodes, i.e. the full tree).
 
 ### The pruned tree diagram
 
@@ -150,17 +161,35 @@ Each box is a node showing the predicted class (top), the fitted probability tha
 ### Raw model components
 
 ```{r classification_export,echo=TRUE}
-frame<-data.frame(model$frame)
-cp<-data.frame(model$cptable)
-parameters<-data.frame(parameters=unlist(model$control))
-splits<-data.frame(name=row.names(model$splits),model$splits,row.names=NULL)
-importance<-data.frame(importance=model$variable.importance)
-ordered<-data.frame(ordered=model$ordered)
-data<-data.frame(y=model$y,x=model$x,model=model$model)
-call<-data.frame(call=call_to_string(model))
-result<-list(frame=frame,cp=cp,parameters=parameters,splits=splits,importance=importance,ordered=ordered,call=call)
+frame <- data.frame(model$frame)
+cp <- data.frame(model$cptable)
+parameters <- data.frame(parameters = unlist(model$control))
+splits <- data.frame(name = row.names(model$splits), model$splits, row.names = NULL)
+importance <- data.frame(importance = model$variable.importance)
+ordered <- data.frame(ordered = model$ordered)
+call <- data.frame(call = call_to_string(model))
+result <- list(
+  frame = frame, cp = cp, parameters = parameters, splits = splits,
+  importance = importance, ordered = ordered, call = call
+)
 
-print(result)
+# print the numbers with 4 decimals; result itself keeps the full values
+round_columns <- function(x, digits = 4) {
+  if (is.data.frame(x)) {
+    # split a matrix column (yval2 of frame) into its columns, so that each is printed on its own
+    matrix_columns <- vapply(x, is.matrix, logical(1))
+    for (name in names(x)[matrix_columns]) {
+      parts <- as.data.frame(x[[name]])
+      names(parts) <- paste(name, names(parts), sep = ".")
+      x[[name]] <- NULL
+      x <- cbind(x, parts)
+    }
+    numeric_columns <- vapply(x, is.numeric, logical(1))
+    x[numeric_columns] <- lapply(x[numeric_columns], round, digits = digits)
+  }
+  return(x)
+}
+print(lapply(result, round_columns))
 ```
 
 `result` bundles the pruned model's internals — node `frame` (one row per node), the `cp` table, control `parameters`, raw `splits`, `importance`, factor-`ordered` flags, and the model `call` — for programmatic inspection or export, without needing to pick through `model`'s S3 structure directly.
@@ -172,26 +201,28 @@ The regression tree predicts `medv` (median owner-occupied home value, in $1000s
 ### Growing and pruning the tree
 
 ```{r regression_prune,echo=TRUE}
-result<-data.frame(rtree_regression$cptable)
-result$nsplit<-factor(result$nsplit+1)
-minimun_size<-as.numeric(as.character(result[which.min(result[,"xerror"]),"nsplit"]))
-initial_model<-rtree_regression
-model<-rpart::prune(rtree_regression,cp=rtree_regression$cptable[which.min(rtree_regression$cptable[,"xerror"]),"CP"])
+model <- rpart::prune(rtree_regression,
+  cp = rtree_regression$cptable[which.min(rtree_regression$cptable[, "xerror"]), "CP"]
+)
 ```
 
 As with the classification tree, `rtree_regression` is pruned to the `CP` value that minimizes the cross-validated error — here, cross-validated sum-of-squares error rather than a classification loss. In this run the minimum `xerror` is again at the largest tree in the `cptable`, so the pruned tree keeps all `r sum(model$frame$var=="<leaf>")` terminal nodes of the grown tree.
 
 ### Variable importance
 
-```{r regression_importance,echo=TRUE}
-importance<-model$variable.importance
-importance<-data.frame(names=names(importance),importance=importance)
-importance$names<-factor(importance$names,levels=rev(as.character(importance$names)))
-plot_importance<-ggplot(importance,aes(x=names,y=importance))+
-  geom_bar(stat='identity')+
-  labs(title="Importance Plot",y="Importance (sum of split improvements)",x="Predictor")+
-  theme_bw(base_size=10)+
-  scale_x_discrete(limits=rev(levels(names)))+
+```{r regression_importance,echo=TRUE,fig.height=4.5}
+importance <- model$variable.importance
+importance <- data.frame(names = names(importance), importance = importance)
+importance$names <- factor(importance$names, levels = rev(as.character(importance$names)))
+plot_importance <- ggplot(importance, aes(x = names, y = importance)) +
+  geom_bar(stat = "identity", fill = "#2a78d6", width = 0.7) +
+  labs(
+    title = "Variable importance in the regression tree",
+    y = "Importance (sum of split improvements)",
+    x = "Predictor"
+  ) +
+  theme_bw(base_size = 10) +
+  scale_y_continuous(labels = scales::label_comma()) +
   coord_flip()
 plot_importance
 ```
@@ -208,7 +239,7 @@ The unpruned tree's text form: each node reports its split rule, the number of t
 
 ### Choosing the tree size via cross-validation
 
-```{r regression_cv_size,echo=TRUE}
+```{r regression_cv_size,echo=TRUE,fig.height=4.5}
 rpart::plotcp(model)
 rpart::rsq.rpart(model)
 ```
@@ -217,21 +248,28 @@ Here `rsq.rpart()`'s R² panel is a literal R²: the proportion of `medv`'s vari
 
 ### Error-by-size summary
 
-```{r regression_prune_plot,echo=TRUE}
-error<-data.frame(model$cptable)
-error$nsplit<-factor(error$nsplit+1)
-tree_size<-error[which.min(error[,"xerror"]),"nsplit"]
-error<-reshape2::melt(error,id.vars="nsplit")
-names(error)<-c("Split","Metric","value")
-plot_prune<-ggplot(error,aes(x=Split,y=value,color=Metric))+
-  geom_line(aes(group=Metric))+
-  geom_point()+
-  labs(title=paste("Error Plot","Suggested Size:",tree_size),y="Metric value",x="Size of Tree")+
-  theme_bw(base_size=10)
+```{r regression_prune_plot,echo=TRUE,fig.height=4.5}
+error <- data.frame(model$cptable)
+error$nsplit <- factor(error$nsplit + 1)
+tree_size <- error[which.min(error[, "xerror"]), "nsplit"]
+error <- reshape2::melt(error, id.vars = "nsplit")
+names(error) <- c("Split", "Metric", "value")
+plot_prune <- ggplot(error, aes(x = Split, y = value, color = Metric)) +
+  geom_line(aes(group = Metric), linewidth = 0.8) +
+  geom_point(size = 2) +
+  scale_color_manual(values = metric_colors, labels = metric_labels, name = NULL) +
+  labs(
+    title = "Complexity parameter table by tree size",
+    subtitle = paste("Suggested size, where xerror is lowest:", tree_size, "terminal nodes"),
+    y = "Value (relative to the root node's error)",
+    x = "Tree size (terminal nodes)"
+  ) +
+  theme_bw(base_size = 10) +
+  theme(legend.position = "bottom")
 plot_prune
 ```
 
-Same four `cptable` series (`CP`, `rel error`, `xerror`, `xstd`) as in the classification section, plotted against tree size (`nsplit + 1`), with the size at minimum `xerror` (`r as.character(tree_size)` terminal nodes) called out in the title.
+Same four `cptable` series (`CP`, `rel error`, `xerror`, `xstd`) as in the classification section, plotted against tree size (`nsplit + 1`), with the size at minimum `xerror` (`r as.character(tree_size)` terminal nodes) called out in the subtitle.
 
 ### The pruned tree diagram
 
@@ -244,17 +282,20 @@ Each box shows the node's predicted `medv` and the percentage of observations it
 ### Raw model components
 
 ```{r regression_export,echo=TRUE}
-frame<-data.frame(model$frame)
-cp<-data.frame(model$cptable)
-parameters<-data.frame(parameters=unlist(model$control))
-splits<-data.frame(name=row.names(model$splits),model$splits,row.names=NULL)
-importance<-data.frame(importance=model$variable.importance)
-ordered<-data.frame(ordered=model$ordered)
-data<-data.frame(y=model$y,x=model$x,model=model$model)
-call<-data.frame(call=call_to_string(model))
-result<-list(frame=frame,cp=cp,parameters=parameters,splits=splits,importance=importance,ordered=ordered,call=call)
+frame <- data.frame(model$frame)
+cp <- data.frame(model$cptable)
+parameters <- data.frame(parameters = unlist(model$control))
+splits <- data.frame(name = row.names(model$splits), model$splits, row.names = NULL)
+importance <- data.frame(importance = model$variable.importance)
+ordered <- data.frame(ordered = model$ordered)
+call <- data.frame(call = call_to_string(model))
+result <- list(
+  frame = frame, cp = cp, parameters = parameters, splits = splits,
+  importance = importance, ordered = ordered, call = call
+)
 
-print(result)
+# 4 decimals, as in the classification section
+print(lapply(result, round_columns))
 ```
 
 Same bundling as the classification section — the pruned regression model's `frame`, `cp` table, `parameters`, `splits`, `importance`, `ordered` flags, and `call`.

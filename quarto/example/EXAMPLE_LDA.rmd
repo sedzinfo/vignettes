@@ -9,7 +9,6 @@ directory<-if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDo
 source(paste0(directory, "R/code_options.R"))
 source(paste0(directory, "R/code_rwf.R"))
 library(ggplot2)
-library(grid)   # plot_multiplot() calls viewport() and grid.layout()
 ```
 
 ---
@@ -60,7 +59,7 @@ The `infert` dataset (available in base R) is drawn from a matched case-control 
 
 The classification goal is to correctly assign each woman to the infertile or fertile group based on her reproductive history and demographics.
 
-```{r data_overview, fig.height=3.5}
+```{r data_overview, fig.height=4}
 data(infert)
 
 # Class balance
@@ -68,22 +67,35 @@ cat("Class distribution (case):\n")
 print(table(infert$case))
 cat(sprintf("\nPrevalence: %.1f%% cases\n", 100 * mean(infert$case)))
 
+# one color per class, the same in every infert figure
+case_colors <- c(Control = "#2a78d6", Case = "#eb6834")
+# the abortion counts are coded 0, 1 and 2 (2 or more)
+count_labels <- c("0", "1", "2 or more")
+
 # Visual overview: induced and spontaneous abortions by case status
-p1 <- ggplot(infert, aes(x=factor(induced), fill=factor(case))) +
-  geom_bar(position="dodge") +
-  scale_fill_manual(values=c("#2166ac","#d6604d"), labels=c("Control","Case")) +
+p1 <- ggplot(infert, aes(x = factor(induced), fill = factor(case))) +
+  geom_bar(position = position_dodge(width = 0.9), width = 0.85) +
+  scale_fill_manual(values = unname(case_colors), labels = names(case_colors)) +
+  scale_x_discrete(labels = count_labels) +
   theme_bw() +
-  labs(title="Induced abortions\nby case status",
-       x="Number of induced abortions", y="Count", fill=NULL)
+  labs(
+    title = "Induced abortions",
+    x = "Number of induced abortions", y = "Number of women", fill = NULL
+  )
 
-p2 <- ggplot(infert, aes(x=factor(spontaneous), fill=factor(case))) +
-  geom_bar(position="dodge") +
-  scale_fill_manual(values=c("#2166ac","#d6604d"), labels=c("Control","Case")) +
+p2 <- ggplot(infert, aes(x = factor(spontaneous), fill = factor(case))) +
+  geom_bar(position = position_dodge(width = 0.9), width = 0.85) +
+  scale_fill_manual(values = unname(case_colors), labels = names(case_colors)) +
+  scale_x_discrete(labels = count_labels) +
   theme_bw() +
-  labs(title="Spontaneous abortions\nby case status",
-       x="Number of spontaneous abortions", y="Count", fill=NULL)
+  labs(
+    title = "Spontaneous abortions",
+    x = "Number of spontaneous abortions", y = "Number of women", fill = NULL
+  )
 
-plot_multiplot(p1, p2, cols=2)
+# side by side, with one legend for both
+patchwork::wrap_plots(p1, p2, guides = "collect") &
+  theme(legend.position = "bottom")
 ```
 
 ---
@@ -111,7 +123,7 @@ result <- report_lda(model=model)
 Prior probabilities reflect the proportion of each class in the training data. LDA uses these priors to penalize or favor predictions toward a class based on its base rate. Because each infertile case was matched with two fertile controls, the priors are about 2:1 (`r round(model$prior["0"],3)` for controls, `r round(model$prior["1"],3)` for cases), which pushes borderline observations toward the control class.
 
 ```{r priors}
-result$prior_counts
+round(result$prior_counts, 3)
 ```
 
 ### Class Means (Group Centroids)
@@ -152,18 +164,25 @@ We can project all observations onto the single discriminant axis and visualize 
 
 ```{r scores_plot, fig.height=4}
 scores <- predict(model)$x
-df_scores <- data.frame(LD1=scores[,1], case=factor(infert$case, labels=c("Control","Case")))
+df_scores <- data.frame(
+  LD1 = scores[, 1],
+  case = factor(infert$case, labels = c("Control", "Case"))
+)
 # LD1 score where P(case)=0.5: midpoint of centroids shifted by the log prior ratio
-boundary<-mean(centroids)+log(model$prior["0"]/model$prior["1"])/diff(centroids)
+boundary <- mean(centroids) + log(model$prior["0"] / model$prior["1"]) / diff(centroids)
 
-ggplot(df_scores, aes(x=LD1, fill=case)) +
-  geom_density(alpha=0.55) +
-  scale_fill_manual(values=c("#2166ac","#d6604d")) +
-  geom_vline(xintercept=boundary, linetype="dashed", colour="grey40") +
+ggplot(df_scores, aes(x = LD1, fill = case, color = case)) +
+  geom_density(alpha = 0.4, linewidth = 0.6) +
+  scale_fill_manual(values = case_colors) +
+  scale_color_manual(values = case_colors) +
+  geom_vline(xintercept = boundary, linetype = "dashed", color = "grey50") +
   theme_bw() +
-  labs(title="Distribution of discriminant scores (LD1)",
-       subtitle=sprintf("Dashed line = LD1 score where P(case) = 0.5 (%.2f)",boundary),
-       x="Linear Discriminant 1", y="Density", fill=NULL)
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Distribution of discriminant scores (LD1)",
+    subtitle = sprintf("Dashed line = LD1 score where P(case) = 0.5 (%.2f)", boundary),
+    x = "Discriminant score (LD1)", y = "Density", fill = NULL, color = NULL
+  )
 ```
 
 The degree of overlap between the two distributions reflects classification uncertainty. A clear bimodal separation would indicate near-perfect discrimination; substantial overlap signals limited discriminating power.
@@ -199,17 +218,20 @@ LDA also returns posterior class probabilities for each observation — the prob
 post <- predict(model)$posterior
 df_post <- data.frame(
   prob_case = post[, "1"],
-  case      = factor(infert$case, labels=c("Control","Case"))
+  case      = factor(infert$case, labels = c("Control", "Case"))
 )
 
-ggplot(df_post, aes(x=prob_case, fill=case)) +
-  geom_histogram(bins=30, position="identity", alpha=0.6) +
-  scale_fill_manual(values=c("#2166ac","#d6604d")) +
-  geom_vline(xintercept=0.5, linetype="dashed", colour="grey40") +
+ggplot(df_post, aes(x = prob_case, fill = case)) +
+  geom_histogram(bins = 30, position = "identity", alpha = 0.6) +
+  scale_fill_manual(values = case_colors) +
+  geom_vline(xintercept = 0.5, linetype = "dashed", color = "grey50") +
   theme_bw() +
-  labs(title="Posterior probability of being a case",
-       subtitle="Dashed line = 0.5 decision threshold",
-       x="P(case = 1 | x)", y="Count", fill=NULL)
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Posterior probability of being a case, by observed class",
+    subtitle = "Dashed line = 0.5 decision threshold",
+    x = "Posterior probability of being a case, P(case = 1 | x)", y = "Number of women", fill = NULL
+  )
 ```
 
 ---
@@ -241,14 +263,17 @@ LD1 captures almost all of the separation (`r round(100*prop_trace[1],1)`% of th
 scores_iris <- as.data.frame(predict(model_iris)$x)
 scores_iris$Species <- iris$Species
 
-ggplot(scores_iris, aes(x=LD1, y=LD2, colour=Species)) +
-  geom_point(alpha=0.7, size=2) +
-  stat_ellipse(level=0.95, linewidth=0.8) +
-  scale_colour_manual(values=c("#4dac26","#2166ac","#d6604d")) +
+ggplot(scores_iris, aes(x = LD1, y = LD2, color = Species)) +
+  geom_point(alpha = 0.7, size = 2) +
+  stat_ellipse(level = 0.95, linewidth = 0.8) +
+  scale_color_manual(values = c("#2a78d6", "#eb6834", "#1baf7a"), name = NULL) +
   theme_bw() +
-  labs(title="Iris species in the LDA discriminant space",
-       subtitle="95% concentration ellipses per class",
-       x="Linear Discriminant 1", y="Linear Discriminant 2")
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Iris species in the LDA discriminant space",
+    subtitle = "95% concentration ellipses per class",
+    x = "Discriminant score (LD1)", y = "Discriminant score (LD2)"
+  )
 ```
 
 ### Classification Performance

@@ -60,7 +60,7 @@ guess one, `cv.glmnet()` performs k-fold cross-validation: it fits ridge on each
 grid value of $\lambda$, holds out folds to measure prediction error, and reports
 which $\lambda$ generalizes best (`lambda.min`).
 
-```{r ridge-cv}
+```{r ridge-cv, fig.height=4.5}
 lambdas_to_try <- 10^seq(-3, 5, length.out = 100)
 
 ridge_cv <- cv.glmnet(X, y, alpha = 0, lambda = lambdas_to_try,
@@ -102,7 +102,7 @@ approximation, not the exact effective df of each `glmnet` fit. The residuals
 come from the actual `glmnet` predictions, and BIC uses the usual
 $\text{df} \cdot \log(n)$ penalty.
 
-```{r ridge-information-criteria}
+```{r ridge-information-criteria, fig.height=4}
 X_scaled <- scale(X)
 aic <- bic <- c()
 
@@ -113,22 +113,41 @@ for (lambda in seq(lambdas_to_try)) {
   # Ridge hat matrix and its trace = effective degrees of freedom
   ld <- lambdas_to_try[lambda] * diag(ncol(X_scaled))
   H <- X_scaled %*% solve(t(X_scaled) %*% X_scaled + ld) %*% t(X_scaled)
-  df <- tr(H)  # tr() comes from the psych package
+  df <- tr(H) # tr() comes from the psych package
 
   aic[lambda] <- nrow(X_scaled) * log(t(resid) %*% resid) + 2 * df
   bic[lambda] <- nrow(X_scaled) * log(t(resid) %*% resid) + df * log(nrow(X_scaled))
 }
 
-plot(log(lambdas_to_try), aic, col = "orange", type = "l", ylim = range(c(aic, bic)),
-     ylab = "Information Criterion")
-lines(log(lambdas_to_try), bic, col = "skyblue3")
-legend("bottomright", lwd = 1, col = c("orange", "skyblue3"), legend = c("AIC", "BIC"))
+# both criteria against lambda, with the minimum of each marked (in ggplot2)
+library(ggplot2)
+criteria <- data.frame(
+  lambda = rep(lambdas_to_try, times = 2),
+  value = c(aic, bic),
+  criterion = rep(c("AIC", "BIC"), each = length(lambdas_to_try))
+)
+minima <- criteria[c(which.min(aic), length(aic) + which.min(bic)), ]
+ggplot(criteria, aes(x = lambda, y = value, color = criterion)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(data = minima, size = 2.5) +
+  scale_x_log10(
+    breaks = 10^seq(-3, 5, by = 2),
+    labels = c("0.001", "0.1", "10", "1,000", "100,000")
+  ) +
+  scale_color_manual(values = c(AIC = "#eb6834", BIC = "#2a78d6"), name = NULL) +
+  labs(
+    title = "AIC and BIC of the ridge fits",
+    subtitle = "Points mark the minimum of each criterion",
+    x = expression("Penalty" ~ lambda ~ "(log scale)"), y = "Information criterion"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 BIC penalizes model complexity (degrees of freedom) more heavily than AIC once
 you have more than a handful of observations, which is why it typically prefers
 a larger $\lambda$ (a simpler, more shrunk model) than AIC does — visible here as
-the skyblue curve's minimum (at $\lambda \approx$ `r round(lambdas_to_try[which.min(bic)],2)`)
+the blue curve's minimum (at $\lambda \approx$ `r round(lambdas_to_try[which.min(bic)],2)`)
 sitting to the right of the orange curve's (at $\lambda \approx$ `r round(lambdas_to_try[which.min(aic)],2)`).
 
 ```{r ridge-aic-bic-fit}
@@ -156,9 +175,54 @@ single line from right (small $\lambda$, close to the unpenalized OLS
 coefficient) to left (large $\lambda$): it bends toward zero, but — unlike
 lasso below — none of the lines ever reaches zero and stays there.
 
-```{r ridge-coefficient-path}
-plot(glmnet(X, y, alpha = 0, lambda = lambdas_to_try, standardize = FALSE), xvar = "lambda")
-legend("bottomright", lwd = 1, col = 1:6, legend = colnames(X), cex = 0.7)
+```{r ridge-coefficient-path, fig.height=5}
+# one color and line type per predictor, the same in both coefficient-path plots
+path_colors <- rep(c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"), times = 2)
+path_lines <- rep(c("solid", "dashed"), each = 5)
+
+# coefficient paths against -log(lambda), as plot() of a glmnet fit draws them, with the
+# number of non-zero coefficients along the top
+plot_coefficient_path <- function(fit, title) {
+  betas <- as.matrix(fit$beta)
+  paths <- data.frame(
+    predictor = factor(rep(rownames(betas), times = ncol(betas)), levels = rownames(betas)),
+    log_lambda = rep(-log(fit$lambda), each = nrow(betas)),
+    coefficient = as.vector(betas)
+  )
+  breaks <- pretty(paths$log_lambda)
+  breaks <- breaks[breaks >= min(paths$log_lambda) & breaks <= max(paths$log_lambda)]
+  nonzero <- approx(-log(fit$lambda), fit$df,
+    xout = breaks, rule = 2, method = "constant", f = 1
+  )$y
+  path_plot <- ggplot(paths, aes(
+    x = log_lambda, y = coefficient, color = predictor, linetype = predictor
+  )) +
+    geom_hline(yintercept = 0, color = "grey50", linetype = "dotted") +
+    geom_line(linewidth = 0.7) +
+    scale_color_manual(values = path_colors) +
+    scale_linetype_manual(values = path_lines) +
+    scale_x_continuous(
+      breaks = breaks,
+      sec.axis = dup_axis(name = "Number of non-zero coefficients", labels = nonzero)
+    ) +
+    labs(
+      title = title,
+      x = expression(-log(lambda) ~ "(the penalty weakens to the right)"),
+      y = "Coefficient (mpg per unit of the predictor)", color = NULL, linetype = NULL
+    ) +
+    theme_bw() +
+    theme(legend.position = "bottom") +
+    guides(
+      color = guide_legend(nrow = 2, byrow = TRUE),
+      linetype = guide_legend(nrow = 2, byrow = TRUE)
+    )
+  return(path_plot)
+}
+
+plot_coefficient_path(
+  fit = glmnet(X, y, alpha = 0, lambda = lambdas_to_try, standardize = FALSE),
+  title = "Ridge coefficient paths"
+)
 ```
 
 ## Heteroscedastic ridge: penalizing each coefficient differently
@@ -181,10 +245,11 @@ uncertainty.
 # w_j = variance of the coefficient from a simple regression of y on X[,j] alone
 weights <- sapply(seq(ncol(X)), function(predictor) {
   uni_model <- lm(y ~ X[, predictor])
-  summary(uni_model)$coefficients[2, 2]^2  # squared standard error
+  summary(uni_model)$coefficients[2, 2]^2 # squared standard error
 })
 names(weights) <- colnames(X)
-weights
+# 3 significant digits, without scientific notation
+print(format(signif(weights, 3), scientific = FALSE, drop0trailing = TRUE), quote = FALSE)
 ```
 
 ```{r hridge-fit}
@@ -225,7 +290,7 @@ constraint region vs. ridge's circular one) means its corners often land exactly
 on an axis — i.e., some coefficients get shrunk *all the way* to zero. That
 makes lasso a built-in variable-selection method, not just a shrinkage method.
 
-```{r lasso-cv}
+```{r lasso-cv, fig.height=4.5}
 lasso_cv <- cv.glmnet(X, y, alpha = 1, lambda = lambdas_to_try, standardize = TRUE, nfolds = 10)
 plot(lasso_cv)
 
@@ -236,10 +301,9 @@ rsq_lasso_cv <- cor(y, y_hat_cv_lasso)^2
 rsq_lasso_cv
 ```
 
-```{r lasso-coefficient-path}
+```{r lasso-coefficient-path, fig.height=5}
 res <- glmnet(X, y, alpha = 1, lambda = lambdas_to_try, standardize = FALSE)
-plot(res, xvar = "lambda")
-legend("bottomright", lwd = 1, col = 1:6, legend = colnames(X), cex = 0.7)
+plot_coefficient_path(fit = res, title = "Lasso coefficient paths")
 ```
 
 Compare this plot to ridge's coefficient path above: here, lines don't just bend
@@ -252,11 +316,15 @@ strength.
 ### Comparing R² across methods so far
 
 ```{r rsq-comparison}
-rsq <- cbind("R-squared" = c(rsq_ridge_cv, rsq_ridge_aic, rsq_ridge_bic,
-                              rsq_hridge_0001, rsq_lasso_cv))
-rownames(rsq) <- c("ridge cross-validated", "ridge AIC", "ridge BIC",
-                    "hridge 0.001", "lasso cross-validated")
-print(rsq)
+rsq <- cbind("R-squared" = c(
+  rsq_ridge_cv, rsq_ridge_aic, rsq_ridge_bic,
+  rsq_hridge_0001, rsq_lasso_cv
+))
+rownames(rsq) <- c(
+  "ridge cross-validated", "ridge AIC", "ridge BIC",
+  "hridge 0.001", "lasso cross-validated"
+)
+print(round(rsq, 3))
 ```
 
 These are all in-sample R² (predicting on the same `X` used to fit), so they're

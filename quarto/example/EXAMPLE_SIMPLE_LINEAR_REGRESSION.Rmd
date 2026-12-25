@@ -76,7 +76,7 @@ ggplot(sons, aes(father, son)) +
   geom_point(
     position = position_jitter(width = 0.1, height = 0.1, seed = 1),
     alpha = 0.4,
-    colour = "grey30",
+    colour = "grey40",
     size = 1.5
   ) +
   geom_smooth(aes(colour = "regression line"), method = "lm", se = FALSE, linewidth = 1) +
@@ -94,13 +94,19 @@ ggplot(sons, aes(father, son)) +
 The cloud rises: taller fathers have taller sons. (The points are nudged a little, because the rounding puts many of them on the same spot.) If every son were as tall as his father, the points would lie along the dashed line. They do not. The regression line is **flatter**: on the right it lies below the dashed line, on the left above it. That is what Galton saw:
 
 ```{r tails}
-tallest  <- sons$father >= 73
+tallest <- sons$father >= 73
 shortest <- sons$father <= 66
-tails <- data.frame(group       = c("fathers of 73 inches or more", "fathers of 66 inches or less"),
-                    n           = c(sum(tallest), sum(shortest)),
-                    mean_father = c(mean(sons$father[tallest]), mean(sons$father[shortest])),
-                    mean_son    = c(mean(sons$son[tallest]),    mean(sons$son[shortest])))
-tails
+tails <- data.frame(
+  group = c("fathers of 73 inches or more", "fathers of 66 inches or less"),
+  n = c(sum(tallest), sum(shortest)),
+  mean_father = c(mean(sons$father[tallest]), mean(sons$father[shortest])),
+  mean_son = c(mean(sons$son[tallest]), mean(sons$son[shortest]))
+)
+knitr::kable(
+  tails,
+  digits = 2,
+  col.names = c("Group", "Sons", "Mean of the fathers (inches)", "Mean of their sons (inches)")
+)
 ```
 
 The tallest fathers are on average `r f1(tails$mean_father[1] - mean(sons$father))` inches above the average father, but their sons are only `r f1(tails$mean_son[1] - mean(sons$son))` inches above the average son. The shortest fathers are `r f1(mean(sons$father) - tails$mean_father[2])` inches below; their sons, `r f1(mean(sons$son) - tails$mean_son[2])`.
@@ -165,13 +171,14 @@ $s$ is the **residual standard error**, the typical distance of a son from the l
 $$t = \frac{b_1}{SE(b_1)} \quad\text{with } n - 2 \text{ degrees of freedom}, \qquad 95\%\ \text{CI} = b_1 \pm t_{0.975}\, SE(b_1)$$
 
 ```{r se_by_hand}
-e     <- y - (b0 + b1 * x)                         # residuals
-s     <- sqrt(sum(e^2) / (n - 2))                  # residual standard error
+e <- y - (b0 + b1 * x) # residuals
+s <- sqrt(sum(e^2) / (n - 2)) # residual standard error
 se_b1 <- s / sqrt(sum((x - mean(x))^2))
-t_b1  <- b1 / se_b1
-p_b1  <- 2 * pt(abs(t_b1), df = n - 2, lower.tail = FALSE)
+t_b1 <- b1 / se_b1
+p_b1 <- 2 * pt(abs(t_b1), df = n - 2, lower.tail = FALSE)
 ci_b1 <- b1 + c(-1, 1) * qt(0.975, n - 2) * se_b1
-c(s = s, SE = se_b1, t = t_b1, p = p_b1, lower = ci_b1[1], upper = ci_b1[2])
+round(c(s = s, SE = se_b1, t = t_b1, lower = ci_b1[1], upper = ci_b1[2]), 4)
+c(p = p_b1)
 ```
 
 ### Step 6: how much is explained? R²
@@ -257,6 +264,7 @@ ggplot(sons, aes(father, son)) +
   annotate("point", x = mean(x), y = mean(y), size = 3) +
   scale_colour_manual(
     values = c("son predicted from father" = "#2a78d6", "father predicted from son" = "#1baf7a"),
+    breaks = c("son predicted from father", "father predicted from son"),
     name = NULL
   ) +
   coord_fixed(xlim = c(61, 79), ylim = c(59, 80)) +
@@ -287,7 +295,7 @@ $$SE_{\text{mean}} = s\sqrt{\frac{1}{n} + \frac{(x_0 - \bar x)^2}{\sum (x_i - \b
 new <- data.frame(father = 74)
 conf <- predict(fit, new, interval = "confidence")
 pred <- predict(fit, new, interval = "prediction")
-rbind(average_son = conf, one_son = pred)
+round(rbind(average_son = conf[1, ], one_son = pred[1, ]), 2)
 
 # the same by hand, for the standard errors
 h0 <- 1 / n + (74 - mean(x))^2 / sum((x - mean(x))^2)
@@ -297,7 +305,7 @@ c(se_mean = s * sqrt(h0), se_one = s * sqrt(1 + h0))
 The average of such sons is `r f1(conf[1])` inches, 95% CI [`r f1(conf[2])`, `r f1(conf[3])`]. One such son will be between `r f1(pred[2])` and `r f1(pred[3])` inches with 95% probability: a range of `r f1(2.54 * (pred[3] - pred[2]))` cm. More families would shrink the first interval towards nothing. They would not shrink the second below about $\pm 2s$.
 
 ```{r bands}
-grid  <- data.frame(father = seq(62, 78.5, by = 0.25))
+grid <- data.frame(father = seq(62, 78.5, by = 0.25))
 bands <- rbind(
   cbind(
     grid,
@@ -317,14 +325,18 @@ ggplot(sons, aes(father, son)) +
   geom_point(
     position = position_jitter(width = 0.1, height = 0.1, seed = 1),
     alpha = 0.35,
-    colour = "grey30",
+    colour = "grey40",
     size = 1.2
   ) +
   geom_line(data = cbind(grid, son = predict(fit, grid)), colour = "#2a78d6", linewidth = 1) +
   scale_fill_manual(values = c("#f3d19c", "#2a78d6"), name = NULL) +
-  labs(title = "The line is known well; one son is not",
-       x = "father's height (inches)", y = "son's height (inches)") +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "The line is known well; one son is not",
+    x = "father's height (inches)",
+    y = "son's height (inches)"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 
 inside <- predict(fit, interval = "prediction")
 share_inside <- mean(sons$son >= inside[, "lwr"] & sons$son <= inside[, "upr"])
@@ -343,11 +355,11 @@ check <- data.frame(fitted = fitted(fit), resid = resid(fit), std = rstandard(fi
 check$q <- qqnorm(check$std, plot.it = FALSE)$x
 
 pa <- ggplot(check, aes(fitted, resid)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.4, linetype = "dashed") +
   geom_point(
     position = position_jitter(width = 0.05, height = 0.05, seed = 1),
     alpha = 0.4,
-    colour = "grey30"
+    colour = "grey40"
   ) +
   geom_smooth(method = "loess", formula = y ~ x, se = FALSE, colour = "#eb6834", linewidth = 0.9) +
   labs(
@@ -357,9 +369,9 @@ pa <- ggplot(check, aes(fitted, resid)) +
   ) +
   theme_bw()
 pb <- ggplot(check, aes(q, std)) +
-  geom_abline(colour = "grey60") +
+  geom_abline(colour = "grey50", linewidth = 0.4, linetype = "dashed") +
   geom_point(alpha = 0.5, colour = "#2a78d6") +
-  labs(title = "Normal Q-Q plot", x = "normal quantile", y = "standardised residual") +
+  labs(title = "Normal Q-Q plot", x = "normal quantile", y = "standardized residual") +
   theme_bw()
 patchwork::wrap_plots(pa, pb, ncol = 1)
 ```
@@ -376,11 +388,11 @@ The `r n` sons have only `r length(unique(sons$family))` fathers. Brothers share
 
 ```{r brothers}
 sons$resid <- resid(fit)
-families   <- split(sons$resid, sons$family)
-pairs      <- do.call(rbind, lapply(families[lengths(families) > 1], function(v) t(combn(v, 2))))
-both_ways  <- rbind(pairs, pairs[, 2:1])              # each pair counted in both orders
-brother_r  <- cor(both_ways)[1, 2]
-c(pairs_of_brothers = nrow(pairs), correlation = brother_r)
+families <- split(sons$resid, sons$family)
+pairs <- do.call(rbind, lapply(families[lengths(families) > 1], function(v) t(combn(v, 2))))
+both_ways <- rbind(pairs, pairs[, 2:1]) # each pair counted in both orders
+brother_r <- cor(both_ways)[1, 2]
+data.frame(pairs_of_brothers = nrow(pairs), correlation = round(brother_r, 3))
 ```
 
 The residuals of two brothers correlate at `r f2(brother_r)`. So `r n` sons carry less information than `r n` unrelated men, and the usual standard error is too small. **Cluster-robust** standard errors keep the line and allow any correlation within a family:
@@ -413,7 +425,6 @@ The standard error of the slope goes from `r f3(se_b1)` to `r f3(robust["father"
 A report (APA 7th edition) needs the variables and their units, the slope with its uncertainty, the test, and $R^2$. The numbers come from the R objects:
 
 ```{r apa_numbers}
-fs <- summary(fit)$fstatistic
 apa_table <- data.frame(
   Predictor = c("Intercept", "Father's height (inches)"),
   b   = f2(coef(fit)),

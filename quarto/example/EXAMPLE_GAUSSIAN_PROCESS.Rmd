@@ -27,8 +27,6 @@ library(kernlab)    # gausspr(), to check the code (and for everyday use)
 # number formats for the text
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
-num  <- function(x) trimws(format(x, big.mark = ","))
 pct  <- function(x, d = 0) paste0(formatC(100 * x, format = "f", digits = d), "%")
 rmse <- function(a, b) sqrt(mean((a - b)^2))
 ```
@@ -61,8 +59,9 @@ $s$ is how far the function strays from its mean, $\ell$ (the **length scale**) 
 
 ```{r prior_draws}
 k_rbf <- function(a, b, s, l) s^2 * exp(-outer(a, b, "-")^2 / (2 * l^2))
-draw  <- function(K, n) t(chol(K + 1e-8 * diag(nrow(K)))) %*% matrix(rnorm(nrow(K) * n), ncol = n)
-x <- seq(0, 10, length.out = 150); set.seed(171)
+draw <- function(K, n) t(chol(K + 1e-8 * diag(nrow(K)))) %*% matrix(rnorm(nrow(K) * n), ncol = n)
+x <- seq(0, 10, length.out = 150)
+set.seed(171)
 draws <- do.call(
   rbind,
   lapply(c(0.5, 2), function(l) {
@@ -71,18 +70,19 @@ draws <- do.call(
       x = rep(x, 5),
       f = as.vector(f),
       id = rep(1:5, each = length(x)),
-      l = paste("length scale", l)
+      l = paste("Length scale", l)
     )
   })
 )
 ggplot(draws, aes(x, f, group = id, colour = factor(id))) +
   geom_line(linewidth = 0.8) +
   facet_wrap(~l) +
+  scale_colour_manual(values = c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4")) +
   guides(colour = "none") +
   labs(
     title = "Functions drawn from a Gaussian process, before seeing any data",
-    x = "t",
-    y = "f(t)"
+    x = "Time (t)",
+    y = "Function value f(t)"
   ) +
   theme_bw()
 ```
@@ -112,9 +112,11 @@ gp_predict <- function(m, new) {
   list(mean = drop(Ks %*% m$a), sd = sqrt(pmax(diag(m$kern(new, new)) - colSums(V^2), 0)))
 }
 
-set.seed(172); t5 <- c(1, 2.2, 3, 6, 6.8); y5 <- sin(t5) + rnorm(5, 0, 0.1)
-toy  <- gp_fit(t5, y5, function(a, b) k_rbf(a, b, 1, 1), 0.1)
-pr   <- gp_predict(toy, x)
+set.seed(172)
+t5 <- c(1, 2.2, 3, 6, 6.8)
+y5 <- sin(t5) + rnorm(5, 0, 0.1)
+toy <- gp_fit(t5, y5, function(a, b) k_rbf(a, b, 1, 1), 0.1)
+pr <- gp_predict(toy, x)
 Kxx <- k_rbf(x, x, 1, 1)
 post <- Kxx - k_rbf(x, t5, 1, 1) %*% solve(k_rbf(t5, t5, 1, 1) + 0.01 * diag(5), k_rbf(t5, x, 1, 1))
 some <- pr$mean + draw(post + 1e-6 * diag(150), 5)
@@ -133,9 +135,9 @@ ggplot(
   geom_point(data = data.frame(t5, y5), aes(t5, y5), size = 2.6) +
   labs(
     title = "The same process after five observations",
-    subtitle = "Blue: mean and 95% band. Grey: five functions that are still possible",
-    x = "t",
-    y = "f(t)"
+    subtitle = "Blue: mean and 95% band. Gray: five functions that are still possible",
+    x = "Time (t)",
+    y = "Function value f(t)"
   ) +
   theme_bw()
 check <- gausspr(
@@ -323,7 +325,7 @@ score <- function(m, lo, hi) {
 scores <- rbind(
   `A: zero-mean GP` = score(pA$mean, pA$mean - 1.96 * pA$sd, pA$mean + 1.96 * pA$sd),
   `B: GP with a quadratic mean` = score(pB$mean, pB$mean - 1.96 * pB$sd, pB$mean + 1.96 * pB$sd),
-  `quadratic regression + season (lm)` = score(pQ[, 1], pQ[, 2], pQ[, 3])
+  `Quadratic regression + season (lm)` = score(pQ[, 1], pQ[, 2], pQ[, 3])
 )
 round(scores, 3)
 ```
@@ -349,20 +351,20 @@ fc <- rbind(
     m = pQ[, 1],
     lo = pQ[, 2],
     hi = pQ[, 3],
-    model = "quadratic regression + season"
+    model = "Quadratic regression + season"
   )
 )
 fc$obs <- rep(future$ppm, 3)
 ggplot(fc, aes(year)) +
   geom_ribbon(aes(ymin = lo - obs, ymax = hi - obs), fill = "#2a78d6", alpha = 0.25) +
   geom_line(aes(y = m - obs), colour = "#2a78d6", linewidth = 0.6) +
-  geom_hline(yintercept = 0, colour = "#eb6834", linetype = "dashed") +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.5) +
   facet_wrap(~model, ncol = 1) +
   labs(
     title = "Forecast from 2006 minus what was measured",
     subtitle = "Band: 95%. A good band contains the dashed zero line nearly always",
     x = NULL,
-    y = "ppm"
+    y = "Forecast minus measured (ppm)"
   ) +
   theme_bw()
 ```
@@ -371,7 +373,7 @@ ggplot(fc, aes(year)) +
 - **B, with a quadratic mean**, has an RMSE of `r f1(scores[2, "RMSE"])` ppm, and a band that contains `r pct(scores[2, "coverage_95"])`.
 - **Quadratic regression with a season** has `r f1(scores[3, "RMSE"])` ppm. Its band has a nearly constant width of about `r f1(scores[3, "mean_width"])` ppm and contains `r pct(scores[3, "coverage_95"])`: least squares believes that its residuals are independent, and shows no growing doubt.
 
-It looks like a triumph for version B. But 238 months in a row are not 238 tests: if the forecast is right in 2015 it is likely to be right in 2016. It is closer to **one** test.
+It looks like a triumph for version B. But `r nrow(future)` months in a row are not `r nrow(future)` tests: if the forecast is right in 2015 it is likely to be right in 2016. It is closer to **one** test.
 
 ### Was that luck? Six starting dates
 
@@ -451,38 +453,40 @@ So what are the error bars of a GP worth? **Inside the data they are honest. Out
 The sum of kernels can be taken apart again: the posterior mean of each part is its own kernel, multiplied by the same weights. Here with the whole record:
 
 ```{r decompose, fig.height = 6}
-K <- kernel(co2$t, co2$t, th_B, parts_B); diag(K) <- diag(K) + th_B$sigma^2
+K <- kernel(co2$t, co2$t, th_B, parts_B)
+diag(K) <- diag(K) + th_B$sigma^2
 beta_all <- solve(crossprod(H(co2$t), solve(K, H(co2$t))), crossprod(H(co2$t), solve(K, co2$ppm)))
 weights_all <- solve(K, co2$ppm - H(co2$t) %*% beta_all)
 comp <- rbind(
-  data.frame(year = co2$year, v = drop(H(co2$t) %*% beta_all), part = "quadratic mean"),
+  data.frame(year = co2$year, v = drop(H(co2$t) %*% beta_all), part = "Quadratic mean"),
   data.frame(
     year = co2$year,
     v = drop(part(co2$t, co2$t, th_B, "season") %*% weights_all),
-    part = "season"
+    part = "Season"
   ),
   data.frame(
     year = co2$year,
     v = drop(part(co2$t, co2$t, th_B, "swings") %*% weights_all),
-    part = "swings"
+    part = "Swings"
   )
 )
 comp$part <- factor(comp$part, levels = unique(comp$part))
 ggplot(comp, aes(year, v)) +
   geom_line(colour = "#2a78d6", linewidth = 0.5) +
   facet_wrap(~part, ncol = 1, scales = "free_y") +
-  labs(title = "The three parts of the fitted function", x = NULL, y = "ppm") +
+  scale_x_continuous(breaks = seq(1960, 2020, by = 10)) +
+  labs(title = "The three parts of the fitted function", x = NULL, y = "CO₂ (ppm)") +
   theme_bw()
-swing <- subset(comp, part == "swings")
-amp <- tapply(subset(comp, part == "season")$v, floor(co2$year), function(v) diff(range(v)))
-cbind(
+swing <- subset(comp, part == "Swings")
+amp <- tapply(subset(comp, part == "Season")$v, floor(co2$year), function(v) diff(range(v)))
+round(cbind(
   value = c(
     amplitude_of_the_season_1960 = amp[["1960"]],
     amplitude_2020 = amp[["2020"]],
     largest_swing = swing$v[which.max(abs(swing$v))],
     in_year = swing$year[which.max(abs(swing$v))]
   )
-)
+), 2)
 ```
 
 - The **seasonal wave** grew from `r f1(amp[["1960"]])` ppm in 1960 to `r f1(amp[["2020"]])` in 2020 (from the lowest to the highest month). Fixed sine waves cannot show that.

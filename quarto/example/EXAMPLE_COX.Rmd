@@ -29,7 +29,6 @@ arm_colours <- c(`no payment` = "#eb6834", payment = "#2a78d6")
 # number formats for the text
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
@@ -71,23 +70,20 @@ km <- survfit(Surv(week, arrest) ~ money, data = rossi)
 km_data <- data.frame(
   time = km$time,
   surv = km$surv,
-  low = km$lower,
-  high = km$upper,
   arm = rep(names(arm_colours), km$strata)
 )
 km_data <- rbind(
-  data.frame(time = 0, surv = 1, low = 1, high = 1, arm = names(arm_colours)),
+  data.frame(time = 0, surv = 1, arm = names(arm_colours)),
   km_data
 )
-ggplot(km_data, aes(time, surv, colour = arm, fill = arm)) +
+ggplot(km_data, aes(time, surv, colour = arm)) +
   geom_step(linewidth = 1) +
   scale_colour_manual(values = arm_colours, name = NULL) +
-  scale_fill_manual(values = arm_colours, name = NULL) +
   scale_y_continuous(labels = function(v) paste0(100 * v, "%"), limits = c(0.6, 1)) +
   labs(
     title = "Men who have not been arrested (Kaplan–Meier)",
     x = "weeks since release",
-    y = NULL
+    y = "not arrested"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -165,9 +161,9 @@ An HR of `r f2(hr[["money"]])` does **not** mean that `r pct(1 - hr[["money"]])`
 
 ```{r predicted}
 new <- data.frame(money = c(0, 1), age = 0, prior = 2) # 25 years old, two earlier convictions
-sf   <- survfit(fit, newdata = new)
+sf <- survfit(fit, newdata = new)
 at52 <- summary(sf, times = 52)$surv[1, ]
-at52
+round(setNames(at52, names(arm_colours)), 3)
 curves <- data.frame(
   time = rep(sf$time, 2),
   surv = as.vector(sf$surv),
@@ -180,9 +176,10 @@ ggplot(curves, aes(time, surv, colour = arm, fill = arm)) +
   geom_step(linewidth = 1) +
   scale_colour_manual(values = arm_colours, name = NULL) +
   scale_fill_manual(values = arm_colours, name = NULL) +
-  scale_y_continuous(labels = function(v) paste0(100 * v, "%"), limits = c(0.4, 1)) +
+  scale_y_continuous(labels = function(v) paste0(100 * v, "%"), limits = c(0.6, 1)) +
   labs(
     title = "Predicted: a man of 25 with two earlier convictions",
+    subtitle = "Cox model, with 95% confidence bands",
     x = "weeks since release",
     y = "not arrested"
   ) +
@@ -197,15 +194,20 @@ For such a man the model predicts a chance of `r pct(at52[1])` of staying free f
 Another number for the whole experiment needs no model: the mean number of weeks **free in the first 52**, which is the area under the Kaplan–Meier curve.
 
 ```{r rmst}
-tab  <- summary(km, rmean = 52)$table
-rm   <- tab[, "rmean"]; rm_se <- tab[, "se(rmean)"]
-diff <- rm[[2]] - rm[[1]]; diff_se <- sqrt(sum(rm_se^2))
-c(
-  no_payment = rm[[1]],
-  payment = rm[[2]],
-  difference = diff,
-  low = diff - 1.96 * diff_se,
-  high = diff + 1.96 * diff_se
+tab <- summary(km, rmean = 52)$table
+rm <- tab[, "rmean"]
+rm_se <- tab[, "se(rmean)"]
+diff <- rm[[2]] - rm[[1]]
+diff_se <- sqrt(sum(rm_se^2))
+round(
+  c(
+    no_payment = rm[[1]],
+    payment = rm[[2]],
+    difference = diff,
+    low = diff - 1.96 * diff_se,
+    high = diff + 1.96 * diff_se
+  ),
+  2
 )
 ```
 
@@ -223,10 +225,15 @@ zph
 ```
 
 ```{r zph_chart}
+term_labels <- c(money = "payment", age = "age (5 years)", prior = "earlier convictions")
 zd <- data.frame(
-  time = rep(zph$time, 3),
+  time = rep(zph$time, 3), # weeks, not the transformed scale of the test
   beta = as.vector(zph$y),
-  term = rep(colnames(zph$y), each = length(zph$time))
+  term = factor(rep(term_labels[colnames(zph$y)], each = length(zph$time)), levels = term_labels)
+)
+constant <- data.frame(
+  term = factor(term_labels[names(coef(fit))], levels = term_labels),
+  b = coef(fit)
 )
 ggplot(zd, aes(time, beta)) +
   geom_point(alpha = 0.5, colour = "grey40", size = 1.2) +
@@ -238,7 +245,7 @@ ggplot(zd, aes(time, beta)) +
     alpha = 0.2
   ) +
   geom_hline(
-    data = data.frame(term = names(coef(fit)), b = coef(fit)),
+    data = constant,
     aes(yintercept = b),
     colour = "#eb6834",
     linetype = "dashed"
@@ -247,8 +254,8 @@ ggplot(zd, aes(time, beta)) +
   labs(
     title = "Does the coefficient change over time?",
     subtitle = "Blue: smoothed residuals. Dashed: the constant coefficient of the model",
-    x = "weeks (transformed scale)",
-    y = "coefficient"
+    x = "weeks since release",
+    y = "coefficient (log hazard ratio)"
   ) +
   theme_bw()
 ```
@@ -265,7 +272,7 @@ fit_tt <- coxph(
 )
 round(coef(summary(fit_tt)), 3)
 age_at <- function(w) exp(coef(fit_tt)[["age"]] + coef(fit_tt)[["tt(age)"]] * (w - 26) / 26)
-c(week_5 = age_at(5), week_26 = age_at(26), week_52 = age_at(52))
+round(c(week_5 = age_at(5), week_26 = age_at(26), week_52 = age_at(52)), 3)
 ```
 
 Five years more multiply the hazard by `r f2(age_at(5))` in week 5 and by `r f2(age_at(52))` at the end of the year.
@@ -328,7 +335,7 @@ nrow(long)
 same_week <- coxph(Surv(start, stop, arrest) ~ money + age + prior + job, data = long)
 week_before <- coxph(Surv(start, stop, arrest) ~ money + age + prior + job_before, data = long)
 round(
-  rbind(
+  cbind(
     same_week = coef(summary(same_week))["job", ],
     week_before = coef(summary(week_before))["job_before", ]
   ),
@@ -354,7 +361,7 @@ md <- rbind(
   data.frame(x = rossi$prior, r = residuals(m0, type = "martingale"), what = "earlier convictions")
 )
 ggplot(md, aes(x, r)) +
-  geom_point(alpha = 0.3, size = 1) +
+  geom_point(alpha = 0.3, size = 1, colour = "grey40") +
   geom_smooth(method = "loess", formula = y ~ x, colour = "#2a78d6", se = FALSE) +
   facet_wrap(~what, scales = "free_x") +
   labs(
@@ -363,11 +370,12 @@ ggplot(md, aes(x, r)) +
     y = "residual of a model without it"
   ) +
   theme_bw()
-infl <- residuals(fit, type = "dfbetas"); colnames(infl) <- names(coef(fit))
+infl <- residuals(fit, type = "dfbetas")
+colnames(infl) <- names(coef(fit))
 worst <- apply(abs(infl), 2, max)
-worst
+round(worst, 3)
 fit_log <- coxph(Surv(week, arrest) ~ money + log(raw$age) + prior, data = rossi)
-c(AIC_linear_age = AIC(fit), AIC_log_age = AIC(fit_log))
+round(c(AIC_linear_age = AIC(fit), AIC_log_age = AIC(fit_log)), 1)
 ```
 
 - **Shape of the predictors.** The smooth line of the martingale residuals (observed minus expected arrests) against age falls steeply at first and then flattens: the logarithm of age would fit a little better (AIC `r f1(AIC(fit_log))` against `r f1(AIC(fit))`).

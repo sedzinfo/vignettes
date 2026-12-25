@@ -31,7 +31,6 @@ library(ggplot2)
 f0   <- function(x) formatC(x, format = "f", digits = 0, big.mark = ",")
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
@@ -53,7 +52,7 @@ c(patients = nrow(uis), relapsed = sum(uis$relapse), censored = sum(uis$relapse 
 table(uis$long)
 ```
 
-`time` is the number of days from admission to the return to drugs, or to the end of observation. `relapse` is 1 if the return was observed and 0 if the time is censored (the file calls it `CENSOR`, with 1 for "not censored", which is easy to misread). `long` is 1 for the longer programme, `age` is in decades from 32, `recent_iv` is 1 for recent use of injected drugs, `prior` is the number of earlier treatments and `site` distinguishes the two places. `r pct(mean(uis$relapse == 0))` of the times are censored.
+`time` is the number of days from admission to the return to drugs, or to the end of observation. `relapse` is 1 if the return was observed and 0 if the time is censored (the file calls it `CENSOR`, with 1 for "not censored", which is easy to misread). `long` is 1 for the longer program, `age` is in decades from 32, `recent_iv` is 1 for recent use of injected drugs, `prior` is the number of earlier treatments and `site` distinguishes the two places. `r pct(mean(uis$relapse == 0))` of the times are censored.
 
 ---
 
@@ -64,20 +63,25 @@ km <- survfit(Surv(time, relapse) ~ long, data = uis)
 km_data <- data.frame(
   time = km$time,
   surv = km$surv,
-  programme = rep(c("short", "long"), km$strata)
+  program = rep(c("short", "long"), km$strata)
 )
-km_data <- rbind(data.frame(time = 0, surv = 1, programme = c("short", "long")), km_data)
+km_data <- rbind(data.frame(time = 0, surv = 1, program = c("short", "long")), km_data)
 
-ggplot(km_data, aes(time, surv, colour = programme)) +
+ggplot(km_data, aes(time, surv, colour = program)) +
   geom_step(linewidth = 0.9) +
   geom_hline(yintercept = c(0.25, 0.5, 0.75), linetype = "dotted", colour = "grey50") +
-  scale_colour_manual(values = c(short = "#eb6834", long = "#2a78d6"), name = "programme") +
+  scale_colour_manual(
+    values = c(short = "#eb6834", long = "#2a78d6"),
+    breaks = c("short", "long"),
+    labels = c("short program", "long program"),
+    name = NULL
+  ) +
   scale_y_continuous(labels = function(v) paste0(100 * v, "%"), limits = c(0, 1)) +
   labs(
     title = "Share of patients who have not returned to drugs (Kaplan–Meier)",
     subtitle = "On a horizontal line, the gap between the curves is the difference of a quantile",
     x = "days since admission",
-    y = NULL
+    y = "still off drugs"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -87,16 +91,19 @@ rownames(km_q) <- c("short", "long")
 km_q
 ```
 
-A **quantile** of the time is read **horizontally** off such a curve. The 25% quantile is the day by which a quarter of the patients have relapsed. Until then the two curves run together: `r f0(km_q["short", "25"])` days in the short programme, `r f0(km_q["long", "25"])` in the long one. At the median the gap is `r f0(km_q["long", "50"] - km_q["short", "50"])` days, and at the 75% quantile `r f0(km_q["long", "75"] - km_q["short", "75"])`.
+A **quantile** of the time is read **horizontally** off such a curve. The 25% quantile is the day by which a quarter of the patients have relapsed. Until then the two curves run together: `r f0(km_q["short", "25"])` days in the short program, `r f0(km_q["long", "25"])` in the long one. At the median the gap is `r f0(km_q["long", "50"] - km_q["short", "50"])` days, and at the 75% quantile `r f0(km_q["long", "75"] - km_q["short", "75"])`.
 
 ### Why not just compute the quantiles?
 
 ```{r naive}
 km_all <- quantile(survfit(Surv(time, relapse) ~ 1, data = uis), c(0.25, 0.5, 0.75, 0.82))$quantile
-rbind(
-  `Kaplan-Meier (right)` = km_all,
-  `as if all were relapses` = quantile(uis$time, c(0.25, 0.5, 0.75, 0.82)),
-  `without the censored cases` = quantile(uis$time[uis$relapse == 1], c(0.25, 0.5, 0.75, 0.82))
+round(
+  rbind(
+    `Kaplan-Meier (right)` = km_all,
+    `as if all were relapses` = quantile(uis$time, c(0.25, 0.5, 0.75, 0.82)),
+    `without the censored cases` = quantile(uis$time[uis$relapse == 1], c(0.25, 0.5, 0.75, 0.82))
+  ),
+  1
 )
 ```
 
@@ -148,10 +155,15 @@ The line must hold **for all the quantiles up to** $\tau$, because the method wo
 ### The check: without predictors it is Kaplan–Meier
 
 ```{r check_km}
-only_programme <- crq(Surv(log(time), relapse) ~ long, data = uis, method = "Portnoy")
-b0 <- coef(only_programme, taus = c(0.25, 0.5, 0.75))
-rbind(crq_short = exp(b0[1, ]), km_short = km_q["short", c("25", "50", "75")],
-      crq_long  = exp(b0[1, ] + b0[2, ]), km_long = km_q["long", c("25", "50", "75")])
+only_program <- crq(Surv(log(time), relapse) ~ long, data = uis, method = "Portnoy")
+b0 <- coef(only_program, taus = c(0.25, 0.5, 0.75))
+round(
+  rbind(
+    crq_short = exp(b0[1, ]), km_short = km_q["short", c("25", "50", "75")],
+    crq_long = exp(b0[1, ] + b0[2, ]), km_long = km_q["long", c("25", "50", "75")]
+  ),
+  1
+)
 ```
 
 With the program as the only predictor, the fitted quantiles are the Kaplan–Meier quantiles of the two groups, up to the steps of the curves.
@@ -160,11 +172,11 @@ With the program as the only predictor, the fitted quantiles are the Kaplan–Me
 
 ```{r fit}
 model <- Surv(log(time), relapse) ~ long + age + recent_iv + prior + site
-fit   <- crq(model, data = uis, method = "Portnoy")
-taus  <- c(0.1, 0.25, 0.5, 0.75)
+fit <- crq(model, data = uis, method = "Portnoy")
+taus <- c(0.1, 0.25, 0.5, 0.75)
 set.seed(61)
-s <- summary(fit, taus = taus, R = 500)                    # bootstrap standard errors
-s[[3]]$coefficients                                        # the median
+s <- summary(fit, taus = taus, R = 500) # bootstrap standard errors
+round(s[[3]]$coefficients, 4) # the median
 row_of <- function(term, col) sapply(s, function(q) q$coefficients[term, col])
 eff <- data.frame(
   tau = taus,
@@ -185,7 +197,7 @@ The output for one quantile looks like that of an ordinary regression. The stand
 
 ### All the quantiles
 
-```{r path}
+```{r path, fig.height = 6.5}
 grid <- seq(0.05, 0.80, by = 0.025)
 set.seed(62)
 sg <- summary(fit, taus = grid, R = 300)
@@ -202,7 +214,7 @@ path <- do.call(
   })
 )
 labels <- c(
-  long = "longer programme",
+  long = "longer program",
   age = "ten years older",
   recent_iv = "recent injected drugs",
   prior = "one more prior treatment"
@@ -222,7 +234,7 @@ lognorm <- survreg(
 flat <- data.frame(label = factor(labels, levels = labels), b = coef(lognorm)[names(labels)])
 
 ggplot(path, aes(tau, b)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.4, linetype = "dotted") +
   geom_ribbon(aes(ymin = low, ymax = high), fill = "#2a78d6", alpha = 0.2) +
   geom_line(colour = "#2a78d6", linewidth = 0.9) +
   geom_hline(
@@ -237,7 +249,7 @@ ggplot(path, aes(tau, b)) +
     title = "Effects on the log time, across the quantiles",
     subtitle = "Blue: censored quantile regression, 95% bootstrap band.\nOrange: log-normal model, one number",
     x = "quantile τ (left: the patients who relapse early)",
-    y = "coefficient"
+    y = "coefficient (effect on the log time)"
   ) +
   theme_bw()
 ```
@@ -250,19 +262,20 @@ The effect of the **longer program** starts near zero, rises to about the middle
 
 ```{r others}
 cox <- coxph(Surv(time, relapse) ~ long + age + recent_iv + prior + site, data = uis)
-hr  <- exp(coef(cox)[["long"]]); hr_ci <- exp(confint(cox)["long", ])
+hr <- exp(coef(cox)[["long"]])
+hr_ci <- exp(confint(cox)["long", ])
 zph <- cox.zph(cox)
-wb  <- exp(coef(weibull)[["long"]]); ln <- exp(coef(lognorm)[["long"]])
-ln_ci <- exp(confint(lognorm)["long", ])
-cbind(
+wb <- exp(coef(weibull)[["long"]])
+ln <- exp(coef(lognorm)[["long"]])
+round(cbind(
   value = c(
     hazard_ratio = hr,
     low = hr_ci[[1]],
     high = hr_ci[[2]],
     test_of_proportional_hazards = zph$table["long", "p"]
   )
-)
-c(weibull_time_ratio = wb, lognormal_time_ratio = ln)
+), 4)
+round(c(weibull_time_ratio = wb, lognormal_time_ratio = ln), 3)
 AIC(weibull, lognorm)
 ```
 
@@ -292,8 +305,8 @@ boot_diff <- replicate(400, {
   c(b["long", 2] - b["long", 1], b["long", 2])
 })
 d_est <- eff$b[3] - eff$b[1]
-d_ci  <- quantile(boot_diff[1, ], c(0.025, 0.975), na.rm = TRUE)
-c(difference = d_est, d_ci)
+d_ci <- quantile(boot_diff[1, ], c(0.025, 0.975), na.rm = TRUE)
+round(c(difference = d_est, d_ci), 3)
 ```
 
 The effect at the median is larger than at the 10% quantile by `r f2(d_est)`, 95% CI [`r f2(d_ci[[1]])`, `r f2(d_ci[[2]])`]. `r if (d_ci[[1]] > 0) "The interval excludes zero." else "The interval includes zero: with 575 patients we cannot prove that the effect changes, although the estimates say so."` It is good practice to say so, and not to tell a story about every bend of the curve.
@@ -311,13 +324,13 @@ where $\hat G$ is the Kaplan–Meier estimate of the **censoring** time (swap th
 ```{r ipcw}
 G <- survfit(Surv(time, 1 - relapse) ~ 1, data = uis) # censoring is now the "event"
 g_i <- stepfun(G$time, c(1, G$surv))(uis$time - 1e-6) # probability of still being observed
-w   <- uis$relapse / g_i
-range(w[w > 0])
+w <- uis$relapse / g_i
+round(range(w[w > 0]), 1)
 ipcw <- sapply(c(0.1, 0.25, 0.5, 0.75), function(t) {
   coef(rq(log(time) ~ long + age + recent_iv + prior + site, tau = t, data = uis, weights = w))
 })
 peng <- coef(crq(model, data = uis, method = "PengHuang"), taus = taus)
-cbind(Portnoy = eff$b, PengHuang = peng["long", ], weights = ipcw["long", ])
+round(cbind(Portnoy = eff$b, PengHuang = peng["long", ], weights = ipcw["long", ]), 3)
 ```
 
 Portnoy's and Peng and Huang's estimates of the effect of the program are close. The simple weights agree with them at the median and less at the other quantiles. The weights go up to `r f1(max(w))`: late relapses stand for many censored cases, and the upper quantiles are unstable for this reason. The simple weights also assume that the censoring does not depend on the predictors, which the other two do not need.
@@ -330,29 +343,35 @@ The model gives whole distributions of times. Two patients of 32 with one prior 
 
 ```{r predictions}
 newdata <- data.frame(long = c(0, 1), age = 0, recent_iv = 0, prior = 1, site = 0)
-q_grid  <- seq(0.05, 0.80, by = 0.025)
-B       <- coef(fit, taus = q_grid)
-X_new   <- cbind(1, as.matrix(newdata))
-days    <- exp(X_new %*% B)
+q_grid <- seq(0.05, 0.80, by = 0.025)
+B <- coef(fit, taus = q_grid)
+X_new <- cbind(1, as.matrix(newdata))
+days <- exp(X_new %*% B)
 pred <- data.frame(
   tau = rep(q_grid, each = 2),
   days = as.vector(days),
-  programme = c("short", "long")
+  program = c("short", "long")
 )
 crossing <- apply(days, 1, function(v) sum(diff(v) < 0))
-crossing
-pick <- function(p, t) pred$days[pred$programme == p & abs(pred$tau - t) < 1e-9]
+setNames(crossing, c("short", "long")) # crossings of each patient's line
+pick <- function(p, t) pred$days[pred$program == p & abs(pred$tau - t) < 1e-9]
 ```
 
 ```{r predictions_chart}
-ggplot(pred, aes(days, 1 - tau, colour = programme)) +
+ggplot(pred, aes(days, 1 - tau, colour = program)) +
   geom_line(linewidth = 1, orientation = "y") +
-  scale_colour_manual(values = c(short = "#eb6834", long = "#2a78d6")) +
+  scale_colour_manual(
+    values = c(short = "#eb6834", long = "#2a78d6"),
+    breaks = c("short", "long"),
+    labels = c("short program", "long program"),
+    name = NULL
+  ) +
   scale_y_continuous(labels = function(v) paste0(100 * v, "%"), limits = c(0, 1)) +
   labs(
     title = "Predicted share of such patients who are still off drugs",
+    subtitle = "Age 32, one prior treatment, first site, no recent injected drugs",
     x = "days since admission",
-    y = NULL
+    y = "still off drugs"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -364,7 +383,7 @@ For such a patient the model predicts a median of `r f0(pick("short", 0.5))` day
 
 ## 8. Things to keep in mind
 
-- **Only quantiles that the data reach.** With a third of the times censored, do not ask for the 90% quantile. `crq()` stops by itself; look at how far it went.
+- **Only quantiles that the data reach.** With a fifth of the times censored, do not ask for the 90% quantile. `crq()` stops by itself; look at how far it went.
 - **Randomized and not randomized predictors.** The program was assigned at random, so its coefficients are effects. The others are differences between patients. Do **not** add variables that were measured after the assignment, such as how much of the program a patient completed: the program itself changes them.
 - **What is "time to relapse" here?** It includes the days **in** the program, and the long program lasts longer. Part of its advantage may simply be the days of treatment. A comparison from the end of the treatment is another question, and not a randomized one.
 - **Portnoy or Peng–Huang?** Both are good, and similar. Peng–Huang has simpler theory; Portnoy's uses the data slightly more efficiently in some situations.
@@ -387,7 +406,7 @@ cell <- function(q, t) {
 }
 apa_table <- data.frame(
   Predictor = c(
-    "Longer programme", "Age (10 years)", "Recent injected drugs", "Prior treatments (each)", "Site"
+    "Longer program", "Age (10 years)", "Recent injected drugs", "Prior treatments (each)", "Site"
   ),
   sapply(1:4, function(q) sapply(terms, cell, q = q)),
   row.names = NULL
@@ -396,7 +415,7 @@ apa_table <- data.frame(
 
 **Method** (data analysis):
 
-> The time from admission to the return to drug use was analysed in `r nrow(uis)` patients who had been randomly assigned to a shorter or a longer residential programme; `r sum(uis$relapse)` returned to drug use, and `r sum(uis$relapse == 0)` times (`r pct(mean(uis$relapse == 0))`) were censored. We estimated the 10%, 25%, 50% and 75% quantiles of the log time with censored quantile regression (Portnoy, 2003), adjusting for age, recent use of injected drugs, number of prior treatments and site. Exponentiated coefficients are ratios of quantiles of the time. Confidence intervals are based on 500 bootstrap samples. For comparison we fitted a Cox proportional hazards model and a log-normal accelerated failure time model. Analyses were conducted in R (Version `r paste(R.version$major, R.version$minor, sep = ".")`; R Core Team, `r R.version$year`) with the package quantreg (Koenker, 2008).
+> The time from admission to the return to drug use was analyzed in `r nrow(uis)` patients who had been randomly assigned to a shorter or a longer residential program; `r sum(uis$relapse)` returned to drug use, and `r sum(uis$relapse == 0)` times (`r pct(mean(uis$relapse == 0))`) were censored. We estimated the 10%, 25%, 50% and 75% quantiles of the log time with censored quantile regression (Portnoy, 2003), adjusting for age, recent use of injected drugs, number of prior treatments and site. Exponentiated coefficients are ratios of quantiles of the time. Confidence intervals are based on 500 bootstrap samples. For comparison we fitted a Cox proportional hazards model and a log-normal accelerated failure time model. Analyses were conducted in R (Version `r paste(R.version$major, R.version$minor, sep = ".")`; R Core Team, `r R.version$year`) with the package quantreg (Koenker, 2008).
 
 **Results:**
 

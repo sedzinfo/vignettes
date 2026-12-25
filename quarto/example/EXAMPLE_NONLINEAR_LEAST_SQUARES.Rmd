@@ -33,7 +33,6 @@ curve_colours <- c("Logistic" = "#eb6834", "Gompertz" = "#2a78d6")
 # number formats for the text
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 num  <- function(x) trimws(format(x, big.mark = ","))
 ```
 
@@ -45,17 +44,21 @@ The World Bank publishes, for every country and year, the *individuals using the
 
 ```{r download}
 internet <- function(country) {
-  url <- paste0("https://api.worldbank.org/v2/country/", country,
-                "/indicator/IT.NET.USER.ZS?format=json&per_page=200")
+  url <- paste0(
+    "https://api.worldbank.org/v2/country/", country,
+    "/indicator/IT.NET.USER.ZS?format=json&per_page=200"
+  )
   d <- fromJSON(url)[[2]][, c("date", "value")]
   d <- data.frame(year = as.integer(d$date), share = d$value)
   d <- subset(d, !is.na(share) & year <= 2024)
-  d$t <- d$year - 2000                     # years since 2000
+  d$t <- d$year - 2000 # years since 2000
   d[order(d$year), ]
 }
 greece <- internet("GRC")
 nrow(greece)
-greece[greece$year %in% c(1990, 1995, 2000, 2005, 2010, 2015, 2020, 2024), ]
+# every fifth year and the last one, with the share rounded to one decimal
+shown <- greece[greece$year %in% c(1990, 1995, 2000, 2005, 2010, 2015, 2020, 2024), ]
+print(transform(shown, share = round(share, 1)), row.names = FALSE)
 ```
 
 There are `r nrow(greece)` years, `r min(greece$year)` to `r max(greece$year)`. The share is the percentage of people who used the internet in the last three months. The early years are estimates of the ITU from subscriptions and connected computers, and the later ones come mostly from household surveys, so the series is not measured in the same way from end to end.
@@ -69,15 +72,18 @@ ggplot(greece, aes(year, share)) +
   geom_line(colour = "grey70") +
   geom_point(size = 2, colour = "grey25") +
   scale_y_continuous(limits = c(0, 100)) +
-  labs(title = "People in Greece who use the internet", x = NULL, y = "% of the population") +
+  labs(
+    title = "People in Greece who use the internet",
+    x = "Year", y = "Internet users (% of population)"
+  ) +
   theme_bw()
 
 rise <- data.frame(year = greece$year[-1], rise = diff(greece$share))
 fastest <- rise[order(-rise$rise), ][1:3, ]
-fastest
+print(fastest, digits = 3, row.names = FALSE)
 ```
 
-A slow start, a fast middle, and a slow approach to a ceiling. The yearly rise was largest in `r fastest$year[1]` (`r f1(fastest$rise[1])` points), and it is now `r f1(tail(rise$rise, 1))`.
+A slow start, a fast middle, and a slow approach to a ceiling. The yearly rise was largest in `r fastest$year[1]` (`r f2(fastest$rise[1])` points), and it is now `r f1(tail(rise$rise, 1))`.
 
 ---
 
@@ -107,18 +113,23 @@ The same three parameters, but the S is **not symmetric**. The growth is fastest
 
 ```{r curves}
 shape <- data.frame(t = seq(-15, 30, by = 0.1))
-shape <- rbind(data.frame(shape, y = 100 / (1 + exp(-(shape$t - 5) / 3)), curve = "Logistic"),
-               data.frame(shape, y = 100 * exp(-exp(-(shape$t - 3) / 5)), curve = "Gompertz"))
-top   <- data.frame(t = c(5, 3), y = c(50, 100 / exp(1)), curve = c("Logistic", "Gompertz"))
+shape <- rbind(
+  data.frame(shape, y = 100 / (1 + exp(-(shape$t - 5) / 3)), curve = "Logistic"),
+  data.frame(shape, y = 100 * exp(-exp(-(shape$t - 3) / 5)), curve = "Gompertz")
+)
+top <- data.frame(t = c(5, 3), y = c(50, 100 / exp(1)), curve = c("Logistic", "Gompertz"))
 
 ggplot(shape, aes(t, y, colour = curve)) +
   geom_line(linewidth = 1) +
   geom_point(data = top, size = 3) +
-  scale_colour_manual(values = curve_colours, name = NULL) +
-  labs(title = "Two S-curves with a ceiling of 100",
-       subtitle = "Points: the fastest growth, half-way up (logistic) or at 37% (Gompertz)",
-       x = "time", y = "y") +
-  theme_bw() + theme(legend.position = "bottom")
+  scale_colour_manual(values = curve_colours, breaks = names(curve_colours), name = NULL) +
+  labs(
+    title = "Two S-curves with a ceiling of 100",
+    subtitle = "Points: the fastest growth, half-way up (logistic) or at 37% (Gompertz)",
+    x = "Time t (years)", y = "Height of the curve (% of the ceiling)"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 ### Step 4: least squares again, but without a formula
@@ -228,16 +239,22 @@ cG <- coef(gompertz)
 ```{r fits_chart}
 grid <- data.frame(t = seq(-10, 40, by = 0.2))
 grid$year <- 2000 + grid$t
-paths <- rbind(data.frame(grid, share = predict(logistic, grid), curve = "Logistic"),
-               data.frame(grid, share = predict(gompertz, grid), curve = "Gompertz"))
+paths <- rbind(
+  data.frame(grid, share = predict(logistic, grid), curve = "Logistic"),
+  data.frame(grid, share = predict(gompertz, grid), curve = "Gompertz")
+)
 
 ggplot(greece, aes(year, share)) +
   geom_line(data = paths, aes(colour = curve), linewidth = 1) +
   geom_point(size = 1.8, colour = "grey25") +
-  scale_colour_manual(values = curve_colours, name = NULL) +
+  scale_colour_manual(values = curve_colours, breaks = names(curve_colours), name = NULL) +
   scale_y_continuous(limits = c(0, 100)) +
-  labs(title = "Logistic and Gompertz curves for Greece", x = NULL, y = "% of the population") +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Logistic and Gompertz curves for Greece",
+    x = "Year", y = "Internet users (% of population)"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 The Gompertz curve follows the points all the way. The logistic is too low at the end, because it is symmetric: having risen fast, it must also stop fast.
@@ -247,34 +264,41 @@ The Gompertz curve follows the points all the way. The logistic is too low at th
 The two curves are **not nested**: neither is a special case of the other, so no *F* test compares them. They have the same number of parameters, so we can compare the residual sums of squares, or the AIC:
 
 ```{r compare}
-comparison <- data.frame(curve  = c("Logistic", "Gompertz"),
-                         RSS    = c(deviance(logistic), deviance(gompertz)),
-                         sigma  = c(sigma(logistic), sigma(gompertz)),
-                         AIC    = AIC(logistic, gompertz)$AIC)
-comparison
+comparison <- data.frame(
+  curve = c("Logistic", "Gompertz"),
+  RSS = c(deviance(logistic), deviance(gompertz)),
+  sigma = c(sigma(logistic), sigma(gompertz)),
+  AIC = AIC(logistic, gompertz)$AIC
+)
+print(comparison, digits = 4)
 ```
 
 The Gompertz misses by about `r f1(sigma(gompertz))` points, the logistic by about `r f1(sigma(logistic))`. The AIC difference is `r f1(comparison$AIC[1] - comparison$AIC[2])`, and by the usual rule of thumb 10 is already decisive. The residuals say it best:
 
 ```{r residuals, fig.height = 5}
-res <- rbind(data.frame(year = greece$year, r = resid(logistic), curve = "Logistic"),
-             data.frame(year = greece$year, r = resid(gompertz), curve = "Gompertz"))
+res <- rbind(
+  data.frame(year = greece$year, r = resid(logistic), curve = "Logistic"),
+  data.frame(year = greece$year, r = resid(gompertz), curve = "Gompertz")
+)
 res$curve <- factor(res$curve, levels = c("Logistic", "Gompertz"))
 
 ggplot(res, aes(year, r, colour = curve)) +
   geom_hline(yintercept = 0, colour = "grey60") +
   geom_segment(aes(xend = year, yend = 0), linewidth = 0.5) +
   geom_point(size = 1.8) +
-  facet_wrap(~ curve, ncol = 1) +
+  facet_wrap(~curve, ncol = 1) +
   scale_colour_manual(values = curve_colours, guide = "none") +
-  labs(title = "Residuals: the logistic misses in long waves", x = NULL, y = "residual (points)") +
+  labs(
+    title = "Residuals: the logistic misses in long waves",
+    x = "Year", y = "Residual (percentage points)"
+  ) +
   theme_bw()
 
 lag1 <- c(
   logistic = acf(resid(logistic), plot = FALSE)$acf[2],
   gompertz = acf(resid(gompertz), plot = FALSE)$acf[2]
 )
-lag1
+round(lag1, 2)
 ```
 
 The residuals of the logistic come in long runs of the same sign, and each correlates with the next at `r f2(lag1[["logistic"]])`: the sign of a wrong curve. For the Gompertz the correlation is `r f2(lag1[["gompertz"]])`.
@@ -291,8 +315,10 @@ The quick interval is the estimate $\pm$ 2 standard errors (Wald). It trusts the
 wald <- coef(gompertz) +
   outer(summary(gompertz)$coefficients[, 2], c(-1, 1) * qt(0.975, df.residual(gompertz)))
 profile_ci <- confint(gompertz)
-cbind(estimate = cG, wald_low = wald[, 1], wald_high = wald[, 2],
-      profile_low = profile_ci[, 1], profile_high = profile_ci[, 2])
+round(cbind(
+  estimate = cG, wald_low = wald[, 1], wald_high = wald[, 2],
+  profile_low = profile_ci[, 1], profile_high = profile_ci[, 2]
+), 2)
 ```
 
 Here they nearly agree, because the data cover the whole curve. When they do not agree, the profile is the one to trust. The next section shows such a case.
@@ -306,21 +332,27 @@ $$t_{50} = m - s \log\!\big({-\log(50/A)}\big)$$
 Its standard error comes from the **delta method**: the derivatives of the formula with respect to the parameters, and the covariance matrix of the estimates $V$, give $\sqrt{g^\top V g}$.
 
 ```{r delta}
-t50   <- function(th) th[["m"]] - th[["s"]] * log(-log(50 / th[["A"]]))
-slope <- function(th) th[["A"]] / (exp(1) * th[["s"]])          # the growth at the fastest moment
+t50 <- function(th) th[["m"]] - th[["s"]] * log(-log(50 / th[["A"]]))
+slope <- function(th) th[["A"]] / (exp(1) * th[["s"]]) # the growth at the fastest moment
 delta_se <- function(fun, fit, h = 1e-5) {
   th <- coef(fit)
-  g  <- sapply(names(th), function(p) { up <- th; up[p] <- up[p] + h; (fun(up) - fun(th)) / h })
+  g <- sapply(names(th), function(p) {
+    up <- th
+    up[p] <- up[p] + h
+    (fun(up) - fun(th)) / h
+  })
   sqrt(drop(t(g) %*% vcov(fit) %*% g))
 }
-derived <- rbind(t50        = c(estimate = t50(cG),   SE = delta_se(t50, gompertz)),
-                 max_growth = c(estimate = slope(cG), SE = delta_se(slope, gompertz)))
+derived <- rbind(
+  t50 = c(estimate = t50(cG), SE = delta_se(t50, gompertz)),
+  max_growth = c(estimate = slope(cG), SE = delta_se(slope, gompertz))
+)
 derived <- cbind(
   derived,
   lower = derived[, 1] - 2 * derived[, 2],
   upper = derived[, 1] + 2 * derived[, 2]
 )
-derived
+round(derived, 3)
 ```
 
 Half of the population was online `r f1(derived["t50", "estimate"])` years after the start of 2000, that is around `r round(2000 + derived["t50", "estimate"])`. The growth was fastest around `r round(2000 + cG[["m"]])`, `r f1(derived["max_growth", "estimate"])` points a year, 95% CI [`r f1(derived["max_growth", "lower"])`, `r f1(derived["max_growth", "upper"])`].
@@ -328,7 +360,7 @@ Half of the population was online `r f1(derived["t50", "estimate"])` years after
 ### The parameters are not independent
 
 ```{r parameter_correlation}
-cov2cor(vcov(gompertz))
+round(cov2cor(vcov(gompertz)), 2)
 ```
 
 A higher ceiling can be traded for a later midpoint and a slower curve, with almost the same fit: the correlation of `A` with the other two is `r f2(cov2cor(vcov(gompertz))["A", "m"])` and `r f2(cov2cor(vcov(gompertz))["A", "s"])`. Near 1 in absolute value, the data cannot separate them, and the search fails.
@@ -340,7 +372,7 @@ A higher ceiling can be traded for a later midpoint and a slower curve, with alm
 In 2008 the share was `r f1(greece$share[greece$year == 2008])`%. Fit both curves to the years until then, and let them say what comes next:
 
 ```{r forecast}
-past   <- subset(greece, year <= 2008)
+past <- subset(greece, year <= 2008)
 future <- subset(greece, year > 2008)
 past_logistic <- nls(
   share ~ A / (1 + exp(-(t - m) / s)),
@@ -353,20 +385,26 @@ past_gompertz <- nls(
   start = list(A = 90, m = 7, s = 7)
 )
 early <- rbind(Logistic = coef(past_logistic), Gompertz = coef(past_gompertz))
-early
+round(early, 2)
 
-rmse <- c(Logistic = sqrt(mean((future$share - predict(past_logistic, future))^2)),
-          Gompertz = sqrt(mean((future$share - predict(past_gompertz, future))^2)))
-rmse
+rmse <- c(
+  Logistic = sqrt(mean((future$share - predict(past_logistic, future))^2)),
+  Gompertz = sqrt(mean((future$share - predict(past_gompertz, future))^2))
+)
+round(rmse, 2)
 
-ceiling_ci <- rbind(Logistic = confint(past_logistic)["A", ],      # profile intervals
-                    Gompertz = confint(past_gompertz)["A", ])
-ceiling_ci
+ceiling_ci <- rbind(
+  Logistic = confint(past_logistic)["A", ], # profile intervals
+  Gompertz = confint(past_gompertz)["A", ]
+)
+round(ceiling_ci, 1)
 ```
 
 ```{r forecast_chart}
-early_paths <- rbind(data.frame(grid, share = predict(past_logistic, grid), curve = "Logistic"),
-                     data.frame(grid, share = predict(past_gompertz, grid), curve = "Gompertz"))
+early_paths <- rbind(
+  data.frame(grid, share = predict(past_logistic, grid), curve = "Logistic"),
+  data.frame(grid, share = predict(past_gompertz, grid), curve = "Gompertz")
+)
 
 ggplot(greece, aes(year, share)) +
   geom_vline(xintercept = 2008.5, linetype = "dashed", colour = "grey50") +
@@ -382,9 +420,12 @@ ggplot(greece, aes(year, share)) +
     size = 3.3,
     colour = "grey30"
   ) +
-  scale_colour_manual(values = curve_colours, name = NULL) +
+  scale_colour_manual(values = curve_colours, breaks = names(curve_colours), name = NULL) +
   scale_y_continuous(limits = c(0, 100)) +
-  labs(title = "Curves fitted to 1990–2008, continued", x = NULL, y = "% of the population") +
+  labs(
+    title = "Curves fitted to 1990–2008, continued",
+    x = "Year", y = "Internet users (% of population)"
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -396,11 +437,13 @@ Two lessons. First, **the confidence interval is conditional on the curve**. The
 This is also the case where the two kinds of interval disagree:
 
 ```{r gompertz_interval}
-est_A  <- early["Gompertz", "A"]
-se_A   <- summary(past_gompertz)$coefficients["A", "Std. Error"]
+est_A <- early["Gompertz", "A"]
+se_A <- summary(past_gompertz)$coefficients["A", "Std. Error"]
 wald_A <- est_A + c(-1, 1) * qt(0.975, df.residual(past_gompertz)) * se_A
-c(estimate = est_A, SE = se_A, wald_low = wald_A[1], wald_high = wald_A[2],
-  profile_low = ceiling_ci["Gompertz", 1], profile_high = ceiling_ci["Gompertz", 2])
+round(c(
+  estimate = est_A, SE = se_A, wald_low = wald_A[1], wald_high = wald_A[2],
+  profile_low = ceiling_ci["Gompertz", 1], profile_high = ceiling_ci["Gompertz", 2]
+), 2)
 ```
 
 By the Wald interval, the Gompertz ceiling of 2008 was between `r f1(wald_A[1])` and `r f1(wald_A[2])`; by the profile, between `r f1(ceiling_ci["Gompertz", 1])` and `r f1(ceiling_ci["Gompertz", 2])`. The profile is **not symmetric**: the data could rule out a low ceiling, but not a high one. A ceiling above 100% is impossible, and the model does not know it. If a limit is known, fix it ($A = 100$), or use a curve that contains it.
@@ -414,20 +457,32 @@ The parameters mean the same thing everywhere, so they can be compared:
 ```{r countries}
 countries <- c(Greece = "GRC", Germany = "DEU", `South Korea` = "KOR")
 sets <- lapply(countries, internet)
-fits <- lapply(sets, function(d) nls(share ~ A * exp(-exp(-(t - m) / s)), data = d,
-                                     start = list(A = 90, m = 3, s = 5)))
+fits <- lapply(sets, function(d) {
+  nls(share ~ A * exp(-exp(-(t - m) / s)),
+    data = d,
+    start = list(A = 90, m = 3, s = 5)
+  )
+})
 country_table <- data.frame(
   country = names(countries),
   ceiling = sapply(fits, function(f) coef(f)[["A"]]),
   fastest = 2000 + sapply(fits, function(f) coef(f)[["m"]]),
-  scale   = sapply(fits, function(f) coef(f)[["s"]]),
-  growth  = sapply(fits, function(f) slope(coef(f))),
-  sigma   = sapply(fits, sigma), row.names = NULL)
-country_table
+  scale = sapply(fits, function(f) coef(f)[["s"]]),
+  growth = sapply(fits, function(f) slope(coef(f))),
+  sigma = sapply(fits, sigma), row.names = NULL
+)
+knitr::kable(
+  country_table,
+  digits = c(0, 1, 1, 2, 2, 2),
+  col.names = c(
+    "Country", "Ceiling (%)", "Fastest growth (year)", "Scale (years)",
+    "Growth at the fastest (points a year)", "Residual SE (points)"
+  )
+)
 ```
 
 ```{r countries_chart}
-obs  <- do.call(rbind, Map(function(d, n) data.frame(d, country = n), sets, names(sets)))
+obs <- do.call(rbind, Map(function(d, n) data.frame(d, country = n), sets, names(sets)))
 pred <- do.call(
   rbind,
   Map(
@@ -444,7 +499,10 @@ ggplot(obs, aes(year, share, colour = country)) +
     values = c(Greece = "#2a78d6", Germany = "#eb6834", `South Korea` = "#1baf7a"),
     name = NULL
   ) +
-  labs(title = "The same curve, three countries", x = NULL, y = "% of the population") +
+  labs(
+    title = "The same curve, three countries",
+    x = "Year", y = "Internet users (% of population)"
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```

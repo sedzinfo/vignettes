@@ -97,16 +97,19 @@ We keep the `r num(nrow(people))` adults aged 20 to 79 who do not take medicine 
 ## 2. Look at the data
 
 ```{r look}
-long <- data.frame(years = rep(people$years, 2), mmHg = c(people$sys, people$dia),
-                   pressure = rep(c("systolic", "diastolic"), each = nrow(people)))
+long <- data.frame(
+  years = rep(people$years, 2), mmHg = c(people$sys, people$dia),
+  pressure = rep(c("systolic", "diastolic"), each = nrow(people))
+)
 long$pressure <- factor(long$pressure, levels = c("systolic", "diastolic"))
 
 ggplot(long, aes(years, mmHg, colour = pressure)) +
   geom_point(position = position_jitter(width = 0.3, seed = 1), alpha = 0.08, size = 0.7) +
   geom_smooth(method = "loess", formula = y ~ x, se = FALSE, linewidth = 1.1) +
   scale_colour_manual(values = c(systolic = "#eb6834", diastolic = "#2a78d6"), name = NULL) +
-  labs(title = "Two blood pressures against age", x = "age (years)", y = "mmHg") +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(title = "Two blood pressures against age", x = "Age (years)", y = "Blood pressure (mmHg)") +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 The two numbers do not age in the same way. The systolic pressure rises all life long. The diastolic rises until about 50 and then **falls**, because the arteries stiffen. One straight line will not do for both, so we give age a square: $age + age^2$ (see [polynomial regression](EXAMPLE_POLYNOMIAL_REGRESSION.Rmd)).
@@ -172,14 +175,17 @@ Four statistics reduce the two matrices to one number. With the eigenvalues $\la
 For a predictor with one coefficient per outcome there is only one eigenvalue, the four agree, and the *F* test is exact.
 
 ```{r pillai_by_hand}
-X0  <- X[, colnames(X) != "bmi"]                                     # the model without BMI
-E0  <- Y - X0 %*% solve(crossprod(X0), crossprod(X0, Y))
-H   <- crossprod(E0) - crossprod(E)
+X0 <- X[, colnames(X) != "bmi"] # the model without BMI
+E0 <- Y - X0 %*% solve(crossprod(X0), crossprod(X0, Y))
+H <- crossprod(E0) - crossprod(E)
 lam <- Re(eigen(solve(crossprod(E), H))$values)[1]
 pillai <- lam / (1 + lam)
-p_out  <- ncol(Y)
-F_bmi  <- (pillai / p_out) / ((1 - pillai) / (n - q - p_out + 1))
-c(eigenvalue = lam, pillai = pillai, F = F_bmi, df1 = p_out, df2 = n - q - p_out + 1)
+p_out <- ncol(Y)
+F_bmi <- (pillai / p_out) / ((1 - pillai) / (n - q - p_out + 1))
+data.frame(
+  eigenvalue = round(lam, 4), pillai = round(pillai, 4), F = round(F_bmi, 2),
+  df1 = p_out, df2 = n - q - p_out + 1, row.names = ""
+)
 ```
 
 ---
@@ -262,11 +268,12 @@ The slope of BMI is `r f2(abs(contrasts["bmi", "difference"]))` mmHg **smaller**
 
 ```{r naive_se}
 naive <- sqrt(s[["Response sys"]]["bmi", 2]^2 + s[["Response dia"]]["bmi", 2]^2)
-c(
+round(data.frame(
   correct = contrasts["bmi", "SE"],
   as_if_independent = naive,
-  ratio = naive / contrasts["bmi", "SE"]
-)
+  ratio = naive / contrasts["bmi", "SE"],
+  row.names = ""
+), 3)
 ```
 
 Treating the two regressions as independent gives a standard error `r f1(naive / contrasts["bmi", "SE"])` times too large.
@@ -287,13 +294,14 @@ round(coef(summary(pulse))["bmi", ], 4)
 A confidence interval for each slope makes a rectangle. But the two estimates are correlated, and the region that contains the true **pair** with 95% confidence is an ellipse. It is the set of pairs that a joint *F* test does not reject:
 
 ```{r ellipse}
-ellipse <- function(centre, V, radius) {          # points on an ellipse around a center
+ellipse <- function(center, V, radius) { # points on an ellipse around a center
   angle <- seq(0, 2 * pi, length.out = 200)
-  t(centre + radius * t(chol(V)) %*% rbind(cos(angle), sin(angle)))
+  t(center + radius * t(chol(V)) %*% rbind(cos(angle), sin(angle)))
 }
 V_bmi <- Sigma * XtX_inv["bmi", "bmi"] # 2 x 2 covariance matrix of the two slopes
 radius <- sqrt(2 * (n - q) / (n - q - 1) * qf(0.95, 2, n - q - 1))
-region <- as.data.frame(ellipse(B["bmi", ], V_bmi, radius)); names(region) <- c("sys", "dia")
+region <- as.data.frame(ellipse(B["bmi", ], V_bmi, radius))
+names(region) <- c("sys", "dia")
 ci <- t(sapply(c("sys", "dia"), function(o) {
   B["bmi", o] + c(-1, 1) * qt(0.975, n - q) * sqrt(V_bmi[o, o])
 }))
@@ -309,15 +317,19 @@ ggplot(region, aes(sys, dia)) +
     alpha = 0.6
   ) +
   geom_polygon(fill = "#2a78d6", alpha = 0.35) +
-  geom_abline(linetype = "dashed", colour = "#eb6834", linewidth = 0.8) +
+  geom_abline(linetype = "dashed", colour = "grey50", linewidth = 0.6) +
   annotate("point", x = B["bmi", "sys"], y = B["bmi", "dia"], size = 2.5) +
   annotate("point", x = 0, y = 0, shape = 4, size = 3, stroke = 1.2) +
   coord_cartesian(xlim = c(-0.1, 2.2), ylim = c(-0.1, 2.4)) +
   labs(
     title = "The two slopes of BMI",
-    subtitle = "Blue: joint 95% region. Grey: the two separate 95% intervals.\nDashed: equal slopes. Cross: no effect",
-    x = "systolic: mmHg per 5 kg/m²",
-    y = "diastolic: mmHg per 5 kg/m²"
+    subtitle = paste(
+      "Blue: joint 95% region. Gray: the two separate 95% intervals.",
+      "Dashed: equal slopes. Cross: no effect",
+      sep = "\n"
+    ),
+    x = "Systolic slope (mmHg per 5 kg/m²)",
+    y = "Diastolic slope (mmHg per 5 kg/m²)"
   ) +
   theme_bw()
 ```
@@ -331,11 +343,12 @@ For a man of 50 with a BMI of 32 the model predicts a pair. The uncertainty abou
 $$\hat y_0 = x_0^\top \hat B, \qquad \text{Cov} = \hat\Sigma\,\big(1 + x_0^\top (X^\top X)^{-1} x_0\big)$$
 
 ```{r prediction}
-x0    <- c(1, (50 - 45) / 10, ((50 - 45) / 10)^2, 1, (32 - 27) / 5)      # a man, 50 years, BMI 32
-y0    <- drop(x0 %*% B)
-V0    <- Sigma * (1 + drop(t(x0) %*% XtX_inv %*% x0))
-y0
-pred  <- as.data.frame(ellipse(y0, V0, radius)); names(pred) <- c("sys", "dia")
+x0 <- c(1, (50 - 45) / 10, ((50 - 45) / 10)^2, 1, (32 - 27) / 5) # a man, 50 years, BMI 32
+y0 <- drop(x0 %*% B)
+V0 <- Sigma * (1 + drop(t(x0) %*% XtX_inv %*% x0))
+round(y0, 2)
+pred <- as.data.frame(ellipse(y0, V0, radius))
+names(pred) <- c("sys", "dia")
 sides <- sapply(c("sys", "dia"), function(o) y0[[o]] + c(-1, 1) * qt(0.975, n - q) * sqrt(V0[o, o]))
 
 # how many people are inside their own ellipse, and inside their own rectangle?
@@ -346,11 +359,11 @@ inside <- c(
     abs(E[, 1]) <= 1.96 * sqrt(Sigma[1, 1]) & abs(E[, 2]) <= 1.96 * sqrt(Sigma[2, 2])
   )
 )
-inside
+round(inside, 3)
 # high above, low below
 odd <- c(y0[["sys"]] + 1.5 * sqrt(V0[1, 1]), y0[["dia"]] - 1.5 * sqrt(V0[2, 2]))
 d2_odd <- drop(t(odd - y0) %*% solve(V0) %*% (odd - y0))
-c(d2 = d2_odd, limit = radius^2)
+round(c(d2 = d2_odd, limit = radius^2), 2)
 ```
 
 ```{r prediction_chart}
@@ -372,15 +385,14 @@ ggplot(pred, aes(sys, dia)) +
     x = odd[1] + 1,
     y = odd[2] - 2.5,
     label = sprintf("%.0f / %.0f", odd[1], odd[2]),
-    colour = "#eb6834",
     hjust = 0,
     size = 3.5
   ) +
   labs(
     title = "95% prediction region for a man of 50 with a BMI of 32",
-    subtitle = "Grey: each number by itself. Blue: the pair",
-    x = "systolic (mmHg)",
-    y = "diastolic (mmHg)"
+    subtitle = "Gray: each number by itself. Blue: the pair",
+    x = "Systolic (mmHg)",
+    y = "Diastolic (mmHg)"
   ) +
   theme_bw()
 ```
@@ -438,10 +450,14 @@ The assumptions are those of linear regression for each outcome, plus one covari
 ```{r mahalanobis}
 qq <- data.frame(expected = qchisq(ppoints(n), df = 2), observed = sort(d2))
 ggplot(qq, aes(expected, observed)) +
-  geom_abline(colour = "grey60") +
+  geom_abline(colour = "grey50", linetype = "dashed", linewidth = 0.6) +
   geom_point(colour = "#2a78d6", alpha = 0.5) +
-  labs(title = "Residual pairs against the bivariate normal distribution",
-       x = "expected squared distance (χ², 2 df)", y = "observed squared distance") +
+  labs(
+    title = "Residual pairs against the bivariate normal distribution",
+    subtitle = "Dashed line: what bivariate normal errors would give",
+    x = "Expected squared distance (χ², 2 df)",
+    y = "Observed squared distance"
+  ) +
   theme_bw()
 
 spread <- sapply(c("sys", "dia"), function(o) {
@@ -459,7 +475,10 @@ boot <- t(replicate(2000, {
   b <- solve(crossprod(X[i, ]), crossprod(X[i, ], Y[i, ]))
   c(sys = b["bmi", "sys"], dia = b["bmi", "dia"], difference = b["bmi", "sys"] - b["bmi", "dia"])
 }))
-rbind(model_SE = c(sqrt(diag(V_bmi)), contrasts["bmi", "SE"]), bootstrap_SE = apply(boot, 2, sd))
+round(rbind(
+  model_SE = c(sqrt(diag(V_bmi)), difference = contrasts["bmi", "SE"]),
+  bootstrap_SE = apply(boot, 2, sd)
+), 3)
 boot_ci <- apply(boot, 2, quantile, c(0.025, 0.975))
 round(boot_ci, 2)
 ```

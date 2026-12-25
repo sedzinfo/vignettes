@@ -85,9 +85,11 @@ $$p_{\text{home}} = \frac{1/o_{\text{home}}}{1/o_{\text{home}} + 1/o_{\text{draw
 
 ```{r implied}
 total <- 1 / matches$odds_home + 1 / matches$odds_draw + 1 / matches$odds_away
-matches$p <- (1 / matches$odds_home) / total          # the implied probability of a home win
-matches$y <- as.integer(matches$result == "H")        # what happened
-c(mean_margin = mean(total) - 1, mean_p = mean(matches$p), share_home_wins = mean(matches$y))
+matches$p <- (1 / matches$odds_home) / total # the implied probability of a home win
+matches$y <- as.integer(matches$result == "H") # what happened
+round(c(
+  mean_margin = mean(total) - 1, mean_p = mean(matches$p), share_home_wins = mean(matches$y)
+), 3)
 ```
 
 The margin is `r pct(mean(total) - 1)` on average. The mean implied probability of a home win is `r pct(mean(matches$p))`, and the home team did win `r pct(mean(matches$y))` of the matches. So the probabilities are nearly right **on average**. That says nothing about 20% or 80%.
@@ -98,7 +100,7 @@ The margin is `r pct(mean(total) - 1)` on average. The mean implied probability 
 
 The usual way to check is to make bins: all the matches with 0 to 10%, with 10 to 20% and so on, and compare the mean probability with the share of home wins in each bin.
 
-```{r look}
+```{r look, fig.height = 4.7}
 binned <- function(width) {
   bin <- cut(matches$p, seq(0, 1, by = width))
   d <- data.frame(
@@ -114,12 +116,17 @@ ggplot(bins, aes(p, y)) +
   geom_abline(linetype = "dashed", colour = "grey50") +
   geom_line(colour = "#2a78d6", linewidth = 0.5) +
   geom_point(aes(size = n), colour = "#2a78d6", alpha = 0.7) +
-  facet_wrap(~ width) +
-  scale_size_area(max_size = 4, name = "matches") +
+  facet_wrap(~width) +
+  scale_size_area(max_size = 4, name = "Matches", labels = scales::label_comma()) +
+  scale_x_continuous(labels = scales::label_percent()) +
+  scale_y_continuous(labels = scales::label_percent()) +
   coord_fixed(xlim = c(0, 1), ylim = c(0, 1)) +
-  labs(title = "Implied probability against what happened",
-       x = "bookmaker's probability of a home win", y = "share of home wins") +
-  theme_bw()
+  labs(
+    title = "Implied probability against what happened",
+    x = "Bookmaker's probability of a home win", y = "Share of home wins"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 With few bins we may hide a bend, and with many bins the picture wobbles, and even **goes down** in places, which cannot be true. The number of bins is an arbitrary choice, and different choices can lead to different conclusions (Dimitriadis et al., 2021). Isotonic regression lets the data choose the bins.
@@ -180,9 +187,10 @@ $$\hat\mu_i = \max_{s \le i}\; \min_{t \ge i}\; \text{mean}(y_s, \dots, y_t)$$
 In words: the largest, over all starting points to the left, of the smallest mean that a block ending to the right can have.
 
 ```{r max_min}
-max_min <- sapply(seq_along(toy), function(i)
-  max(sapply(1:i, function(s) min(sapply(i:length(toy), function(t) mean(toy[s:t]))))))
-rbind(pava = fit_toy, max_min = max_min)
+max_min <- sapply(seq_along(toy), function(i) {
+  max(sapply(1:i, function(s) min(sapply(i:length(toy), function(t) mean(toy[s:t])))))
+})
+round(rbind(pava = fit_toy, max_min = max_min), 2)
 ```
 
 ### Step 4: yes or no outcomes
@@ -216,7 +224,7 @@ n_blocks
 The `r num(length(y))` matches became `r n_blocks` blocks. The same from our own function, and from `isotone::gpava()`, both on the table of tied probabilities with weights:
 
 ```{r same_fit}
-different <- unique(p)                                      # p is sorted already
+different <- unique(p) # p is sorted already
 which_one <- match(p, different)
 ties <- data.frame(
   p = different,
@@ -225,18 +233,21 @@ ties <- data.frame(
 )
 by_hand <- pava(ties$y, ties$n)
 package <- gpava(z = ties$p, y = ties$y, weights = ties$n)$x
-c(different_probabilities = nrow(ties),
+nrow(ties) # the number of different probabilities
+c(
   largest_difference_by_hand = max(abs(by_hand[which_one] - fitted_iso)),
-  largest_difference_package = max(abs(package[which_one] - fitted_iso)))
+  largest_difference_package = max(abs(package[which_one] - fitted_iso))
+)
 ```
 
 ```{r blocks}
 blocks <- data.frame(value = round(fitted_iso, 12), p = p)
-blocks <- do.call(rbind, lapply(split(blocks, blocks$value), function(b)
-  data.frame(from = min(b$p), to = max(b$p), matches = nrow(b), home_wins = b$value[1])))
+blocks <- do.call(rbind, lapply(split(blocks, blocks$value), function(b) {
+  data.frame(from = min(b$p), to = max(b$p), matches = nrow(b), home_wins = b$value[1])
+}))
 rownames(blocks) <- NULL
 big <- blocks[order(-blocks$matches), ][1:5, ]
-round(big, 3)
+print(round(big, 3), row.names = FALSE)
 ```
 
 Each row is a block: from which probability to which, how many matches, and the share of home wins in it, which is the fitted value for all of them. The five largest are shown. Blocks are wide where the data could not show a rise, and narrow where the rise was clear.
@@ -252,17 +263,19 @@ ggplot(step, aes(p, fit)) +
     inherit.aes = FALSE,
     alpha = 0.1
   ) +
+  scale_x_continuous(labels = scales::label_percent()) +
+  scale_y_continuous(labels = scales::label_percent()) +
   coord_fixed(xlim = c(0, 1), ylim = c(0, 1)) +
   labs(
     title = "Isotonic regression of the result on the implied probability",
-    subtitle = "Dashed: perfect calibration. The ticks show where the matches are (one in ten)",
-    x = "bookmaker's probability of a home win",
-    y = "fitted probability of a home win"
+    subtitle = "Dashed: perfect calibration.\nThe ticks show where the matches are (one in ten)",
+    x = "Bookmaker's probability of a home win",
+    y = "Fitted probability of a home win"
   ) +
   theme_bw()
 
 at <- function(q) approx(p, fitted_iso, xout = q, method = "constant", rule = 2, ties = "ordered")$y
-at(c(0.15, 0.35, 0.65, 0.85))
+round(at(c(0.15, 0.35, 0.65, 0.85)), 3)
 ```
 
 The curve is close to the diagonal, so the bookmaker is good. But it is not on it. Where the bookmaker says 15%, the home team won `r pct(at(0.15))`; at 35%, `r pct(at(0.35))`; at 65%, `r pct(at(0.65))`; at 85%, `r pct(at(0.85))`. The steps wobble (at 60% it won `r pct(at(0.6))`), but on the whole the curve is **steeper** than the diagonal: home teams with low chances win less often than their odds say, and those with high chances more often. This is the well-known **favorite–longshot bias** of betting markets (Snowberg & Wolfers, 2010). Part of it may come from our way of removing the margin: we shrank the three probabilities in the same proportion, and bookmakers may put more of the margin on the outsiders.
@@ -281,24 +294,32 @@ curve_at <- function(yy) {
   approx(p, isoreg(p, yy)$yf, xout = grid, method = "constant", rule = 2, ties = "ordered")$y
 }
 under_null <- replicate(reps, curve_at(rbinom(length(p), 1, p))) # if the bookmaker were right
-band <- data.frame(p = grid, lower = apply(under_null, 1, quantile, 0.05),
-                   upper = apply(under_null, 1, quantile, 0.95), fit = curve_at(y))
+band <- data.frame(
+  p = grid, lower = apply(under_null, 1, quantile, 0.05),
+  upper = apply(under_null, 1, quantile, 0.95), fit = curve_at(y)
+)
 outside <- mean(band$fit < band$lower | band$fit > band$upper)
-below   <- grid[band$fit < band$lower]          # the probabilities where the fit is under the band
-above   <- grid[band$fit > band$upper]          # and over it
-c(share_outside = outside, points_below = length(below), of_them_under_50 = sum(below < 0.5),
-  points_above = length(above), of_them_over_50 = sum(above > 0.5))
+below <- grid[band$fit < band$lower] # the probabilities where the fit is under the band
+above <- grid[band$fit > band$upper] # and over it
+round(outside, 3) # the share of the grid outside the band
+c(
+  points_below = length(below), of_them_under_50 = sum(below < 0.5),
+  points_above = length(above), of_them_over_50 = sum(above > 0.5)
+)
 ```
 
-```{r consistency_chart, fig.height = 6}
+```{r consistency_chart, fig.height = 5}
 ggplot(band, aes(p)) +
   geom_ribbon(aes(ymin = lower - p, ymax = upper - p), fill = "grey75", alpha = 0.6) +
   geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
   geom_step(aes(y = fit - p), colour = "#2a78d6", linewidth = 0.9) +
-  scale_y_continuous(labels = function(v) paste0(100 * v, " points")) +
-  labs(title = "Fitted minus implied probability",
-       subtitle = "Grey: where 90% of the fits would be if every probability were right",
-       x = "bookmaker's probability of a home win", y = NULL) +
+  scale_x_continuous(labels = scales::label_percent()) +
+  scale_y_continuous(labels = function(v) 100 * v) +
+  labs(
+    title = "Fitted minus implied probability",
+    subtitle = "Gray: where 90% of the fits would be if every probability were right",
+    x = "Bookmaker's probability of a home win", y = "Difference (percentage points)"
+  ) +
   theme_bw()
 ```
 
@@ -334,9 +355,12 @@ all_matches <- decompose(p, y)
 round(all_matches, 4)
 
 set.seed(8)
-null_mcb <- replicate(500, { yy <- rbinom(length(p), 1, p); decompose(p, yy)[["miscalibration"]] })
+null_mcb <- replicate(500, {
+  yy <- rbinom(length(p), 1, p)
+  decompose(p, yy)[["miscalibration"]]
+})
 p_mcb <- mean(c(null_mcb, all_matches[["miscalibration"]]) >= all_matches[["miscalibration"]])
-c(observed = all_matches[["miscalibration"]], mean_if_right = mean(null_mcb), p = p_mcb)
+round(c(observed = all_matches[["miscalibration"]], mean_if_right = mean(null_mcb), p = p_mcb), 5)
 ```
 
 The miscalibration is `r f4(all_matches[["miscalibration"]])`. It is **never zero**, because the isotonic curve always fits a little better than the probabilities. If the bookmaker were right, it would be `r f4(mean(null_mcb))` on average by chance alone. Only `r sum(null_mcb >= all_matches[["miscalibration"]])` of the 500 simulated values reached the observed one, *p* `r pval(p_mcb)`. Compared with the discrimination of `r f4(all_matches[["discrimination"]])` it is tiny: what limits the bookmaker is how unpredictable football is, not the calibration.
@@ -368,11 +392,13 @@ ggplot(curves, aes(p, fit)) +
   geom_step(aes(colour = country == "Greece"), linewidth = 0.8) +
   facet_wrap(~country) +
   scale_colour_manual(values = c(`TRUE` = "#eb6834", `FALSE` = "#2a78d6"), guide = "none") +
+  scale_x_continuous(breaks = c(0.25, 0.5, 0.75), labels = scales::label_percent()) +
+  scale_y_continuous(labels = scales::label_percent()) +
   coord_fixed(xlim = c(0, 1), ylim = c(0, 1)) +
   labs(
     title = "The same fit in each country",
-    x = "bookmaker's probability of a home win",
-    y = "fitted probability"
+    x = "Bookmaker's probability of a home win",
+    y = "Fitted probability of a home win"
   ) +
   theme_bw()
 
@@ -401,7 +427,7 @@ The fitted curve is also a **recalibration**: feed it a bookmaker's probability 
 
 ```{r recalibration}
 train <- subset(matches, season %in% seasons[1:8])
-test  <- subset(matches, season %in% seasons[9:10])
+test <- subset(matches, season %in% seasons[9:10])
 
 isotonic_fit <- function(d) {
   # returns a function: probability in, recalibrated probability out
@@ -417,10 +443,14 @@ logistic_fit <- function(d) {
   function(q) unname(predict(m, data.frame(p = q), type = "response"))
 }
 brier <- function(q, y) mean((q - y)^2)
-judge <- function(tr, te) c(matches = nrow(te),
-                            bookmaker = brier(te$p, te$y),
-                            isotonic  = brier(isotonic_fit(tr)(te$p), te$y),
-                            logistic  = brier(logistic_fit(tr)(te$p), te$y))
+judge <- function(tr, te) {
+  c(
+    matches = nrow(te),
+    bookmaker = brier(te$p, te$y),
+    isotonic = brier(isotonic_fit(tr)(te$p), te$y),
+    logistic = brier(logistic_fit(tr)(te$p), te$y)
+  )
+}
 repair <- rbind(
   `all six countries` = judge(train, test),
   `Greece only` = judge(subset(train, country == "Greece"), subset(test, country == "Greece"))
@@ -450,7 +480,7 @@ gains <- rbind(
 round(gains, 5)
 
 logit_coefs <- coef(glm(y ~ logit(p), family = binomial, data = train))
-logit_coefs
+round(logit_coefs, 3)
 ```
 
 **Logistic recalibration** (also known as Platt scaling) assumes a shape: a straight line between the logit of the bookmaker's probability and the logit of the true one, with two parameters. Its slope is `r f2(logit_coefs[[2]])`, above 1: the probabilities should be spread further apart.

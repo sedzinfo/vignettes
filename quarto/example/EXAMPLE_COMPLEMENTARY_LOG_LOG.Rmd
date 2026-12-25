@@ -30,7 +30,6 @@ born_colours <- c(`born in the US` = "#2a78d6", `born elsewhere` = "#eb6834")
 # number formats for the text
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
@@ -77,10 +76,13 @@ tox <- with(
   )
 )
 nrow(tox)
-c(
-  positive = mean(tox$positive),
-  born_in_US = mean(tox$positive[tox$elsewhere == 0]),
-  born_elsewhere = mean(tox$positive[tox$elsewhere == 1])
+round(
+  c(
+    positive = mean(tox$positive),
+    born_in_US = mean(tox$positive[tox$elsewhere == 0]),
+    born_elsewhere = mean(tox$positive[tox$elsewhere == 1])
+  ),
+  3
 )
 ```
 
@@ -93,20 +95,26 @@ We keep `r num(nrow(tox))` people aged 6 to 79 whose country of birth is known. 
 ```{r look}
 tox$band <- cut(tox$age, c(5, 11, 19, 29, 39, 49, 59, 69, 79))
 bands <- aggregate(cbind(positive, age) ~ band + elsewhere, data = tox, FUN = mean)
-bands$n    <- aggregate(positive ~ band + elsewhere, data = tox, FUN = length)$positive
+bands$n <- aggregate(positive ~ band + elsewhere, data = tox, FUN = length)$positive
 bands$born <- factor(
   ifelse(bands$elsewhere == 1, "born elsewhere", "born in the US"),
   levels = names(born_colours)
 )
-bands$se   <- sqrt(bands$positive * (1 - bands$positive) / bands$n)
+bands$se <- sqrt(bands$positive * (1 - bands$positive) / bands$n)
 
 ggplot(bands, aes(age, positive, colour = born)) +
   geom_pointrange(aes(ymin = positive - 1.96 * se, ymax = positive + 1.96 * se)) +
   geom_line(linewidth = 0.6, alpha = 0.6) +
   scale_colour_manual(values = born_colours, name = NULL) +
-  scale_y_continuous(labels = function(v) paste0(100 * v, "%"), limits = c(0, NA)) +
-  labs(title = "Share of people with antibodies, by age", x = "age (years)", y = NULL) +
-  theme_bw() + theme(legend.position = "bottom")
+  scale_y_continuous(labels = scales::label_percent(), limits = c(0, NA)) +
+  labs(
+    title = "Share of people with antibodies, by age",
+    subtitle = "Age bands, with 95% confidence intervals",
+    x = "Age (years)",
+    y = "People with antibodies"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 The share rises with age in both groups. Those born elsewhere are ahead already in childhood: `r pct(bands$positive[bands$elsewhere == 1][1])` at ages 6 to 11, against `r pct(bands$positive[bands$elsewhere == 0][1])`.
@@ -161,7 +169,7 @@ ggplot(shapes, aes(eta, p, colour = link)) +
     values = c(`complementary log-log` = "#2a78d6", logit = "#eb6834", probit = "#1baf7a"),
     name = NULL
   ) +
-  labs(title = "Three links", x = "linear predictor", y = "probability") +
+  labs(title = "Three links", x = "Linear predictor", y = "Probability") +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -186,9 +194,10 @@ rbind(by_hand = hand$par, glm = coef(fit))
 
 ```{r fit}
 summary(fit)
-rate   <- exp(coef(fit)[["(Intercept)"]]); ratio <- exp(coef(fit)[["elsewhere"]])
+rate <- exp(coef(fit)[["(Intercept)"]])
+ratio <- exp(coef(fit)[["elsewhere"]])
 ci_fit <- exp(confint.default(fit))
-1000 * c(rate_US = rate, rate_elsewhere = rate * ratio)
+round(1000 * c(rate_US = rate, rate_elsewhere = rate * ratio), 2)
 ```
 
 - **`(Intercept)`**: $e^{`r f2(coef(fit)[[1]])`}$ = `r formatC(rate, format = "f", digits = 5)`: people born in the US catch the parasite at a rate of **`r f1(1000 * rate)` per 1,000 people per year**, 95% CI [`r f1(1000 * ci_fit[1, 1])`, `r f1(1000 * ci_fit[1, 2])`].
@@ -217,16 +226,21 @@ Men have a `r f2(tab["male", 1])` times higher rate than women, and each step of
 The constant rate is an assumption. Let the coefficient of $\log(\text{age})$ be free instead of 1. If the cumulative rate grows like $a^k$, the rate at age $a$ is proportional to $a^{k-1}$: rising with age if $k > 1$, falling if $k < 1$. And let it differ between the groups:
 
 ```{r free_slope}
-fit_slope  <- glm(positive ~ log(age) + elsewhere, family = binomial("cloglog"), data = tox)
+fit_slope <- glm(positive ~ log(age) + elsewhere, family = binomial("cloglog"), data = tox)
 fit_groups <- glm(positive ~ log(age) * elsewhere, family = binomial("cloglog"), data = tox)
 tests <- anova(fit, fit_slope, fit_groups, test = "Chisq")
 tests
-k_us   <- coef(fit_groups)[["log(age)"]]
+k_us <- coef(fit_groups)[["log(age)"]]
 k_else <- k_us + coef(fit_groups)[["log(age):elsewhere"]]
-se_us   <- sqrt(vcov(fit_groups)[2, 2])
+se_us <- sqrt(vcov(fit_groups)[2, 2])
 se_else <- sqrt(sum(vcov(fit_groups)[c(2, 4), c(2, 4)]))
-rbind(born_in_US = c(k = k_us, low = k_us - 1.96 * se_us, high = k_us + 1.96 * se_us),
-      born_elsewhere = c(k_else, k_else - 1.96 * se_else, k_else + 1.96 * se_else))
+round(
+  rbind(
+    born_in_US = c(k = k_us, low = k_us - 1.96 * se_us, high = k_us + 1.96 * se_us),
+    born_elsewhere = c(k_else, k_else - 1.96 * se_else, k_else + 1.96 * se_else)
+  ),
+  3
+)
 ```
 
 For those born in the US, the exponent is `r f2(k_us)`, clearly above 1: the share rises **more steeply** with age than a constant rate allows. For those born elsewhere it is `r f2(k_else)`, below 1: they catch it early.
@@ -238,7 +252,7 @@ grid$born <- factor(
   levels = names(born_colours)
 )
 grid$constant <- predict(fit, grid, type = "response")
-grid$free     <- predict(fit_groups, grid, type = "response")
+grid$free <- predict(fit_groups, grid, type = "response")
 long <- rbind(
   data.frame(grid[, 1:3], p = grid$constant, model = "constant rate"),
   data.frame(grid[, 1:3], p = grid$free, model = "rate changes with age")
@@ -255,8 +269,13 @@ ggplot(long, aes(age, p, colour = born)) +
   scale_colour_manual(values = born_colours, name = NULL) +
   scale_linetype_manual(values = c("dashed", "solid"), name = NULL) +
   guides(colour = guide_legend(order = 1), linetype = guide_legend(order = 2)) +
-  scale_y_continuous(labels = function(v) paste0(100 * v, "%"), limits = c(0, NA)) +
-  labs(title = "Constant and changing rates", x = "age (years)", y = "share with antibodies") +
+  scale_y_continuous(labels = scales::label_percent(), limits = c(0, NA)) +
+  labs(
+    title = "Constant and changing rates",
+    subtitle = "Lines: the two models. Points: age bands, with 95% confidence intervals",
+    x = "Age (years)",
+    y = "People with antibodies"
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -280,10 +299,13 @@ AIC(fit_groups, logit, probit)
 simple_c <- glm(positive ~ offset(log(age)) + elsewhere, family = binomial("cloglog"), data = tox)
 simple_l <- glm(positive ~ log(age) + elsewhere, family = binomial("logit"), data = tox)
 p40 <- predict(simple_c, data.frame(age = 40, elsewhere = 0:1), type = "response")
-c(
-  rate_ratio = exp(coef(simple_c)[["elsewhere"]]),
-  odds_ratio = exp(coef(simple_l)[["elsewhere"]]),
-  risk_ratio_at_40 = p40[[2]] / p40[[1]]
+round(
+  c(
+    rate_ratio = exp(coef(simple_c)[["elsewhere"]]),
+    odds_ratio = exp(coef(simple_l)[["elsewhere"]]),
+    risk_ratio_at_40 = p40[[2]] / p40[[1]]
+  ),
+  3
 )
 
 # and how the risk ratio changes with the age, when the rate ratio does not

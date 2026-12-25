@@ -60,25 +60,26 @@ c(months = nrow(road), months_with_the_law = sum(road$law))
 
 ## 2. Look at the data
 
-```{r look, fig.height = 5.5}
+```{r look, fig.height = 6}
 long <- rbind(
-  data.frame(date = road$date, n = road$drivers, who = "drivers"),
-  data.frame(date = road$date, n = road$rear, who = "rear-seat passengers (no law)")
+  data.frame(date = road$date, n = road$drivers, who = "Drivers"),
+  data.frame(date = road$date, n = road$rear, who = "Rear-seat passengers (no law)")
 )
 ggplot(long, aes(date, n)) +
   geom_line(colour = "grey40", linewidth = 0.5) +
   geom_vline(xintercept = 1983 + 1 / 12, colour = "#eb6834", linetype = "dashed", linewidth = 0.8) +
   facet_wrap(~who, ncol = 1, scales = "free_y") +
+  scale_y_continuous(labels = scales::label_comma()) +
   labs(
-    title = "Killed or seriously injured, per month",
+    title = "Killed or seriously injured in Great Britain, 1969–1984",
     subtitle = "Dashed line: the seat belt law",
-    x = NULL,
-    y = NULL
+    x = "Year",
+    y = "Casualties per month"
   ) +
   theme_bw()
 before <- mean(road$drivers[road$date >= 1982 & road$date < 1983])
 after <- mean(road$drivers[road$date >= 1983 + 1 / 12 & road$date < 1984 + 1 / 12])
-c(mean_1982 = before, mean_of_the_first_year = after, change = after / before - 1)
+round(c(mean_1982 = before, mean_of_the_first_year = after, change = after / before - 1), 3)
 ```
 
 The drivers' series has a strong yearly wave, a fall after the oil crisis of 1973–74, slow drifts, and a drop at the dashed line. In the year after the law there were `r pct(1 - after / before)` fewer casualties than in 1982. The series of the rear passengers shows no such drop. But how much of the drop is the law, and how much would have happened anyway?
@@ -89,11 +90,12 @@ The drivers' series has a strong yearly wave, a fall after the oil crisis of 197
 
 ```{r ols}
 month <- factor(cycle(y))
-ols <- lm(y ~ X[, "law"] + X[, "petrol"] + X[, "km"] + month)
+ols <- lm(y ~ law + petrol + km + month, data = as.data.frame(X))
 round(coef(summary(ols))[2:4, ], 3)
 r_acf <- acf(resid(ols), plot = FALSE, lag.max = 24)$acf[-1]
 round(r_acf[1:12], 2)
-lb_ols <- Box.test(resid(ols), lag = 24, type = "Ljung-Box"); lb_ols$p.value
+lb_ols <- Box.test(resid(ols), lag = 24, type = "Ljung-Box")
+lb_ols
 ```
 
 With a dummy for each month of the year, OLS finds an effect of the law of `r f2(coef(ols)[[2]])` on the log scale. But the residuals correlate with those of the next month at `r f2(r_acf[1])`, and with those of two months later at `r f2(r_acf[2])`. The **Ljung–Box** test of the first 24 autocorrelations has *p* `r pval(lb_ols$p.value)`. The standard errors are too small, and they cannot be repaired by a formula that does not know how the series moves.
@@ -193,27 +195,33 @@ ci <- exp(b[["law"]] + c(-1.96, 1.96) * se[["law"]]) - 1
 
 If the model is right, the residuals are **white noise**: no pattern left.
 
-```{r checks, fig.height = 5.5}
+```{r checks, fig.height = 6}
 res <- data.frame(date = road$date, r = as.numeric(resid(fit)))[-(1:13), ]
 a <- acf(res$r, plot = FALSE, lag.max = 24)
 pa <- ggplot(res, aes(date, r)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
-  geom_line(colour = "#2a78d6", linewidth = 0.4) +
-  labs(title = "Residuals", x = NULL, y = NULL) +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.3) +
+  geom_line(colour = "#2a78d6", linewidth = 0.5) +
+  labs(title = "Residuals", x = "Year", y = "Residual (log casualties)") +
   theme_bw()
 pb <- ggplot(data.frame(lag = a$lag[-1], r = a$acf[-1]), aes(lag, r)) +
   geom_hline(
     yintercept = c(-1, 1) * 1.96 / sqrt(nrow(res)),
     linetype = "dashed",
-    colour = "#eb6834"
+    colour = "grey50"
   ) +
   geom_segment(aes(xend = lag, yend = 0), linewidth = 0.9, colour = "#2a78d6") +
-  geom_hline(yintercept = 0) +
-  labs(title = "Their autocorrelations", x = "lag (months)", y = NULL) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  scale_x_continuous(breaks = seq(0, 24, by = 6)) +
+  labs(title = "Autocorrelations of the residuals", x = "Lag (months)", y = "Autocorrelation") +
   theme_bw()
 patchwork::wrap_plots(pa, pb, ncol = 1)
 lb <- Box.test(resid(fit), lag = 24, fitdf = length(coef(fit)) - 3, type = "Ljung-Box")
-c(Ljung_Box = lb$statistic, p = lb$p.value, Shapiro_p = shapiro.test(res$r)$p.value)
+white_noise <- c(
+  Ljung_Box = unname(lb$statistic),
+  p = lb$p.value,
+  Shapiro_p = shapiro.test(res$r)$p.value
+)
+round(white_noise, 3)
 ```
 
 The Ljung–Box test has *p* `r pval(lb$p.value)`, so the residuals are not perfectly white: two or three autocorrelations at long lags (18 and 22 months) lie just outside the dashed limits, where one in twenty does by chance. Compared with the OLS residuals, nearly all of the memory is in the model. The other orders of the table do no better, and the effect of the law is nearly the same in all of them.
@@ -225,13 +233,13 @@ The Ljung–Box test has *p* `r pval(lb$p.value)`, so the residuals are not perf
 Fit the model to the months **before** the law only, and let it forecast the two years after, with the petrol prices and distances that really occurred:
 
 ```{r counterfactual}
-last   <- c(1983, 1)
-y_pre  <- window(y, end = last)
+last <- c(1983, 1)
+y_pre <- window(y, end = last)
 X_pre <- window(X[, c("petrol", "km")], end = last)
 X_post <- window(X[, c("petrol", "km")], start = c(1983, 2))
-pre    <- Arima(y_pre, order = arimaorder(fit)[1:3], seasonal = arimaorder(fit)[4:6], xreg = X_pre)
-fc     <- forecast(pre, xreg = X_post, level = 95)
-post   <- subset(road, law == 1)
+pre <- Arima(y_pre, order = arimaorder(fit)[1:3], seasonal = arimaorder(fit)[4:6], xreg = X_pre)
+fc <- forecast(pre, xreg = X_post, level = 95)
+post <- subset(road, law == 1)
 cf <- data.frame(
   date = post$date,
   observed = post$drivers,
@@ -239,15 +247,15 @@ cf <- data.frame(
   low = exp(as.numeric(fc$lower)),
   high = exp(as.numeric(fc$upper))
 )
-saved  <- sum(cf$expected - cf$observed)
-c(
+saved <- sum(cf$expected - cf$observed)
+data.frame(
   observed = sum(cf$observed),
-  expected = sum(cf$expected),
-  difference = saved,
-  share = saved / sum(cf$expected)
+  expected = round(sum(cf$expected)),
+  difference = round(saved),
+  share = round(saved / sum(cf$expected), 3)
 )
 below <- mean(cf$observed < cf$low)
-below
+round(below, 3)
 ```
 
 ```{r counterfactual_chart}
@@ -262,13 +270,18 @@ ggplot(subset(road, date >= 1978), aes(date, drivers)) +
   geom_line(colour = "grey40") +
   geom_line(data = cf, aes(date, expected), colour = "#2a78d6", linewidth = 0.9) +
   geom_vline(xintercept = 1983 + 1 / 12, linetype = "dashed", colour = "#eb6834") +
+  scale_y_continuous(labels = scales::label_comma()) +
   labs(
-    title = "Observed (grey), and forecast from the years before the law (blue, 95% band)",
-    x = NULL,
-    y = "drivers killed or seriously injured"
+    title = "Observed casualties, and the forecast without the law",
+    subtitle = paste(
+      "Gray: observed. Blue: forecast from the years before the law,",
+      "with its 95% band. Dashed line: the law",
+      sep = "\n"
+    ),
+    x = "Year",
+    y = "Drivers killed or seriously injured"
   ) +
-  theme_bw() +
-  theme(plot.title = element_text(size = 11))
+  theme_bw()
 ```
 
 In the `r nrow(cf)` months the forecast expected `r f0(sum(cf$expected))` casualties, and `r f0(sum(cf$observed))` happened: `r f0(saved)` fewer, or `r pct(saved / sum(cf$expected))`. In `r pct(below)` of the months the number was below the 95% band.
@@ -324,15 +337,15 @@ placebo <- sapply(dates, function(d) {
 pl <- data.frame(
   date = c(dates, 1983.08),
   b = c(placebo, b[["law"]]),
-  kind = c(rep("invented dates", length(dates)), "the real law")
+  kind = c(rep("Invented dates", length(dates)), "The real law")
 )
 ggplot(pl, aes(date, 100 * (exp(b) - 1), fill = kind)) +
   geom_col(width = 0.35) +
   scale_fill_manual(values = c("grey65", "#eb6834"), name = NULL) +
   labs(
     title = "The 'effect' of invented laws, and of the real one",
-    x = NULL,
-    y = "change of casualties (%)"
+    x = "Date of the law (real or invented)",
+    y = "Change in casualties (%)"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")

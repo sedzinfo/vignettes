@@ -73,8 +73,8 @@ A row is a quarter. The predictors are the rates of that quarter; the outcome is
 
 ## 2. Look at the data
 
-```{r look, fig.height = 6.5}
-time  <- as.numeric(substr(quarters, 1, 4)) + (as.numeric(substr(quarters, 6, 6)) - 1) / 4
+```{r look, fig.height = 7}
+time <- as.numeric(substr(quarters, 1, 4)) + (as.numeric(substr(quarters, 6, 6)) - 1) / 4
 long <- data.frame(
   time = rep(time, 8),
   rate = as.vector(X),
@@ -83,20 +83,23 @@ long <- data.frame(
 pa <- ggplot(long, aes(time, rate, colour = maturity)) +
   geom_line(linewidth = 0.5) +
   scale_colour_viridis_d(option = "D", end = 0.9, name = NULL) +
-  labs(title = "Eight interest rates", x = NULL, y = "% per year") + theme_bw()
+  guides(colour = guide_legend(nrow = 2, byrow = TRUE)) +
+  labs(title = "Eight interest rates", x = NULL, y = "Interest rate (% per year)") +
+  theme_bw() +
+  theme(legend.position = "bottom")
 pb <- ggplot(data.frame(time, y), aes(time, y)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
-  geom_line(colour = "#eb6834", linewidth = 0.7) +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
+  geom_line(colour = "#2a78d6", linewidth = 0.7) +
   labs(
     title = "Growth of the economy in the following year",
-    x = "quarter in which the rates were observed",
-    y = "%"
+    x = "Quarter in which the rates were observed",
+    y = "Growth of real GDP (%)"
   ) +
   theme_bw()
 patchwork::wrap_plots(pa, pb, ncol = 1)
 
 R <- cor(X)
-range(R[lower.tri(R)])
+round(range(R[lower.tri(R)]), 3)
 ```
 
 The eight lines move as one. The correlations are between `r f2(min(R[lower.tri(R)]))` and `r f3(max(R[lower.tri(R)]))`. What distinguishes the quarters, apart from the level, is how far the lines are **spread**.
@@ -110,9 +113,9 @@ ols <- lm(y ~ X)
 ols_table <- coef(summary(ols))[-1, ]
 rownames(ols_table) <- colnames(X)
 round(ols_table, 2)
-vif <- diag(solve(R))                      # variance inflation factors
+vif <- diag(solve(R)) # variance inflation factors
 round(vif)
-c(R2 = summary(ols)$r.squared)
+round(c(R2 = summary(ols)$r.squared), 3)
 ```
 
 Read the column of estimates. The 2-year rate: `r f1(ols_table["2 years", 1])`. The 5-year rate: `r f1(ols_table["5 years", 1])`. So the economy should grow by `r f1(ols_table["2 years", 1])` points more when the 2-year rate is one point higher and everything else stays the same. But everything else **never** stays the same. When the 2-year rate rises, the 1-year and the 3-year rates rise with it.
@@ -121,13 +124,12 @@ The **variance inflation factor** says how many times the variance of a coeffici
 
 ```{r unstable}
 half <- time < 1998
-round(
-  cbind(
-    first_half = coef(lm(y ~ X, subset = half))[-1],
-    second_half = coef(lm(y ~ X, subset = !half))[-1]
-  ),
-  1
+unstable <- cbind(
+  first_half = coef(lm(y ~ X, subset = half))[-1],
+  second_half = coef(lm(y ~ X, subset = !half))[-1]
 )
+rownames(unstable) <- colnames(X)
+round(unstable, 1)
 ```
 
 ---
@@ -158,6 +160,12 @@ The sign of a component is arbitrary (if $v$ is a solution, so is $-v$), and we 
 
 ```{r loadings}
 years <- c(0.25, 0.5, 1, 2, 3, 5, 7, 10)
+# ticks at the maturities; the one of 6 months lies between 0.25 and 1
+maturity_axis <- scale_x_continuous(
+  breaks = c(0.25, 1, 2, 3, 5, 7, 10),
+  labels = as.character,
+  minor_breaks = NULL
+)
 load_long <- data.frame(
   years = rep(years, 3),
   loading = as.vector(V[, 1:3]),
@@ -167,11 +175,18 @@ load_long <- data.frame(
   )
 )
 ggplot(load_long, aes(years, loading, colour = component)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
-  geom_line(linewidth = 1) + geom_point(size = 2.2) +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.2) +
   scale_colour_manual(values = c("#2a78d6", "#eb6834", "#1baf7a"), name = NULL) +
-  labs(title = "The weights of the first three components", x = "maturity (years)", y = "loading") +
-  theme_bw() + theme(legend.position = "bottom")
+  maturity_axis +
+  labs(
+    title = "The weights of the first three components",
+    x = "Maturity (years)",
+    y = "Loading"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 The eight rates have turned into three ideas, known to every bond trader since Litterman and Scheinkman (1991):
@@ -213,7 +228,7 @@ pcr_by_hand <- lm(y ~ Tscores[, 1:3])
 names(pcr_by_hand$coefficients) <- c("(Intercept)", "level", "slope", "curvature")
 gamma <- coef(pcr_by_hand)
 r_components <- drop(cor(Tscores, y))
-round(rbind(share_of_variance_of_X = share, correlation_with_growth = r_components), 4)
+round(rbind(percent_of_variance_of_X = 100 * share, correlation_with_growth = r_components), 3)
 summary(pcr_by_hand)
 ```
 
@@ -290,8 +305,8 @@ ggplot(cv_data, aes(a, rmse)) +
   labs(
     title = "Error of the forecast in left-out blocks of years",
     subtitle = "Dashed: a regression on the difference of the 10-year and the 3-month rate",
-    x = "number of components",
-    y = "root mean squared error (points of growth)"
+    x = "Number of components",
+    y = "Root mean squared error (percentage points)"
   ) +
   theme_bw()
 ```
@@ -323,14 +338,15 @@ coef_data <- data.frame(
   method = rep(c("Least squares (8 components)", paste0("PCR (", best, " components)")), each = 8)
 )
 ggplot(coef_data, aes(years, beta, colour = method)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
   geom_line(linewidth = 0.9) +
   geom_point(size = 2.2) +
   scale_colour_manual(values = c("#eb6834", "#2a78d6"), name = NULL) +
+  maturity_axis +
   labs(
     title = "Coefficients of the eight rates",
-    x = "maturity (years)",
-    y = "points of growth per point of the rate"
+    x = "Maturity (years)",
+    y = "Points of growth per point of the rate"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -345,9 +361,9 @@ The coefficients of PCR are small and follow a smooth pattern; those of least sq
 The slope component is nearly the classic spread: their correlation is
 
 ```{r slope_spread}
-cor(Tscores[, "PC2"], spread)
+round(cor(Tscores[, "PC2"], spread), 3)
 sd_slope <- sd(Tscores[, "PC2"])
-c(sd_of_slope_score = sd_slope, effect_of_one_sd = unname(gamma["slope"]) * sd_slope)
+round(c(sd_of_slope_score = sd_slope, effect_of_one_sd = unname(gamma["slope"]) * sd_slope), 2)
 ```
 
 A quarter whose slope score is one standard deviation above average was followed by growth that was `r f2(gamma["slope"] * sd_slope)` points higher, 95% CI [`r f2(ci["slope", 1] * sd_slope)`, `r f2(ci["slope", 2] * sd_slope)`].
@@ -361,14 +377,14 @@ ggplot(
   ),
   aes(slope, y)
 ) +
-  geom_vline(xintercept = 0, colour = "grey70") +
+  geom_vline(xintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
   geom_point(aes(colour = decade), size = 1.8, alpha = 0.8) +
   geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = "grey20", linewidth = 0.8) +
   scale_colour_viridis_d(option = "C", end = 0.9, name = NULL) +
   labs(
     title = "The slope of the yield curve and growth in the following year",
-    x = "score of PC2 (left: flat or inverted curve; right: steep)",
-    y = "growth (%)"
+    x = "Score of PC2 (left: flat or inverted curve; right: steep)",
+    y = "Growth of real GDP (%)"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")

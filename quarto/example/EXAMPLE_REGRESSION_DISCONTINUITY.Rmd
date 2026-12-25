@@ -18,7 +18,7 @@ A party that holds a seat has a better chance to keep it. Is that because it **h
 
 But some elections were **very** close. A party that won by 0.3 points and a party that lost by 0.3 points had about the same voters, the same year and the same kind of candidates. Rain in one city, and the result would have been the other way round. At the cutoff of zero, winning is close to a **coin toss**. So compare those who just won with those who just lost (Lee, 2008).
 
-The design is called **regression discontinuity** (RD). It works whenever a *treatment* is given by a threshold in a *running variable* (score, age, income, votes) that nobody controls exactly. Thistlethwaite and Campbell (1960) invented it to find out what a certificate of merit, given to pupils above a test score, does for their further way.
+The design is called **regression discontinuity** (RD). It works whenever a *treatment* is given by a threshold in a *running variable* (score, age, income, votes) that nobody controls exactly. Thistlethwaite and Campbell (1960) invented it to find out what a certificate of merit, given to pupils above a test score, does for their later study and career plans.
 
 ```{r packages}
 library(ggplot2)
@@ -69,39 +69,44 @@ bins <- function(d, width) {
     n = as.numeric(table(b))
   )
 }
-near <- subset(s, abs(margin) < 50); bm <- bins(near, 2.5)
+near <- subset(s, abs(margin) < 50)
+bm <- bins(near, 2.5)
 ggplot(near, aes(margin, vote)) +
-  geom_point(alpha = 0.15, size = 0.8) +
-  geom_point(data = bm, aes(size = n), colour = "#2a78d6") +
-  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_point(color = "grey40", alpha = 0.3, size = 0.8) +
+  geom_point(data = bm, aes(size = n), color = "#2a78d6") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
   geom_smooth(
     data = subset(near, margin < 0),
     method = "loess",
     formula = y ~ x,
     se = FALSE,
-    colour = "#eb6834"
+    color = "#eb6834"
   ) +
   geom_smooth(
     data = subset(near, margin >= 0),
     method = "loess",
     formula = y ~ x,
     se = FALSE,
-    colour = "#eb6834"
+    color = "#eb6834"
   ) +
   scale_size_area(max_size = 5, guide = "none") +
   labs(
     title = "Democratic share in the next election against the margin now",
-    subtitle = "Blue: means of bins 2.5 points wide. Orange: a smooth curve on each side",
-    x = "margin of the Democratic candidate (points)",
-    y = "next share (%)"
+    subtitle = paste(
+      "Blue: means of bins 2.5 points wide (the larger, the more elections)",
+      "Orange: a smooth curve on each side",
+      sep = "\n"
+    ),
+    x = "Margin of the Democratic candidate (points)",
+    y = "Share in the next election (%)"
   ) +
   theme_bw()
 naive <- t.test(vote ~ won, s)
-c(
+round(c(
   mean_lost = naive$estimate[[1]],
   mean_won = naive$estimate[[2]],
   difference = diff(naive$estimate)[[1]]
-)
+), 2)
 ```
 
 Seats that the Democrats won have `r f1(diff(naive$estimate))` points more in the next election than seats they lost. That number mixes the effect of holding the seat with the color of the state. The curves rise on both sides, as they must. What we want is the **jump at zero**.
@@ -169,16 +174,17 @@ local <- function(h, p, d = s) {
   r <- side(d$margin >= 0 & d$margin < h)
   c(jump = r[1] - l[1], SE = sqrt(l[2] + r[2]))
 }
-z <- subset(s, abs(margin) < h); z$w <- 1 - abs(z$margin) / h
+z <- subset(s, abs(margin) < h)
+z$w <- 1 - abs(z$margin) / h
 wls <- lm(vote ~ won * margin, z, weights = w)
-rbind(
+round(rbind(
   by_hand = local(h, 1),
   lm_with_weights = c(coef(wls)[["won"]], sqrt(sandwich::vcovHC(wls, type = "HC0")["won", "won"])),
   rdrobust_hc0 = with(
     rdrobust(s$vote, s$margin, h = h, vce = "hc0"),
     c(coef["Conventional", 1], se["Conventional", 1])
   )
-)
+), 3)
 ```
 
 Three times the same: a jump of `r f1(local(h, 1)[["jump"]])` points. The line through the points on the left ends at `r f1(coef(wls)[["(Intercept)"]])`%, the one on the right starts at `r f1(coef(wls)[["(Intercept)"]] + coef(wls)[["won"]])`%.
@@ -192,7 +198,8 @@ $$\text{MSE}(h) \approx h^4 B^2 + \frac{V}{n h},$$
 with $B$ from the curvature at the cutoff and $V$ from the scatter there. The best $h$ is proportional to $(V/(B^2 n))^{1/5}$. `rdrobust()` estimates $B$ and $V$ from the data and finds *h* = `r f1(h)` points, which keeps `r sum(abs(s$margin) < h)` elections.
 
 ```{r bandwidth_chart, fig.height = 4.5}
-hs  <- seq(4, 60, by = 1); bw <- t(sapply(hs, function(v) c(local(v, 1), local(v, 2))))
+hs <- seq(4, 60, by = 1)
+bw <- t(sapply(hs, function(v) c(local(v, 1), local(v, 2))))
 bwd <- rbind(
   data.frame(h = hs, est = bw[, 1], se = bw[, 2], fit = "straight lines"),
   data.frame(h = hs, est = bw[, 3], se = bw[, 4], fit = "quadratic curves")
@@ -200,15 +207,15 @@ bwd <- rbind(
 bwd$fit <- factor(bwd$fit, levels = c("straight lines", "quadratic curves"))
 ggplot(subset(bwd, h >= 6), aes(h, est)) +
   geom_ribbon(aes(ymin = est - 1.96 * se, ymax = est + 1.96 * se), fill = "#2a78d6", alpha = 0.2) +
-  geom_line(colour = "#2a78d6", linewidth = 0.9) +
-  geom_vline(xintercept = h, linetype = "dashed") +
-  geom_hline(yintercept = 0) +
+  geom_line(color = "#2a78d6", linewidth = 0.9) +
+  geom_vline(xintercept = h, linetype = "dashed", color = "grey50") +
+  geom_hline(yintercept = 0, linetype = "dotted", color = "grey50") +
   facet_wrap(~fit) +
   labs(
     title = "Estimated jump for every bandwidth",
-    subtitle = "Dashed: the bandwidth chosen by rdrobust",
-    x = "bandwidth (points of margin)",
-    y = "jump in the next share"
+    subtitle = "Band: 95% interval. Dashed: the bandwidth chosen by rdrobust",
+    x = "Bandwidth (points of margin)",
+    y = "Jump in the next share (points)"
   ) +
   theme_bw()
 ```
@@ -221,10 +228,10 @@ The best bandwidth for the **estimate** leaves a bias: at the minimum of the for
 
 ```{r robust_by_hand}
 rb <- rdrobust(s$vote, s$margin, h = h, b = h, vce = "hc0")
-rbind(
+round(rbind(
   local_quadratic_by_hand = local(h, 2),
   rdrobust_robust_same_bandwidth = c(rb$coef["Robust", 1], rb$se["Robust", 1])
-)
+), 3)
 ```
 
 By default `rdrobust()` uses a larger bandwidth for the bias (`r f1(fit_rd$bws["b", "left"])` points), which is less noisy.
@@ -272,15 +279,20 @@ counts <- do.call(
 )
 print(transform(counts, p = round(p, 3)), row.names = FALSE)
 dens <- suppressWarnings(rddensity(s$margin))
-c(T = dens$test$t_jk, p = dens$test$p_jk)
+round(c(T = dens$test$t_jk, p = dens$test$p_jk), 3)
 ggplot(subset(s, abs(margin) < 30), aes(margin, fill = margin >= 0)) +
-  geom_histogram(breaks = seq(-30, 30, by = 2), colour = "white") +
+  geom_histogram(breaks = seq(-30, 30, by = 2), color = "white") +
   scale_fill_manual(values = c("#eb6834", "#2a78d6"), guide = "none") +
+  scale_x_continuous(breaks = seq(-30, 30, by = 10)) +
   labs(
     title = "Number of elections by margin",
-    subtitle = "A jump at zero would be suspicious",
-    x = "margin (points)",
-    y = "elections"
+    subtitle = paste(
+      "Orange: the Democrat lost. Blue: the Democrat won",
+      "A jump at zero would be suspicious",
+      sep = "\n"
+    ),
+    x = "Margin of the Democratic candidate (points)",
+    y = "Elections"
   ) +
   theme_bw()
 ```
@@ -360,19 +372,20 @@ donut <- do.call(
 )
 print(round(donut, 2), row.names = FALSE)
 ggplot(cuts, aes(cutoff, jump)) +
-  geom_hline(yintercept = 0, linetype = "dashed") +
-  geom_linerange(aes(ymin = low, ymax = high, colour = cutoff == 0), linewidth = 0.8) +
-  geom_point(aes(colour = cutoff == 0), size = 2.6) +
-  scale_colour_manual(values = c("#2a78d6", "#eb6834"), guide = "none") +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_linerange(aes(ymin = low, ymax = high, color = cutoff == 0), linewidth = 0.8) +
+  geom_point(aes(color = cutoff == 0), size = 2.6) +
+  scale_color_manual(values = c("#2a78d6", "#eb6834"), guide = "none") +
   scale_x_continuous(breaks = cuts$cutoff) +
   labs(
     title = "The jump at the real cutoff (orange) and at eight false ones",
     subtitle = "Robust 95% intervals",
-    x = "cutoff (points of margin)",
-    y = "jump"
+    x = "Cutoff (points of margin)",
+    y = "Jump in the next share (points)"
   ) +
   theme_bw()
-false_cuts <- subset(cuts, cutoff != 0); odd <- subset(false_cuts, p < .05)
+false_cuts <- subset(cuts, cutoff != 0)
+odd <- subset(false_cuts, p < .05)
 ```
 
 Of the eight false cutoffs, `r nrow(odd)` has *p* < .05: at `r paste(odd$cutoff, collapse = ", ")` a "jump" of `r f1(odd$jump)` points, from `r odd$n` elections. Among eight tests that happens by chance in about a third of the cases ($1 - 0.95^8$ = `r f2(1 - 0.95^8)`), and here the interval is very wide. We report it all the same. Without the elections within 0.5 points (`r donut$removed[3]` of them) the effect is `r f1(donut$jump[3])`, without those within 1 point `r f1(donut$jump[4])`; without those within 2 points it is `r f1(donut$jump[5])`, and the interval begins near zero.
@@ -404,7 +417,7 @@ The answer goes from `r f1(min(global$jump))` to `r f1(max(global$jump))` with t
 
 ## 7. Are the intervals right? A simulation
 
-We make a population that looks like ours: the curve is a polynomial of degree 4 on each side (so the true jump is known), the margins come from the data, the noise is normal. Draw 500 samples and let `rdrobust()` do everything, bandwidth included.
+We make a population that looks like ours: the curve is a polynomial of degree 3, 4 or 5 on each side (so the true jump is known), the margins come from the data, the noise is normal. Draw 500 samples and let `rdrobust()` do everything, bandwidth included.
 
 ```{r simulation}
 sim_rd <- function(degree, reps = 500) {
@@ -448,19 +461,20 @@ print(round(sims, 3), row.names = FALSE)
 
 ```{r winning}
 s$wins_next <- as.numeric(s$vote > 50)
-win <- rdrobust(s$wins_next, s$margin); clustered <- rdrobust(s$vote, s$margin, cluster = s$state)
-c(
-  jump_in_the_probability_to_win = win$coef["Conventional", 1],
-  low = win$ci["Robust", 1],
-  high = win$ci["Robust", 2]
-)
-cbind(
-  value = c(
-    effect_on_the_share_clustered_by_state = clustered$coef["Conventional", 1],
+win <- rdrobust(s$wins_next, s$margin)
+clustered <- rdrobust(s$vote, s$margin, cluster = s$state)
+round(rbind(
+  probability_to_win = c(
+    jump = win$coef["Conventional", 1],
+    low = win$ci["Robust", 1],
+    high = win$ci["Robust", 2]
+  ),
+  share_clustered_by_state = c(
+    jump = clustered$coef["Conventional", 1],
     low = clustered$ci["Robust", 1],
     high = clustered$ci["Robust", 2]
   )
-)
+), 3)
 ```
 
 A narrow win raises the probability of a majority next time by `r f1(100 * win$coef["Conventional", 1])` percentage points, 95% CI [`r f1(100 * win$ci["Robust", 1])`, `r f1(100 * win$ci["Robust", 2])`]. (With more than two candidates more than half is stricter than winning.) With standard errors clustered by state, the interval for the share is [`r f1(clustered$ci["Robust", 1])`, `r f1(clustered$ci["Robust", 2])`]: no important change.

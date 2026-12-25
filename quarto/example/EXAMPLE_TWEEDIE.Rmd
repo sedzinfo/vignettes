@@ -50,7 +50,7 @@ raw <- read.csv(
 )
 # the file has tenths of a millimeter
 rain <- data.frame(date = as.Date(raw$DATE), mm = raw$PRCP / 10)
-rain$year  <- as.integer(format(rain$date, "%Y"))
+rain$year <- as.integer(format(rain$date, "%Y"))
 rain$month <- as.integer(format(rain$date, "%m"))
 rain <- subset(rain, !is.na(mm) & year <= 2024)
 rain$before <- rain$mm[match(rain$date - 1, rain$date)] # the rain of the day before
@@ -64,11 +64,14 @@ rain$cos1 <- cos(angle)
 rain$sin2 <- sin(2 * angle)
 rain$cos2 <- cos(2 * angle)
 nrow(rain)
-c(
-  dry_days = mean(rain$mm == 0),
-  mean = mean(rain$mm),
-  largest = max(rain$mm),
-  mm_per_year = 365.25 * mean(rain$mm)
+round(
+  c(
+    dry_days = mean(rain$mm == 0),
+    mean = mean(rain$mm),
+    largest = max(rain$mm),
+    mm_per_year = 365.25 * mean(rain$mm)
+  ),
+  2
 )
 ```
 
@@ -97,22 +100,23 @@ pa <- ggplot(subset(rain, mm > 0), aes(mm)) +
   labs(
     title = "Rain on wet days",
     subtitle = paste0(pct(mean(rain$mm == 0), 0), " of the days are dry, and not in this chart"),
-    x = "mm",
-    y = "days"
+    x = "Rain on the day (mm)",
+    y = "Days"
   ) +
   theme_bw()
 long <- rbind(
-  data.frame(name = by_month$name, value = by_month$mean, what = "mean rain per day (mm)"),
-  data.frame(name = by_month$name, value = 100 * (1 - by_month$dry), what = "wet days (%)"),
-  data.frame(name = by_month$name, value = by_month$mean_wet, what = "mean rain on a wet day (mm)")
+  data.frame(name = by_month$name, value = by_month$mean, what = "Mean rain per day (mm)"),
+  data.frame(name = by_month$name, value = 100 * (1 - by_month$dry), what = "Wet days (%)"),
+  data.frame(name = by_month$name, value = by_month$mean_wet, what = "Mean rain on a wet day (mm)")
 )
 long$what <- factor(long$what, levels = unique(long$what))
 pb <- ggplot(long, aes(name, value)) +
   geom_col(fill = "#2a78d6") +
   facet_wrap(~what, scales = "free_y", ncol = 3) +
-  labs(x = NULL, y = NULL) +
-  theme_bw() +
-  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, size = 7))
+  # the first letter of each month, so that the labels fit
+  scale_x_discrete(labels = function(x) substr(x, 1, 1)) +
+  labs(title = "By month", x = NULL, y = NULL) +
+  theme_bw()
 patchwork::wrap_plots(pa, pb, ncol = 1)
 ```
 
@@ -142,19 +146,24 @@ $$\lambda = \frac{\mu^{2-p}}{\phi\,(2 - p)}, \qquad \alpha = \frac{2 - p}{p - 1}
 
 ```{r simulate}
 set.seed(111)
-mu <- 3; p <- 1.6; phi <- 8
+mu <- 3
+p <- 1.6
+phi <- 8
 lambda <- mu^(2 - p) / (phi * (2 - p))
 alpha <- (2 - p) / (p - 1)
 theta <- phi * (p - 1) * mu^(p - 1)
 showers <- rpois(200000, lambda)
 # the sum of n gammas is a gamma (0 showers: 0)
 y_sim <- rgamma(200000, shape = alpha * showers, scale = theta)
-c(
-  mean = mean(y_sim),
-  variance = var(y_sim),
-  theory = phi * mu^p,
-  dry = mean(y_sim == 0),
-  theory_dry = exp(-lambda)
+round(
+  c(
+    mean = mean(y_sim),
+    variance = var(y_sim),
+    theory = phi * mu^p,
+    dry = mean(y_sim == 0),
+    theory_dry = exp(-lambda)
+  ),
+  3
 )
 ```
 
@@ -201,13 +210,14 @@ fit_glm <- glm(
 )
 round(rbind(gam = b, glm = coef(fit_glm)), 4)
 round(rbind(gam_ML = se, glm = coef(summary(fit_glm))[, 2]), 4)
-c(dispersion_ML = phi_hat, dispersion_Pearson = summary(fit_glm)$dispersion)
+round(c(dispersion_ML = phi_hat, dispersion_Pearson = summary(fit_glm)$dispersion), 2)
 ```
 
 The coefficients agree. The standard errors do not, because the two estimate $\phi$ differently. `gam()` uses maximum likelihood, which trusts the Tweedie distribution, zeros and all; `glm()` uses the Pearson statistic, which looks only at the variance. If the distribution were right, the two $\phi$ would agree. They are `r f1(phi_hat)` and `r f1(summary(fit_glm)$dispersion)`: the largest rains are larger than the model expects. For honest intervals we use the larger ones.
 
 ```{r season_chart}
-grid <- expand.grid(day = 1:365, wet_before = 0:1); ag <- 2 * pi * grid$day / 365.25
+grid <- expand.grid(day = 1:365, wet_before = 0:1)
+ag <- 2 * pi * grid$day / 365.25
 grid <- transform(
   grid,
   sin1 = sin(ag),
@@ -217,13 +227,18 @@ grid <- transform(
   decade = 0
 )
 grid$mean <- predict(fit, grid, type = "response")
-grid$dry  <- exp(-grid$mean^(2 - p_hat) / (phi_hat * (2 - p_hat)))
+grid$dry <- exp(-grid$mean^(2 - p_hat) / (phi_hat * (2 - p_hat)))
 grid$after <- ifelse(grid$wet_before == 1, "after a wet day", "after a dry day")
 ggplot(grid, aes(as.Date("2023-12-31") + day, mean, colour = after)) +
   geom_line(linewidth = 1) +
   scale_colour_manual(values = c("#eb6834", "#2a78d6"), name = NULL) +
   scale_x_date(date_labels = "%b", date_breaks = "2 months") +
-  labs(title = "Mean rain by day of the year", x = NULL, y = "mm per day") +
+  labs(
+    title = "Mean rain by day of the year",
+    subtitle = "Tweedie model of section 4, for 1990 (decade = 0)",
+    x = NULL,
+    y = "Mean rain (mm per day)"
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -236,7 +251,7 @@ A Tweedie model has an opinion about the probability of a dry day, $e^{-\lambda}
 
 ```{r zeros}
 lambda_i <- fitted(fit)^(2 - p_hat) / (phi_hat * (2 - p_hat))
-c(observed_dry = mean(rain$mm == 0), expected_dry = mean(exp(-lambda_i)))
+round(c(observed_dry = mean(rain$mm == 0), expected_dry = mean(exp(-lambda_i))), 3)
 check <- data.frame(
   month = 1:12,
   mean_obs = tapply(rain$mm, rain$month, mean),
@@ -266,56 +281,57 @@ fit2 <- gam(
 # three linear predictors: log(mean), power (transformed), log(phi)
 eta2 <- predict(fit2, type = "link")
 mu2 <- exp(eta2[, 1])
-p2 <- 1.01 + 0.98 * plogis(eta2[, 2])
-phi2 <- exp(eta2[, 3]) # the power is kept between 1.01 and 1.99
+p2 <- 1.01 + 0.98 * plogis(eta2[, 2]) # the power is kept between 1.01 and 1.99
+phi2 <- exp(eta2[, 3])
 lambda2 <- mu2^(2 - p2) / (phi2 * (2 - p2))
 check$mean_fit2 <- tapply(mu2, rain$month, mean)
 check$dry_fit2 <- tapply(exp(-lambda2), rain$month, mean)
-c(AIC_one_dispersion = AIC(fit), AIC_seasonal_dispersion = AIC(fit2), power = p2[[1]])
+round(c(AIC_one_dispersion = AIC(fit), AIC_seasonal_dispersion = AIC(fit2), power = p2[[1]]), 2)
 round(tapply(phi2, rain$month, mean), 1) # the dispersion by month
 dry_error <- c(
   one = max(abs(check$dry_fit - check$dry_obs)),
   seasonal = max(abs(check$dry_fit2 - check$dry_obs))
 )
-dry_error
+round(dry_error, 3)
 ```
 
 ```{r zeros_chart}
 zero_data <- rbind(
   data.frame(month = 1:12, dry = check$dry_obs, what = "observed"),
-  data.frame(month = 1:12, dry = check$dry_fit, what = "Tweedie, one dispersion"),
-  data.frame(
-    month = 1:12,
-    dry = check$dry_fit2,
-    what = "Tweedie, dispersion by season and day before"
-  )
+  data.frame(month = 1:12, dry = check$dry_fit, what = "one dispersion"),
+  data.frame(month = 1:12, dry = check$dry_fit2, what = "dispersion by season and day before")
 )
 ggplot(zero_data, aes(month, dry, colour = what, linetype = what)) +
   geom_line(linewidth = 0.9) +
   geom_point(size = 2) +
   scale_colour_manual(
-    values = c("grey30", "#2a78d6", "#eb6834"),
-    breaks = c(
-      "observed",
-      "Tweedie, dispersion by season and day before",
-      "Tweedie, one dispersion"
+    values = c(
+      observed = "grey30",
+      `dispersion by season and day before` = "#2a78d6",
+      `one dispersion` = "#eb6834"
     ),
+    breaks = c("observed", "dispersion by season and day before", "one dispersion"),
     name = NULL
   ) +
   scale_linetype_manual(
-    values = c("solid", "dashed", "solid"),
-    breaks = c(
-      "observed",
-      "Tweedie, dispersion by season and day before",
-      "Tweedie, one dispersion"
+    values = c(
+      observed = "solid",
+      `dispersion by season and day before` = "dashed",
+      `one dispersion` = "solid"
     ),
+    breaks = c("observed", "dispersion by season and day before", "one dispersion"),
     name = NULL
   ) +
   scale_x_continuous(breaks = 1:12, labels = month.abb) +
-  scale_y_continuous(labels = function(v) paste0(100 * v, "%")) +
-  labs(title = "Dry days by month", x = NULL, y = NULL) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    title = "Dry days by month",
+    subtitle = "Observed, and expected by two Tweedie models",
+    x = NULL,
+    y = "Dry days"
+  ) +
   theme_bw() +
-  theme(legend.position = "bottom", legend.direction = "vertical")
+  theme(legend.position = "bottom")
 ```
 
 The AIC falls by `r num(round(AIC(fit) - AIC(fit2)))`, and the largest error in the share of dry days falls from `r f1(100 * dry_error[["one"]])` to `r f1(100 * dry_error[["seasonal"]])` percentage points. The model for the mean does not change its meaning. It now knows that the same mean can come from a few heavy or from many light showers.
@@ -337,7 +353,6 @@ amount <- glm(
   family = Gamma("log"),
   data = subset(rain, mm > 0)
 )
-mean_two <- predict(whether, rain, type = "response") * predict(amount, rain, type = "response")
 shape <- 1 / MASS::gamma.dispersion(amount) # ML estimate of the dispersion of the gamma
 ll_two <- as.numeric(logLik(whether)) +
   sum(dgamma(amount$y, shape = shape, scale = fitted(amount) / shape, log = TRUE))
@@ -392,14 +407,16 @@ s1 <- by_year(
   glm(I(mm >= 1) ~ sin1 + cos1 + sin2 + cos2 + decade, family = binomial, data = rain),
   rain
 )
-signif(
+printCoefmat(
   rbind(
     `total (Tweedie)` = st,
     `whether (logistic)` = sw,
     `how much (gamma)` = sa,
     `at least 1 mm (logistic)` = s1
   ),
-  3
+  digits = 3,
+  signif.stars = FALSE,
+  eps.Pvalue = 0.001
 )
 yearly <- do.call(
   rbind,
@@ -419,19 +436,24 @@ yearly <- subset(yearly, days >= 350)
 
 ```{r trend_chart}
 yl <- rbind(
-  data.frame(year = yearly$year, value = 100 * yearly$wet, what = "wet days (%)"),
-  data.frame(year = yearly$year, value = yearly$per_wet, what = "rain on a wet day (mm)"),
-  data.frame(year = yearly$year, value = yearly$mean, what = "rain per day (mm)")
+  data.frame(year = yearly$year, value = 100 * yearly$wet, what = "Wet days (%)"),
+  data.frame(year = yearly$year, value = yearly$per_wet, what = "Rain on a wet day (mm)"),
+  data.frame(year = yearly$year, value = yearly$mean, what = "Rain per day (mm)")
 )
 yl$what <- factor(
   yl$what,
-  levels = c("wet days (%)", "rain on a wet day (mm)", "rain per day (mm)")
+  levels = c("Wet days (%)", "Rain on a wet day (mm)", "Rain per day (mm)")
 )
 ggplot(yl, aes(year, value)) +
   geom_point(size = 1.2, colour = "grey40") +
   geom_smooth(method = "lm", formula = y ~ x, colour = "#eb6834", fill = "#eb6834", alpha = 0.2) +
   facet_wrap(~what, scales = "free_y") +
-  labs(title = "Corfu, year by year", x = NULL, y = NULL) +
+  labs(
+    title = "Corfu, year by year",
+    subtitle = "Years with at least 350 days on record,\nwith a straight-line trend and 95% band",
+    x = NULL,
+    y = NULL
+  ) +
   theme_bw()
 ```
 

@@ -29,21 +29,24 @@ An ordinary regression (OLS) answers with one number per predictor: the differen
 Where a predictor's coefficient is the same at every $\tau$, it only shifts the distribution. Where it changes with $\tau$, the predictor changes the **shape** of the distribution: its spread, its skew.
 
 ```{r packages}
-library(quantreg)   # rq(): quantile regression
+library(quantreg) # rq(): quantile regression
 library(ggplot2)
 
 # the site's colors, in order
-blue <- "#2a78d6"; orange <- "#eb6834"; green <- "#1baf7a"; yellow <- "#eda100"; pink <- "#e87ba4"
+blue <- "#2a78d6"
+orange <- "#eb6834"
 
 # number formats for the text
-f0   <- function(x) formatC(x, format = "f", digits = 0, big.mark = ",")
-f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
-f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-nz   <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))   # no leading zero
+f0 <- function(x) formatC(round(x) + 0, format = "f", digits = 0, big.mark = ",") # + 0: no "-0"
+f1 <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
+f2 <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
+# no leading zero
+nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
-pct  <- function(x, d = 0) paste0(formatC(100 * x, format = "f", digits = d), "%")
-num  <- function(x) trimws(format(x, big.mark = ","))
-k    <- function(x) paste0(ifelse(x < 0, "-", ""), "£", f0(abs(x)), "k")   # a price in thousands of pounds, for the text
+pct <- function(x, d = 0) paste0(formatC(100 * x, format = "f", digits = d), "%")
+num <- function(x) trimws(format(x, big.mark = ","))
+# a price in thousands of pounds, for the text (no minus sign when it rounds to 0)
+k <- function(x) paste0(ifelse(round(x) < 0, "-", ""), "£", f0(abs(x)), "k")
 ```
 
 ---
@@ -100,7 +103,7 @@ n <- nrow(homes)
 
 That leaves **`r num(n)` sales** completed between `r format(min(homes$date), "%d %B %Y")` and `r format(max(homes$date), "%d %B %Y")` (`r pct(mean(homes$date >= max(homes$date) - 61))` of them in the last two months, because sales are registered some weeks after completion). The three predictors:
 
-- `type`: the type of home, with **terraced as the reference**, because it is the most common type;
+- `type`: the type of home, with **terraced as the reference**, a common type (`r pct(mean(homes$type == "Terraced"))` of the sales);
 - `new`: newly built or established;
 - `london`: in Greater London, or elsewhere in England and Wales.
 - the outcome `k` is the price in **thousands of pounds**, so a coefficient of 50 means £50,000.
@@ -116,19 +119,23 @@ table(homes$type, homes$london)
 ## 2. Look at the data
 
 ```{r look_hist}
-mean_k   <- mean(homes$k)
+mean_k <- mean(homes$k)
 median_k <- median(homes$k)
 
 ggplot(homes, aes(k)) +
-  geom_histogram(binwidth = 25, boundary = 0, fill = "grey80", colour = "grey50") +
+  geom_histogram(binwidth = 25, boundary = 0, fill = "grey70", colour = "white", linewidth = 0.2) +
   geom_vline(aes(xintercept = median_k, colour = "Median", linetype = "Median"), linewidth = 0.9) +
   geom_vline(aes(xintercept = mean_k, colour = "Mean", linetype = "Mean"), linewidth = 0.9) +
   scale_colour_manual(values = c(Median = blue, Mean = orange)) +
   scale_linetype_manual(values = c(Median = "solid", Mean = "dashed")) +
+  scale_x_continuous(labels = scales::label_comma()) +
+  scale_y_continuous(labels = scales::label_comma()) +
   coord_cartesian(xlim = c(0, 1500)) +
-  labs(title = "Sale prices of homes, England and Wales",
-       subtitle = "The chart stops at £1.5 million",
-       x = "price (£ thousand)", y = "sales", colour = NULL, linetype = NULL) +
+  labs(
+    title = "Sale prices of homes, England and Wales",
+    subtitle = "The chart stops at £1.5 million",
+    x = "Price (£ thousand)", y = "Number of sales", colour = NULL, linetype = NULL
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 qs <- quantile(homes$k, c(.1, .5, .9, .99))
@@ -141,8 +148,12 @@ The skew matters because the London gap is not one number. The same quantiles in
 
 ```{r look_gap}
 taus <- seq(.05, .95, by = .05)
-by_area <- do.call(rbind, lapply(levels(homes$london), function(a)
-  data.frame(area = a, tau = taus, price = quantile(homes$k[homes$london == a], taus, names = FALSE))))
+by_area <- do.call(rbind, lapply(levels(homes$london), function(a) {
+  data.frame(
+    area = a, tau = taus,
+    price = quantile(homes$k[homes$london == a], taus, names = FALSE)
+  )
+}))
 by_area$area <- factor(by_area$area, levels = c("Elsewhere", "London"))
 
 ggplot(by_area, aes(tau, price, colour = area)) +
@@ -150,8 +161,11 @@ ggplot(by_area, aes(tau, price, colour = area)) +
   geom_point(size = 1.6) +
   scale_colour_manual(values = c(Elsewhere = blue, London = orange)) +
   scale_x_continuous(breaks = seq(0, 1, 0.1)) +
-  labs(title = "Sale price quantiles, London and elsewhere",
-       x = expression("quantile " * tau), y = "price (£ thousand)", colour = NULL) +
+  scale_y_continuous(labels = scales::label_comma()) +
+  labs(
+    title = "Sale price quantiles, London and elsewhere",
+    x = expression("Quantile " * tau), y = "Price (£ thousand)", colour = NULL
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 
@@ -203,38 +217,45 @@ $$\frac{d}{dc}\,E\,\rho_\tau(y - c) = (1 - \tau)\,F(c) - \tau\,\bigl(1 - F(c)\bi
 which is zero when $F(c) = \tau$: **the value $c$ below which a fraction $\tau$ of the data lies, which is the $\tau$-th quantile**. In the same way, squared loss gives the mean, and absolute loss gives the median. A small numeric check with 11 real sales, drawn at random from the data:
 
 ```{r pinball}
-rho <- function(u, tau) u * (tau - (u < 0))     # the check loss
+rho <- function(u, tau) u * (tau - (u < 0)) # the check loss
 
 set.seed(2026)
-few    <- sort(sample(homes$k, 11))
-cand   <- seq(0, max(few) * 1.05, length.out = 1500)
+few <- sort(sample(homes$k, 11))
+cand <- seq(0, max(few) * 1.05, length.out = 1500)
 tau_set <- c(0.1, 0.5, 0.9)
 
-loss <- do.call(rbind, lapply(tau_set, function(t)
-  data.frame(tau = t, c = cand, loss = sapply(cand, function(cc) mean(rho(few - cc, t))))))
-best <- do.call(rbind, lapply(tau_set, function(t)
-  data.frame(tau = t, c = loss$c[loss$tau == t][which.min(loss$loss[loss$tau == t])],
-             loss = min(loss$loss[loss$tau == t]))))
+loss <- do.call(rbind, lapply(tau_set, function(t) {
+  data.frame(tau = t, c = cand, loss = sapply(cand, function(cc) mean(rho(few - cc, t))))
+}))
+best <- do.call(rbind, lapply(tau_set, function(t) {
+  data.frame(
+    tau = t, c = loss$c[loss$tau == t][which.min(loss$loss[loss$tau == t])],
+    loss = min(loss$loss[loss$tau == t])
+  )
+}))
 best$quantile <- sapply(tau_set, function(t) quantile(few, t, type = 1, names = FALSE))
-best
+round(best, 1)
 ```
 
 ```{r pinball_chart}
 loss$panel <- factor(paste("τ =", loss$tau), levels = paste("τ =", tau_set))
 best$panel <- factor(paste("τ =", best$tau), levels = paste("τ =", tau_set))
-pts <- do.call(rbind, lapply(tau_set, function(t)
-  data.frame(panel = paste("τ =", t), x = few)))
+pts <- do.call(rbind, lapply(tau_set, function(t) {
+  data.frame(panel = paste("τ =", t), x = few)
+}))
 pts$panel <- factor(pts$panel, levels = paste("τ =", tau_set))
 
 ggplot(loss, aes(c, loss)) +
   geom_line(colour = blue, linewidth = 0.9) +
   geom_point(data = best, colour = orange, size = 3) +
   geom_rug(data = pts, aes(x = x, y = NULL), colour = "grey35", sides = "b") +
-  facet_wrap(~ panel, scales = "free_y") +
-  labs(title = "Average check loss for a single fitted value c",
-       subtitle = "Orange: the lowest point. Grey ticks: the 11 sale prices.",
-       x = "c, the fitted price (£ thousand)", y = "average check loss") +
-  scale_x_continuous(expand = expansion(mult = c(0.03, 0.08))) +
+  facet_wrap(~panel, scales = "free_y") +
+  labs(
+    title = "Average check loss for a single fitted value c",
+    subtitle = "Orange: the lowest point. Gray ticks: the 11 sale prices.",
+    x = "Fitted value c (£ thousand)", y = "Average check loss"
+  ) +
+  scale_x_continuous(labels = scales::label_comma(), expand = expansion(mult = c(0.03, 0.08))) +
   theme_bw() +
   theme(panel.spacing.x = unit(1, "lines"))
 ```
@@ -243,9 +264,15 @@ The loss curve is made of straight pieces that bend at the data points, and its 
 
 ```{r pinball_all}
 grid <- seq(0, 1500, by = 0.5)
-by_search <- sapply(tau_set, function(t) grid[which.min(sapply(grid, function(cc) mean(rho(homes$k - cc, t))))])
-rbind(`minimising the loss` = by_search,
-      `quantile()` = quantile(homes$k, tau_set, type = 1, names = FALSE))
+by_search <- sapply(tau_set, function(t) {
+  grid[which.min(sapply(grid, function(cc) mean(rho(homes$k - cc, t))))]
+})
+search_check <- rbind(
+  `minimizing the loss` = by_search,
+  `quantile()` = quantile(homes$k, tau_set, type = 1, names = FALSE)
+)
+colnames(search_check) <- paste("τ =", tau_set)
+search_check
 ```
 
 ### Step 4: how the line is found
@@ -272,7 +299,7 @@ fit90   <- rq(f, tau = 0.9, data = homes)
 summary(fit50, se = "nid")
 ```
 
-The output looks like `lm()`: `Value` is the coefficient, then its standard error, *t* and *p*. The intercept is the median price of the reference home: an established terraced house elsewhere in England and Wales (the `r k(coef(fit50)[["(Intercept)"]])`, which is also the median of that group). The other lines are the differences from it:
+The output looks like `lm()`: `Value` is the coefficient, then its standard error, *t* and *p*. The intercept is the median price of the reference home, an established terraced house elsewhere in England and Wales: `r k(coef(fit50)[["(Intercept)"]])`. It need not equal the median of that group's own sales (`r k(median(homes$k[homes$type == "Terraced" & homes$new == "Established" & homes$london == "Elsewhere"]))`), because the model fits all the groups at once. The other lines are the differences from it:
 
 ```{r fit_table}
 coefs <- cbind(`τ = 0.1` = coef(fit10), `τ = 0.5` = coef(fit50), `τ = 0.9` = coef(fit90), OLS = coef(fit_ols))
@@ -328,42 +355,56 @@ The rest of the page uses `"nid"` on the full data.
 
 Three quantiles tell the story in a table. The whole story is a chart: fit the model at `r length(taus)` quantiles from $\tau$ = 0.05 to 0.95, and draw each coefficient against $\tau$, with its 95% confidence band. The OLS estimate, with its interval, is a single horizontal line: **if the quantile coefficients stay near the OLS line, the mean tells the story; if they drift away from it, it does not.**
 
-```{r coef_path}
+```{r coef_path, fig.height = 6}
 fits_path <- rq(f, tau = taus, data = homes)
 sums_path <- summary(fits_path, se = "nid")
 
-names_short <- c(typeFlat = "Flat (vs terraced)", `typeSemi-detached` = "Semi-detached (vs terraced)",
-                 typeDetached = "Detached (vs terraced)", `newNew build` = "New build (vs established)",
-                 londonLondon = "London (vs elsewhere)")
+names_short <- c(
+  typeFlat = "Flat (vs terraced)", `typeSemi-detached` = "Semi-detached (vs terraced)",
+  typeDetached = "Detached (vs terraced)", `newNew build` = "New build (vs established)",
+  londonLondon = "London (vs elsewhere)"
+)
 terms <- names(names_short)
 
 path <- do.call(rbind, lapply(seq_along(taus), function(i) {
   cm <- sums_path[[i]]$coefficients[terms, , drop = FALSE]
-  data.frame(tau = taus[i], term = terms, est = cm[, "Value"],
-             lo = cm[, "Value"] - qnorm(.975) * cm[, "Std. Error"],
-             hi = cm[, "Value"] + qnorm(.975) * cm[, "Std. Error"])
+  data.frame(
+    tau = taus[i], term = terms, est = cm[, "Value"],
+    lo = cm[, "Value"] - qnorm(.975) * cm[, "Std. Error"],
+    hi = cm[, "Value"] + qnorm(.975) * cm[, "Std. Error"]
+  )
 }))
 path$term <- factor(names_short[path$term], levels = names_short)
 
-ols_ci  <- confint(fit_ols)
-ols_ref <- data.frame(term = factor(names_short, levels = names_short),
-                      est = coef(fit_ols)[terms], lo = ols_ci[terms, 1], hi = ols_ci[terms, 2])
+ols_ci <- confint(fit_ols)
+ols_ref <- data.frame(
+  term = factor(names_short, levels = names_short),
+  est = coef(fit_ols)[terms], lo = ols_ci[terms, 1], hi = ols_ci[terms, 2]
+)
 
 ggplot(path, aes(tau)) +
-  geom_rect(data = ols_ref, aes(xmin = -Inf, xmax = Inf, ymin = lo, ymax = hi, fill = "OLS (mean)"),
-            alpha = 0.18, inherit.aes = FALSE) +
-  geom_hline(data = ols_ref, aes(yintercept = est, colour = "OLS (mean)"), linetype = "dashed", linewidth = 0.8) +
+  geom_rect(
+    data = ols_ref, aes(xmin = -Inf, xmax = Inf, ymin = lo, ymax = hi, fill = "OLS (mean)"),
+    alpha = 0.18, inherit.aes = FALSE
+  ) +
+  geom_hline(
+    data = ols_ref, aes(yintercept = est, colour = "OLS (mean)"),
+    linetype = "dashed", linewidth = 0.8
+  ) +
   geom_ribbon(aes(ymin = lo, ymax = hi, fill = "Quantile regression"), alpha = 0.25) +
   geom_line(aes(y = est, colour = "Quantile regression"), linewidth = 0.9) +
   geom_point(aes(y = est, colour = "Quantile regression"), size = 1.4) +
-  facet_wrap(~ term, scales = "free_y", ncol = 3) +
+  facet_wrap(~term, scales = "free_y", ncol = 3) +
   scale_colour_manual(values = c(`Quantile regression` = blue, `OLS (mean)` = orange)) +
   scale_fill_manual(values = c(`Quantile regression` = blue, `OLS (mean)` = orange)) +
   scale_x_continuous(breaks = c(0.1, 0.5, 0.9)) +
-  labs(title = "How each coefficient changes along the price distribution",
-       subtitle = "Bands: 95% confidence intervals (standard errors by nid)",
-       x = expression("quantile " * tau), y = "difference in price (£ thousand)",
-       colour = NULL, fill = NULL) +
+  scale_y_continuous(labels = scales::label_comma()) +
+  labs(
+    title = "How each coefficient changes along the price distribution",
+    subtitle = "Bands: 95% confidence intervals (standard errors by nid)",
+    x = expression("Quantile " * tau), y = "Difference in price (£ thousand)",
+    colour = NULL, fill = NULL
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -372,14 +413,10 @@ ggplot(path, aes(tau)) +
 
 ```{r coef_path_numbers}
 p <- function(term, t) path$est[path$term == names_short[[term]] & abs(path$tau - t) < 1e-9]
-inside <- tapply(seq_len(nrow(path)), path$term, function(i) {
-  o <- ols_ref[ols_ref$term == path$term[i[1]], ]
-  mean(path$est[i] >= o$lo & path$est[i] <= o$hi)
-})
 ```
 
 - **London** and **Detached**: the coefficient climbs steadily with $\tau$, from `r k(p("londonLondon", .05))` and `r k(p("typeDetached", .05))` at $\tau$ = 0.05 to `r k(p("londonLondon", .95))` and `r k(p("typeDetached", .95))` at $\tau$ = 0.95. The OLS line cuts across the middle and describes none of the ends.
-- **New build**: the coefficient falls from `r k(p("newNew build", .05))` at $\tau$ = 0.05 to `r k(p("newNew build", .95))` at $\tau$ = 0.95, and first drops below zero at $\tau$ = `r nz(min(path$tau[path$term == names_short[["newNew build"]] & path$est < 0]))`. OLS is a small positive number, `r k(bo[["newNew build"]])`, for all.
+- **New build**: the coefficient falls from `r k(p("newNew build", .05))` at $\tau$ = 0.05 to `r k(p("newNew build", .95))` at $\tau$ = 0.95, and first drops below zero at $\tau$ = `r nz(min(path$tau[path$term == names_short[["newNew build"]] & path$est < 0]))`. OLS gives one number for all, `r k(bo[["newNew build"]])`.
 - **Flat**: the gap against terraced homes widens from `r k(-p("typeFlat", .05))` to `r k(-p("typeFlat", .95))`. The OLS gap, `r k(-bo[["typeFlat"]])`, is bigger than the quantile gap at `r sum(-path$est[path$term == names_short[["typeFlat"]]] < -bo[["typeFlat"]])` of the `r length(taus)` quantiles: here the mean gap is larger than the gap at the quantiles, because the few very dear sales pull the mean.
 - **Semi-detached**: changes least. It is `r k(p("typeSemi-detached", .05))` at $\tau$ = 0.05 and `r k(p("typeSemi-detached", .5))` at the median, and rises only in the top tail, to `r k(p("typeSemi-detached", .95))` at $\tau$ = 0.95. For most of the market, OLS (`r k(bo[["typeSemi-detached"]])`) is not misleading for this predictor.
 
@@ -418,31 +455,42 @@ The numbers are also differences between **groups**, not changes in a home: the 
 A chart of the model's predictions for six typical homes, all established, makes the point concrete: the middle 80% of the predicted prices (from $\tau$ = 0.1 to 0.9) with the median and, for contrast, the OLS mean.
 
 ```{r predict}
-cases <- expand.grid(type = c("Terraced", "Flat", "Detached"), london = c("Elsewhere", "London"),
-                     stringsAsFactors = FALSE)
-cases$new    <- "Established"
-cases$type   <- factor(cases$type, levels = levels(homes$type))
-cases$new    <- factor(cases$new, levels = levels(homes$new))
+cases <- expand.grid(
+  type = c("Terraced", "Flat", "Detached"), london = c("Elsewhere", "London"),
+  stringsAsFactors = FALSE
+)
+cases$new <- "Established"
+cases$type <- factor(cases$type, levels = levels(homes$type))
+cases$new <- factor(cases$new, levels = levels(homes$new))
 cases$london <- factor(cases$london, levels = levels(homes$london))
-cases$label  <- paste0(cases$type, ", ", ifelse(cases$london == "London", "London", "elsewhere"))
+cases$label <- paste0(cases$type, ", ", ifelse(cases$london == "London", "London", "elsewhere"))
 cases <- cases[order(cases$london, match(cases$type, c("Flat", "Terraced", "Detached"))), ]
 
-pred <- data.frame(label = cases$label,
-                   q10 = predict(fit10, cases), q50 = predict(fit50, cases), q90 = predict(fit90, cases),
-                   mean = predict(fit_ols, cases))
+pred <- data.frame(
+  label = cases$label,
+  q10 = predict(fit10, cases), q50 = predict(fit50, cases), q90 = predict(fit90, cases),
+  mean = predict(fit_ols, cases)
+)
 pred$label <- factor(pred$label, levels = rev(pred$label))
-round(pred[, -1], 0)
+knitr::kable(pred,
+  digits = 0, row.names = FALSE, format.args = list(big.mark = ","),
+  col.names = c("Home", "10th percentile", "Median", "90th percentile", "Mean (OLS)")
+)
 
 ggplot(pred, aes(y = label)) +
   geom_linerange(aes(xmin = q10, xmax = q90), colour = "grey55", linewidth = 2.2, alpha = 0.6) +
   geom_point(aes(x = q50, colour = "Median"), size = 3.2) +
   geom_point(aes(x = mean, colour = "Mean (OLS)"), size = 3.2, shape = 18) +
   scale_colour_manual(values = c(Median = blue, `Mean (OLS)` = orange)) +
-  labs(title = "Predicted prices of six typical homes",
-       subtitle = "Grey bar: the 10th to the 90th percentile of the quantile regression",
-       x = "price (£ thousand)", y = NULL, colour = NULL) +
+  scale_x_continuous(labels = scales::label_comma()) +
+  labs(
+    title = "Predicted prices of six typical homes",
+    subtitle = "Gray bar: the 10th to the 90th percentile of the quantile regression",
+    x = "Price (£ thousand)", y = NULL, colour = NULL
+  ) +
   theme_bw() +
-  theme(legend.position = "bottom")
+  # room on the right for the last axis label
+  theme(legend.position = "bottom", plot.margin = margin(5.5, 15, 5.5, 5.5))
 ```
 
 The gray bars say what OLS cannot: the **range** of prices to expect. A detached home in London has a predicted median of `r k(pred$q50[pred$label == "Detached, London"])`, and the middle 80% of its predicted prices runs from `r k(pred$q10[pred$label == "Detached, London"])` to `r k(pred$q90[pred$label == "Detached, London"])`; a flat elsewhere is far tighter, from `r k(pred$q10[pred$label == "Flat, elsewhere"])` to `r k(pred$q90[pred$label == "Flat, elsewhere"])`. The OLS mean for the detached home in London, `r k(pred$mean[pred$label == "Detached, London"])`, is above the median: the mean is pulled up by the right tail.
@@ -484,39 +532,55 @@ $$Q_\tau\bigl(\log y\bigr) = \log Q_\tau(y) \qquad\text{but}\qquad E\bigl(\log y
 The median of the logs is the log of the median. The mean of the logs is the log of the **geometric** mean, which is smaller than the mean. So a quantile regression of $\log y$ can be back-transformed with `exp()` and gives a quantile of the price itself, whereas back-transforming an OLS of $\log y$ gives the geometric mean (or, with a "smearing" correction, an estimate of the mean that depends on the distribution of the errors).
 
 ```{r log}
-c(`log of the median` = log(median(homes$k)), `median of the logs` = median(log(homes$k)),
-  `log of the mean` = log(mean(homes$k)), `mean of the logs` = mean(log(homes$k)))
+round(c(
+  `log of the median` = log(median(homes$k)), `median of the logs` = median(log(homes$k)),
+  `log of the mean` = log(mean(homes$k)), `mean of the logs` = mean(log(homes$k))
+), 3)
 
-f_log   <- log(k) ~ type + new + london
+f_log <- log(k) ~ type + new + london
 log_fit <- rq(f_log, tau = taus, data = homes)
 log_ols <- lm(f_log, data = homes)
 
 # the median regression on the log scale, back-transformed, against the median regression on the price
-log50   <- rq(f_log, tau = 0.5, data = homes)
-back    <- exp(predict(log50, cases))
-rbind(`median regression of price` = pred$q50[match(cases$label, pred$label)],
-      `median regression of log price, exp()` = back) |> round(0) |> `colnames<-`(cases$label)
+log50 <- rq(f_log, tau = 0.5, data = homes)
+back <- exp(predict(log50, cases))
+knitr::kable(
+  data.frame(
+    home = cases$label, price = pred$q50[match(cases$label, pred$label)], log_price = back
+  ),
+  digits = 0, row.names = FALSE, format.args = list(big.mark = ","),
+  col.names = c("Home", "Median regression of price", "Median regression of log price, exp()")
+)
 ```
 
-The two models estimate the same quantile, but one is additive in pounds and the other additive in logs, so they only agree where an additive model is a good description: for a terraced home elsewhere they give `r k(pred$q50[match("Terraced, elsewhere", pred$label)])` and `r k(back[["2"]])`, but for a detached home in London `r k(pred$q50[match("Detached, London", pred$label)])` and `r k(back[["6"]])`. Back-transforming a quantile is exact for one variable; it is no reason to expect two different models to agree. `exp(coef)` on the log scale is a **ratio**: a London home has a median price `r f2(exp(coef(log50)[["londonLondon"]]))` times that elsewhere, that is `r pct(exp(coef(log50)[["londonLondon"]]) - 1)` more. The question changes with the scale: on the pound scale the London premium grows from the bottom to the top of the market; as a percentage it does not, as the chart shows:
+The two models estimate the same quantile, but one is additive in pounds and the other additive in logs, so they only agree where an additive model is a good description: for a terraced home elsewhere they give `r k(pred$q50[match("Terraced, elsewhere", pred$label)])` and `r k(back[[match("Terraced, elsewhere", cases$label)]])`, but for a detached home in London `r k(pred$q50[match("Detached, London", pred$label)])` and `r k(back[[match("Detached, London", cases$label)]])`. Back-transforming a quantile is exact for one variable; it is no reason to expect two different models to agree. `exp(coef)` on the log scale is a **ratio**: a London home has a median price `r f2(exp(coef(log50)[["londonLondon"]]))` times that elsewhere, that is `r pct(exp(coef(log50)[["londonLondon"]]) - 1)` more. The question changes with the scale: on the pound scale the London premium grows from the bottom to the top of the market; as a percentage it does not, as the chart shows:
 
-```{r log_chart}
+```{r log_chart, fig.height = 6}
 lb <- coef(log_fit)[terms, , drop = FALSE]
-log_path <- data.frame(tau = rep(taus, each = length(terms)),
-                       term = factor(rep(names_short, times = length(taus)), levels = names_short),
-                       pc = 100 * (exp(as.vector(lb)) - 1))
-log_ols_pc <- data.frame(term = factor(names_short, levels = names_short),
-                         pc = 100 * (exp(coef(log_ols)[terms]) - 1))
+log_path <- data.frame(
+  tau = rep(taus, each = length(terms)),
+  term = factor(rep(names_short, times = length(taus)), levels = names_short),
+  pc = 100 * (exp(as.vector(lb)) - 1)
+)
+log_ols_pc <- data.frame(
+  term = factor(names_short, levels = names_short),
+  pc = 100 * (exp(coef(log_ols)[terms]) - 1)
+)
 
 ggplot(log_path, aes(tau, pc)) +
-  geom_hline(data = log_ols_pc, aes(yintercept = pc, colour = "OLS (geometric mean)"), linetype = "dashed", linewidth = 0.8) +
+  geom_hline(
+    data = log_ols_pc, aes(yintercept = pc, colour = "OLS (geometric mean)"),
+    linetype = "dashed", linewidth = 0.8
+  ) +
   geom_line(aes(colour = "Quantile regression"), linewidth = 0.9) +
   geom_point(aes(colour = "Quantile regression"), size = 1.4) +
-  facet_wrap(~ term, scales = "free_y", ncol = 3) +
+  facet_wrap(~term, scales = "free_y", ncol = 3) +
   scale_colour_manual(values = c(`Quantile regression` = blue, `OLS (geometric mean)` = orange)) +
   scale_x_continuous(breaks = c(0.1, 0.5, 0.9)) +
-  labs(title = "The same model on the log scale, as percentage differences",
-       x = expression("quantile " * tau), y = "difference in price (%)", colour = NULL) +
+  labs(
+    title = "The same model on the log scale, as percentage differences",
+    x = expression("Quantile " * tau), y = "Difference in price (%)", colour = NULL
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 lp <- function(term, t) 100 * (exp(coef(log_fit)[term, which.min(abs(taus - t))]) - 1)

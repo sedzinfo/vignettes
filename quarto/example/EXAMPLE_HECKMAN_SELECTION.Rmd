@@ -31,7 +31,6 @@ f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
-num  <- function(x) trimws(format(x, big.mark = ","))
 pct  <- function(x, d = 0) paste0(formatC(100 * x, format = "f", digits = d), "%")
 ```
 
@@ -47,7 +46,10 @@ women <- women[, c("lfp", "wage", "educ", "exper", "age", "kids5", "kids618", "n
 women$logwage <- ifelse(women$lfp == 1, log(women$wage), NA) # no wage for those who do not work
 str(women)
 works <- women$lfp == 1
-c(women = nrow(women), working = sum(works), share = mean(works))
+print(
+  data.frame(women = nrow(women), working = sum(works), share = round(mean(works), 3)),
+  row.names = FALSE
+)
 ```
 
 `lfp` is 1 for a woman who worked for pay in 1975, `wage` her average hourly earnings in dollars, `educ` her years of schooling, `exper` her years of work experience, `kids5` and `kids618` the number of children under 6 and from 6 to 18, and `nwifeinc` the income of the family without her earnings, in thousands of dollars. We use the **logarithm** of the wage, so that a coefficient of 0.10 means about 10% more.
@@ -69,24 +71,33 @@ print(cbind(group = groups$lfp, round(groups[, -1], 2)), row.names = FALSE)
 ```{r look}
 kids_share <- aggregate(lfp ~ kids5, data = women, FUN = mean)
 pa <- ggplot(women, aes(factor(kids5), fill = factor(lfp))) +
-  geom_bar() +
+  geom_bar(colour = "white", linewidth = 0.3) +
   scale_fill_manual(
     values = c(`0` = "grey70", `1` = "#2a78d6"),
     labels = c("not working: no wage", "working"),
     name = NULL
   ) +
-  labs(title = "Children under 6", x = "number", y = "women") +
+  labs(title = "Children under 6", x = "number of children under 6", y = "number of women") +
   theme_bw() +
   theme(legend.position = "bottom")
-pb <- ggplot(subset(women, works), aes(educ, logwage)) +
+# the wage in dollars on a log axis: the same picture as the log wage, easier to read
+pb <- ggplot(subset(women, works), aes(educ, wage)) +
   geom_point(
     position = position_jitter(width = 0.2, seed = 1),
     alpha = 0.4,
-    colour = "grey30",
+    colour = "grey40",
     size = 1.4
   ) +
   geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = "#eb6834") +
-  labs(title = "Wages, where they are known", x = "years of education", y = "log hourly wage") +
+  scale_y_log10(
+    breaks = c(0.25, 0.5, 1, 2, 5, 10, 20),
+    labels = c("$0.25", "$0.50", "$1", "$2", "$5", "$10", "$20")
+  ) +
+  labs(
+    title = "Wages, where they are known",
+    x = "years of education",
+    y = "hourly wage (dollars, log scale)"
+  ) +
   theme_bw()
 patchwork::wrap_plots(pa, pb)
 ```
@@ -168,14 +179,21 @@ round(cbind(OLS = c(coef(ols), mills = NA), two_step = coef(step2)), 4)
 ```
 
 ```{r mills_chart}
-ggplot(women, aes(pnorm(zg), mills, colour = factor(lfp))) +
+mills_points <- data.frame(p = pnorm(zg), mills = women$mills, lfp = women$lfp)
+mills_points <- mills_points[order(mills_points$lfp), ] # the working women drawn on top
+ggplot(mills_points, aes(p, mills, colour = factor(lfp))) +
   geom_point(alpha = 0.5, size = 1.4) +
   scale_colour_manual(
     values = c(`0` = "grey60", `1` = "#2a78d6"),
     labels = c("not working", "working"),
     name = NULL
   ) +
-  labs(title = "The inverse Mills ratio", x = "probability of working, from the probit", y = "λ") +
+  labs(
+    title = "The inverse Mills ratio",
+    subtitle = "One point per woman; step 2 uses the values of the women who work",
+    x = "probability of working, from the probit",
+    y = "inverse Mills ratio, λ"
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -235,17 +253,18 @@ c(
 - **`sigma`**: the standard deviation of the wage error. **`rho`**: the correlation between the two errors, `r f3(coef(ml)[["rho"]])` with a standard error of `r f3(sqrt(vcov(ml)["rho", "rho"]))`.
 
 ```{r comparison}
-row_out <- 9:12                                           # the rows of the outcome equation
+row_out <- 9:12 # the rows of the outcome equation
 compare <- data.frame(
   term = c("Intercept", "Education", "Experience", "Experience²"),
   OLS = coef(ols), SE_OLS = coef(summary(ols))[, 2],
   two_step = coef(two_step)[9:12], SE_2 = sqrt(diag(vcov(two_step)))[9:12],
-  ML = coef(ml)[row_out], SE_ML = sqrt(diag(vcov(ml)))[row_out], row.names = NULL)
+  ML = coef(ml)[row_out], SE_ML = sqrt(diag(vcov(ml)))[row_out], row.names = NULL
+)
 print(cbind(term = compare$term, round(compare[, -1], 4)), row.names = FALSE)
 
-lr   <- 2 * (as.numeric(logLik(ml)) - (as.numeric(logLik(probit)) + as.numeric(logLik(ols))))
+lr <- 2 * (as.numeric(logLik(ml)) - (as.numeric(logLik(probit)) + as.numeric(logLik(ols))))
 lr_p <- pchisq(lr, 1, lower.tail = FALSE)
-c(LR = lr, p = lr_p)
+round(c(LR = lr, p = lr_p), 3)
 ```
 
 If $\rho = 0$, the likelihood of the model is that of the probit times that of the OLS regression. So the **likelihood-ratio test** of selection compares the two: $\chi^2$(1) = `r f2(lr)`, *p* `r pval(lr_p)`. We find **no sign of selection bias**. The return to a year of education is `r f3(compare$OLS[2])` with OLS, `r f3(compare$two_step[2])` with the two steps and `r f3(compare$ML[2])` with maximum likelihood.
@@ -260,14 +279,16 @@ What if we had no excluded variables, and the probit contained only what is in t
 
 ```{r no_exclusion}
 probit0 <- glm(lfp ~ educ + exper + I(exper^2), family = binomial("probit"), data = women)
-zg0 <- predict(probit0, type = "link"); women$mills0 <- dnorm(zg0) / pnorm(zg0)
+zg0 <- predict(probit0, type = "link")
+women$mills0 <- dnorm(zg0) / pnorm(zg0)
 r2_with <- summary(lm(mills ~ educ + exper + I(exper^2), data = women, subset = works))$r.squared
 r2_without <- summary(lm(
   mills0 ~ educ + exper + I(exper^2),
   data = women,
   subset = works
 ))$r.squared
-c(R2_of_mills_on_x_with_exclusions = r2_with, without = r2_without)
+# R squared of the inverse Mills ratio on the predictors of the wage
+round(c(R2_with_exclusions = r2_with, R2_without = r2_without), 3)
 
 no_excl <- selection(
   lfp ~ educ + exper + I(exper^2),
@@ -282,8 +303,11 @@ mills_se <- c(
 )
 # education in the wage equation
 educ_est <- c(with = coef(two_step)[[10]], without = coef(no_excl)[[6]])
-educ_se   <- c(with = sqrt(vcov(two_step)[10, 10]), without = sqrt(vcov(no_excl)[6, 6]))
-rbind(education = educ_est, SE_education = educ_se, mills = mills_est, SE_mills = mills_se)
+educ_se <- c(with = sqrt(vcov(two_step)[10, 10]), without = sqrt(vcov(no_excl)[6, 6]))
+round(
+  rbind(education = educ_est, SE_education = educ_se, mills = mills_est, SE_mills = mills_se),
+  4
+)
 ```
 
 Without exclusions, `r pct(r2_without, 1)` of the variation of $\hat\lambda$ is already in the predictors of the wage (with them, `r pct(r2_with)`). The inverse Mills ratio is nearly a copy of $x$. Its coefficient is estimated as `r f2(mills_est[["without"]])` with a standard error of `r f2(mills_se[["without"]])`, and the standard error of the education coefficient grows from `r f3(educ_se[["with"]])` to `r f3(educ_se[["without"]])`. The correction is then worse than the disease.
@@ -340,21 +364,21 @@ sims$label <- factor(
   labels = c("OLS", "two-step, with exclusion restrictions", "two-step, without")
 )
 ggplot(sims, aes(mean, factor(rho), colour = label)) +
-  geom_vline(xintercept = 0.10, linetype = "dashed") +
+  geom_vline(xintercept = 0.10, linetype = "dashed", colour = "grey50", linewidth = 0.4) +
   geom_pointrange(
     aes(xmin = mean - 2 * SD, xmax = mean + 2 * SD),
-    position = position_dodge(width = 0.6),
+    position = position_dodge(width = 0.6, reverse = TRUE),
     linewidth = 0.9
   ) +
-  scale_colour_manual(values = c("#eb6834", "#2a78d6", "grey50"), name = NULL) +
+  scale_colour_manual(values = c("#eb6834", "#2a78d6", "#1baf7a"), name = NULL) +
   labs(
     title = "500 simulated studies: the return to education (truth: 0.10)",
     subtitle = "Points: mean of the estimates. Lines: plus and minus two standard deviations",
-    x = "estimate",
+    x = "estimated return to a year of education",
     y = "correlation of the errors, ρ"
   ) +
   theme_bw() +
-  theme(legend.position = "bottom", legend.direction = "vertical")
+  theme(legend.position = "bottom")
 ```
 
 - With $\rho$ = 0.8, OLS gives `r f3(get(0.8, "OLS", "mean"))` on average, below the truth of 0.10: the bias is real. The two steps give `r f3(get(0.8, "two_step", "mean"))`.
@@ -370,19 +394,21 @@ The outcome equation gives a wage offer to every woman. For the women at home th
 $$E(y_i^* \mid \text{does not work}) = x_i^\top\beta - \rho\sigma\,\frac{\phi(z_i^\top\gamma)}{1 - \Phi(z_i^\top\gamma)}$$
 
 ```{r predictions}
-xb      <- drop(X %*% coef(ml)[9:12])
-rs      <- coef(ml)[["rho"]] * coef(ml)[["sigma"]]
-a       <- drop(Z %*% coef(ml)[1:8])
-offer   <- ifelse(works, xb + rs * dnorm(a) / pnorm(a), xb - rs * dnorm(a) / pnorm(-a))
+xb <- drop(X %*% coef(ml)[9:12])
+rs <- coef(ml)[["rho"]] * coef(ml)[["sigma"]]
+a <- drop(Z %*% coef(ml)[1:8])
+offer <- ifelse(works, xb + rs * dnorm(a) / pnorm(a), xb - rs * dnorm(a) / pnorm(-a))
 ols_hat <- drop(X %*% coef(ols))
-wages <- data.frame(group = c("working", "not working"),
-                    observed      = c(mean(women$logwage[works]), NA),
-                    unconditional = c(mean(xb[works]), mean(xb[!works])),
-                    conditional   = c(mean(offer[works]), mean(offer[!works])),
-                    OLS           = c(mean(ols_hat[works]), mean(ols_hat[!works])))
+wages <- data.frame(
+  group = c("working", "not working"),
+  observed = c(mean(women$logwage[works]), NA),
+  unconditional = c(mean(xb[works]), mean(xb[!works])),
+  conditional = c(mean(offer[works]), mean(offer[!works])),
+  OLS = c(mean(ols_hat[works]), mean(ols_hat[!works]))
+)
 print(cbind(group = wages$group, round(wages[, -1], 3)), row.names = FALSE)
 gap <- 1 - exp(mean(offer[!works]) - mean(offer[works]))
-gap
+round(gap, 3)
 ```
 
 On this model, the women who did not work would have been offered wages `r pct(gap)` lower than those of the women who worked, nearly all of it because of less experience and education. With $\rho$ so close to zero, the selection term adds almost nothing, and OLS says the same. The log wage is predicted; for dollars one also needs $e^{\sigma^2/2}$.

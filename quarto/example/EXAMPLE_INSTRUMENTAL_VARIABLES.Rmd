@@ -35,8 +35,6 @@ library(ivreg)       # ivreg(): two-stage least squares with diagnostics
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
 f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
-# APA: no leading zero
-nz <- function(x, d = 2) sub("^(-?)0\\.", "\\1.", formatC(x, format = "f", digits = d))
 pval <- function(p) {
   ifelse(p < .001, "< .001", paste("=", sub("^0", "", formatC(p, format = "f", digits = 3))))
 }
@@ -87,12 +85,12 @@ ggplot(subset(m_ed, n >= 10), aes(educ, lwage)) +
     se = FALSE,
     colour = "#eb6834"
   ) +
-  scale_size_area(max_size = 8) +
+  scale_size_area(max_size = 8, name = "Men") +
   labs(
     title = "Mean log wage by years of schooling",
-    subtitle = "Size of the points: number of men",
-    x = "years of schooling",
-    y = "mean log wage"
+    subtitle = "Point size: number of men. Line: least squares fit to all men",
+    x = "Years of schooling",
+    y = "Mean log hourly wage"
   ) +
   theme_bw()
 by_near <- aggregate(cbind(educ, lwage, black, south, smsa66) ~ nearc4, card, mean)
@@ -114,7 +112,7 @@ $$\log w = \beta\, s + u, \qquad \text{Cov}(s, u) \ne 0$$
 
 Least squares attributes to $s$ everything that comes along with it, $\hat\beta_{OLS} \to \beta + \text{Cov}(s, u)/\text{Var}(s)$. The sample size does not help.
 
-```{r dag, fig.height = 3.4}
+```{r dag, fig.height = 3.6}
 nodes <- data.frame(
   x = c(0, 2, 4, 3),
   y = c(0, 0, 0, 1.3),
@@ -166,7 +164,6 @@ ggplot() +
     x = 2,
     y = -0.78,
     label = "no direct way (exclusion)",
-    colour = "#eb6834",
     size = 3.6
   ) +
   annotate(
@@ -174,13 +171,16 @@ ggplot() +
     x = 0.75,
     y = 0.95,
     label = "no connection\n(independence)",
-    colour = "#eb6834",
     size = 3.6
   ) +
   xlim(-0.6, 4.6) +
   ylim(-0.95, 1.6) +
-  labs(title = "What an instrument needs: the blue arrows, and not the dashed lines") +
-  theme_void()
+  labs(
+    title = "What an instrument needs",
+    subtitle = "The blue arrows, and not the dashed lines"
+  ) +
+  theme_void() +
+  theme(plot.margin = margin(10, 10, 10, 10))
 ```
 
 ### Step 2: the conditions
@@ -199,10 +199,13 @@ $$\hat\beta_{IV} = \frac{\bar y_{\text{near}} - \bar y_{\text{far}}}{\bar s_{\te
 The numerator is the effect of the instrument on the outcome (the **reduced form**), the denominator its effect on schooling (the **first stage**).
 
 ```{r wald}
-c(
-  reduced_form = diff(by_near$lwage),
-  first_stage = diff(by_near$educ),
-  Wald = diff(by_near$lwage) / diff(by_near$educ)
+round(
+  c(
+    reduced_form = diff(by_near$lwage),
+    first_stage = diff(by_near$educ),
+    Wald = diff(by_near$lwage) / diff(by_near$educ)
+  ),
+  3
 )
 ```
 
@@ -378,13 +381,14 @@ ar_p <- function(b0) {
   r <- lm(fml(paste0("I(lwage - ", b0, " * educ)"), paste("nearc4 +", controls)), card)
   coef(summary(r))["nearc4", 4]
 }
-grid  <- seq(-0.05, 0.4, by = 0.005); p_grid <- sapply(grid, ar_p)
-edge  <- function(a, b) uniroot(function(v) ar_p(v) - 0.05, c(a, b))$root
+grid <- seq(-0.05, 0.4, by = 0.005)
+p_grid <- sapply(grid, ar_p)
+edge <- function(a, b) uniroot(function(v) ar_p(v) - 0.05, c(a, b))$root
 ci_ar <- c(edge(-0.05, beta[["educ"]]), edge(beta[["educ"]], 0.5))
-rbind(Wald = ci_iv, Anderson_Rubin = ci_ar)
+round(rbind(Wald = ci_iv, Anderson_Rubin = ci_ar), 3)
 ggplot(data.frame(grid, p_grid), aes(grid, p_grid)) +
   geom_line(colour = "#2a78d6", linewidth = 0.9) +
-  geom_hline(yintercept = 0.05, linetype = "dashed") +
+  geom_hline(yintercept = 0.05, linetype = "dashed", colour = "grey50") +
   geom_vline(xintercept = coef(ols)[["educ"]], colour = "#eb6834") +
   annotate(
     "text",
@@ -392,14 +396,13 @@ ggplot(data.frame(grid, p_grid), aes(grid, p_grid)) +
     y = 0.95,
     label = "least squares",
     hjust = 1,
-    colour = "#eb6834",
     size = 3.6
   ) +
   labs(
-    title = "Anderson-Rubin: p-value of every possible effect",
+    title = "Anderson–Rubin: p-value of every possible effect",
     subtitle = "Values above the dashed line (.05) form the 95% interval",
-    x = "effect of a year of schooling on the log wage",
-    y = "p"
+    x = "Effect of a year of schooling on the log wage",
+    y = "p-value"
   ) +
   theme_bw()
 ```
@@ -415,7 +418,8 @@ Card's result (IV higher than OLS) is typical for this literature. One explanati
 Where on the ladder did the instrument push? Schooling is the sum of steps, $s = \sum_k I(s \ge k)$, so the first stage can be split into steps:
 
 ```{r steps_chart, fig.height = 4.5}
-steps <- data.frame(k = 8:18); steps$effect <- steps$se <- NA
+steps <- data.frame(k = 8:18)
+steps$effect <- steps$se <- NA
 for (i in seq_along(steps$k)) {
   co <- coef(summary(lm(
     fml(paste0("I(educ >= ", steps$k[i], ")"), paste("nearc4 +", controls)),
@@ -425,14 +429,16 @@ for (i in seq_along(steps$k)) {
   steps$se[i] <- co[2]
 }
 ggplot(steps, aes(k, effect)) +
-  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") +
   geom_linerange(aes(ymin = effect - 1.96 * se, ymax = effect + 1.96 * se), colour = "#2a78d6") +
   geom_point(colour = "#2a78d6", size = 2.4) +
   scale_x_continuous(breaks = 8:18) +
+  scale_y_continuous(labels = scales::label_number(scale = 100)) +
   labs(
     title = "Effect of a college nearby on reaching at least k years",
-    x = "years of schooling, k",
-    y = "change in the share of men"
+    subtitle = "With 95% confidence intervals",
+    x = "Years of schooling, k",
+    y = "Change in the share of men\n(percentage points)"
   ) +
   theme_bw()
 all_steps <- sum(sapply((min(card$educ) + 1):max(card$educ), function(k) {
@@ -556,35 +562,38 @@ $$\hat\beta(\gamma) = \frac{\text{reduced form} - \gamma}{\text{first stage}}$$
 (Conley et al., 2012, develop this idea.)
 
 ```{r sensitivity_chart}
-rf <- coef(reduced_form)[["nearc4"]]; fs <- coef(first_stage)[["nearc4"]]
+rf <- coef(reduced_form)[["nearc4"]]
+fs <- coef(first_stage)[["nearc4"]]
 gamma <- seq(0, 0.06, length.out = 100)
 g_ols <- rf - coef(ols)[["educ"]] * fs
 ggplot(data.frame(gamma, b = (rf - gamma) / fs), aes(gamma, b)) +
   geom_line(colour = "#2a78d6", linewidth = 1) +
   geom_hline(yintercept = coef(ols)[["educ"]], colour = "#eb6834") +
-  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") +
   annotate(
     "text",
     x = 0.058,
     y = coef(ols)[["educ"]] + 0.008,
     label = "least squares",
     hjust = 1,
-    colour = "#eb6834",
     size = 3.6
   ) +
   labs(
     title = "IV estimate, if the instrument also had a direct effect on wages",
-    x = "direct effect of a college nearby on the log wage",
-    y = "effect of a year of schooling"
+    x = "Direct effect of a college nearby on the log wage",
+    y = "Effect of a year of schooling (log wage)"
   ) +
   theme_bw()
-cbind(
-  value = c(
-    reduced_form = rf,
-    first_stage = fs,
-    gamma_for_the_OLS_result = g_ols,
-    gamma_for_zero = rf
-  )
+round(
+  cbind(
+    value = c(
+      reduced_form = rf,
+      first_stage = fs,
+      gamma_for_the_OLS_result = g_ols,
+      gamma_for_zero = rf
+    )
+  ),
+  4
 )
 ```
 

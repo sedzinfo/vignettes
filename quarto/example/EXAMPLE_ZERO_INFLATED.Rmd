@@ -58,10 +58,10 @@ phd <- with(
   )
 )
 str(phd)
-c(
+data.frame(
   students = nrow(phd),
-  mean = mean(phd$articles),
-  variance = var(phd$articles),
+  mean = round(mean(phd$articles), 2),
+  variance = round(var(phd$articles), 2),
   zeros = sum(phd$articles == 0)
 )
 ```
@@ -76,7 +76,11 @@ c(
 ggplot(phd, aes(articles)) +
   geom_bar(fill = "#2a78d6") +
   scale_x_continuous(breaks = 0:19) +
-  labs(title = "Articles of 915 PhD students", x = "articles in three years", y = "students") +
+  labs(
+    title = "Articles of 915 PhD students",
+    x = "Articles in the last three years of the PhD",
+    y = "Students"
+  ) +
   theme_bw()
 expected_zero <- dpois(0, mean(phd$articles)) * nrow(phd)
 expected_zero
@@ -205,7 +209,8 @@ expected <- list(
   Poisson = sapply(0:kmax, function(j) sum(dpois(j, fitted(pois)))),
   ZIP     = colSums(predict(zip, type = "prob"))[1:(kmax + 1)],
   NB      = sapply(0:kmax, function(j) sum(dnbinom(j, mu = fitted(nb), size = nb$theta))),
-  ZINB    = colSums(predict(zinb, type = "prob"))[1:(kmax + 1)])
+  ZINB    = colSums(predict(zinb, type = "prob"))[1:(kmax + 1)]
+)
 observed <- sapply(0:kmax, function(j) sum(y == j))
 roots <- do.call(
   rbind,
@@ -225,7 +230,7 @@ ggplot(roots, aes(count)) +
     aes(xmin = count - 0.4, xmax = count + 0.4, ymin = bottom, ymax = top),
     fill = "grey75"
   ) +
-  geom_hline(yintercept = 0) +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.5) +
   geom_line(aes(y = top, colour = model), linewidth = 0.9) +
   geom_point(aes(y = top, colour = model), size = 1.8) +
   facet_wrap(~model) +
@@ -233,8 +238,9 @@ ggplot(roots, aes(count)) +
   scale_x_continuous(breaks = 0:kmax) +
   labs(
     title = "Rootograms: observed bars hanging from the expected curve",
-    x = "articles",
-    y = "square root of the frequency"
+    subtitle = "Bars ending above the dashed zero line: fewer students than expected",
+    x = "Articles",
+    y = "Number of students (square root)"
   ) +
   theme_bw()
 ```
@@ -290,13 +296,11 @@ gains <- replicate(200, {
   }
 })
 p_boot <- (1 + sum(gains >= gain, na.rm = TRUE)) / (1 + sum(!is.na(gains)))
-cbind(
-  value = c(
-    our_gain = gain,
-    mean_gain_without_inflation = mean(gains, na.rm = TRUE),
-    p = p_boot,
-    failed = sum(is.na(gains))
-  )
+data.frame(
+  our_gain = round(gain, 2),
+  mean_gain_without_inflation = round(mean(gains, na.rm = TRUE), 2),
+  p = round(p_boot, 3),
+  failed = sum(is.na(gains))
 )
 ```
 
@@ -310,9 +314,9 @@ The zero part depends almost entirely on the mentor. Students whose mentors publ
 
 ```{r mentor_chart}
 grid <- data.frame(female = 0, married = 1, kids = 0, prestige = 3, mentor = 0:30)
-grid$zero  <- predict(zinb, grid, type = "zero")
-grid$ZINB  <- predict(zinb, grid, type = "response")
-grid$NB    <- predict(nb, grid, type = "response")
+grid$zero <- predict(zinb, grid, type = "zero")
+grid$ZINB <- predict(zinb, grid, type = "response")
+grid$NB <- predict(nb, grid, type = "response")
 long <- rbind(
   data.frame(mentor = grid$mentor, articles = grid$ZINB, model = "ZINB"),
   data.frame(mentor = grid$mentor, articles = grid$NB, model = "NB")
@@ -340,16 +344,20 @@ ggplot(long, aes(mentor, articles, colour = model)) +
   coord_cartesian(xlim = c(0, 30)) +
   labs(
     title = "Expected articles and the mentor's articles",
-    subtitle = "Points: mean of all students in groups of mentors. Lines: a married man without children",
-    x = "articles of the mentor",
-    y = "articles of the student"
+    subtitle = paste(
+      "Points: mean of all students in groups of mentors.",
+      "Lines: a married man without children",
+      sep = "\n"
+    ),
+    x = "Articles of the mentor",
+    y = "Articles of the student"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
 certain <- sum(predict(zinb, type = "zero")) # expected number of certain zeros
 # P(certain zero | 0 articles)
 posterior <- predict(zinb, type = "zero") / predict(zinb, type = "prob")[, 1]
-c(certain_zeros = certain, share_among_those_with_0 = mean(posterior[y == 0]))
+round(c(certain_zeros = certain, share_among_those_with_0 = mean(posterior[y == 0])), 2)
 ```
 
 By the ZINB, about `r f0(certain)` of the 915 students are certain zeros, which is `r pct(mean(posterior[y == 0]))` of those with no article. What the zero part has found may simply be a **bend**. The log of the expected count is not a straight line in the mentor's articles: it rises quickly at first and then slowly. The NB has to use one slope for all, and the zero part offers a way to bend the curve near zero. Give the NB a bend of its own, and compare again:
@@ -385,7 +393,7 @@ false_zip <- replicate(200, {
   z0 <- suppressWarnings(zeroinfl(formula(zip), data = d))
   c(zip_wins = AIC(z0) < AIC(p0), certain_zeros = mean(predict(z0, type = "zero")))
 })
-rowMeans(false_zip)
+round(rowMeans(false_zip), 3)
 ```
 
 ZIP beats Poisson in `r pct(mean(false_zip["zip_wins", ]))` of the data sets, and it declares `r pct(mean(false_zip["certain_zeros", ]))` of the students to be certain zeros on average. There were **none**. Beating Poisson proves overdispersion, not two kinds of zeros.

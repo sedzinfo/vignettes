@@ -27,9 +27,12 @@ The students are not 7,185 independent people. They come in **groups**: students
 A **multilevel model** handles both. It has one equation for the students (level 1) and one for the schools (level 2). The same models are also called **hierarchical linear models** (HLM), **mixed (effects) models** and **random-effects models**. They are not the same as "hierarchical regression" in the sense of entering predictors in blocks and testing $\Delta R^2$, which has its own tutorial: [Hierarchical Regression](EXAMPLE_HIERARCHICAL_REGRESSION.Rmd).
 
 ```{r packages}
-library(nlme)       # lme(): multilevel models (comes with R)
+library(nlme) # lme(): multilevel models (comes with R)
 library(ggplot2)
-library(patchwork)  # put plots side by side
+library(patchwork) # put plots side by side
+
+# the same color for each sector in every figure
+sector_colours <- c(Public = "#2a78d6", Catholic = "#eb6834")
 ```
 
 ---
@@ -80,38 +83,58 @@ Eight schools, chosen at random, four of each sector. Each point is a student, a
 
 ```{r eight_schools, fig.height = 5.5}
 set.seed(3)
-pick <- c(sample(unique(as.character(hsb$school[hsb$sector == "Public"])), 4),
-          sample(unique(as.character(hsb$school[hsb$sector == "Catholic"])), 4))
+pick <- c(
+  sample(unique(as.character(hsb$school[hsb$sector == "Public"])), 4),
+  sample(unique(as.character(hsb$school[hsb$sector == "Catholic"])), 4)
+)
 few <- subset(hsb, school %in% pick)
-few$label <- with(few, paste0(sector, " school ", school, "\n(", ave(math, school, FUN = length), " students)"))
+few$label <- with(
+  few,
+  paste0(sector, " school ", school, "\n(", ave(math, school, FUN = length), " students)")
+)
 ggplot(few, aes(ses, math)) +
   geom_point(alpha = 0.5, size = 1.2, colour = "grey40") +
-  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, aes(colour = sector), linewidth = 1.1) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, aes(colour = sector), linewidth = 1) +
   facet_wrap(~label, ncol = 4) +
-  scale_colour_manual(values = c(Public = "#0082c8", Catholic = "#E74C3C")) +
-  labs(title = "Maths score against family SES in eight schools", x = "SES", y = "maths score") +
+  scale_colour_manual(values = sector_colours) +
+  labs(
+    title = "Math score against family SES in eight schools",
+    x = "Family SES",
+    y = "Math score"
+  ) +
+  theme_bw() +
   theme(legend.position = "none")
 ```
 
 All 160 schools, one line per school, drawn over the range of `ses_within` of its students:
 
 ```{r all_schools}
-per_school <- lmList(math ~ ses_within | school, data = hsb)   # an ordinary regression in every school
+# an ordinary regression in every school
+per_school <- lmList(math ~ ses_within | school, data = hsb)
 ols <- data.frame(school = rownames(coef(per_school)), coef(per_school), check.names = FALSE)
 names(ols)[2:3] <- c("intercept", "slope")
 ols$sector <- MathAchSchool$Sector[match(ols$school, MathAchSchool$School)]
-ols$n      <- as.numeric(table(hsb$school)[ols$school])
+ols$n <- as.numeric(table(hsb$school)[ols$school])
 rng <- aggregate(ses_within ~ school, hsb, range)
 ols$x0 <- rng$ses_within[match(ols$school, rng$school), 1]
 ols$x1 <- rng$ses_within[match(ols$school, rng$school), 2]
 
 ggplot(ols) +
-  geom_segment(aes(x = x0, xend = x1, y = intercept + slope * x0, yend = intercept + slope * x1, colour = sector),
-               alpha = 0.45) +
+  geom_segment(
+    aes(
+      x = x0, xend = x1, y = intercept + slope * x0, yend = intercept + slope * x1,
+      colour = sector
+    ),
+    alpha = 0.45
+  ) +
   facet_wrap(~sector) +
-  scale_colour_manual(values = c(Public = "#0082c8", Catholic = "#E74C3C")) +
-  labs(title = "One regression line per school", x = "SES compared with schoolmates (ses_within)",
-       y = "maths score") +
+  scale_colour_manual(values = sector_colours) +
+  labs(
+    title = "One regression line per school",
+    x = "SES compared with schoolmates",
+    y = "Math score"
+  ) +
+  theme_bw() +
   theme(legend.position = "none")
 ```
 
@@ -213,13 +236,15 @@ summary(m1)$tTable
 VarCorr(m1)
 ```
 
-Within a school, a student one SD higher in SES than their schoolmates scores about **`r round(fixef(m1)["ses_within"], 2)` points** higher.
+Within a school, a student one unit higher in SES than their schoolmates scores about **`r round(fixef(m1)["ses_within"], 2)` points** higher.
 
 How much did SES explain? Compare the variances with the null model. The proportion by which a variance shrinks is the multilevel version of $R^2$, one for each level:
 
 ```{r r2_level1}
-c(sigma2_null = unname(sigma2), sigma2_step1 = unname(vc(m1)["Residual"]),
-  level1_R2 = unname(1 - vc(m1)["Residual"] / sigma2))
+round(c(
+  sigma2_null = unname(sigma2), sigma2_step1 = unname(vc(m1)["Residual"]),
+  level1_R2 = unname(1 - vc(m1)["Residual"] / sigma2)
+), 3)
 ```
 
 SES explains about `r round(100 * (1 - vc(m1)["Residual"] / sigma2), 1)`% of the differences between students of the same school. The school variance $\tau_{00}$ did not go down (`r round(vc(m1)["(Intercept)"], 2)`, against `r round(tau00, 2)`): it cannot, because `ses_within` has the same mean, 0, in every school. To explain why schools differ we need school-level predictors (section 7).
@@ -262,8 +287,11 @@ The *p* value is **conservative** (too large). The test asks whether $\tau_{11} 
 
 ```{r lrt_boundary}
 LR <- lrt$L.Ratio[2]
-c(p_naive = pchisq(LR, df = 2, lower.tail = FALSE),
-  p_mixture = 0.5 * pchisq(LR, df = 1, lower.tail = FALSE) + 0.5 * pchisq(LR, df = 2, lower.tail = FALSE))
+round(c(
+  p_naive = pchisq(LR, df = 2, lower.tail = FALSE),
+  p_mixture = 0.5 * pchisq(LR, df = 1, lower.tail = FALSE) +
+    0.5 * pchisq(LR, df = 2, lower.tail = FALSE)
+), 4)
 ```
 
 Either way, the SES gap **does** differ between schools.
@@ -285,27 +313,45 @@ Read it row by row. The first test (`1 vs 2`) asks whether schools differ at all
 The model gives an estimate of the intercept and slope of every school (`coef(m2)`). They are **not** the same as the separate regressions of section 2:
 
 ```{r shrinkage, fig.height = 4.8}
-eb <- coef(m2)                                   # the multilevel estimate for each school
+eb <- coef(m2) # the multilevel estimate for each school
 ols$intercept_mlm <- eb[ols$school, "(Intercept)"]
-ols$slope_mlm     <- eb[ols$school, "ses_within"]
+ols$slope_mlm <- eb[ols$school, "ses_within"]
 g <- fixef(m2)
 s1 <- ggplot(ols, aes(intercept, intercept_mlm, size = n)) +
-  geom_abline(linetype = "dashed") +
-  geom_hline(yintercept = g[1], colour = "#E74C3C") +
-  geom_point(alpha = 0.5, colour = "#0082c8") +
+  geom_abline(linetype = "dashed", colour = "grey50") +
+  geom_hline(yintercept = g[1], colour = "#eb6834") +
+  geom_point(alpha = 0.5, colour = "grey40") +
   scale_size_area(max_size = 3.5) +
-  labs(title = "Intercepts (school averages)", x = "separate regression", y = "multilevel model", size = "students")
+  labs(
+    title = "Intercepts (school averages)",
+    x = "Separate regression",
+    y = "Multilevel model",
+    size = "Students"
+  ) +
+  theme_bw()
 s2 <- ggplot(ols, aes(slope, slope_mlm, size = n)) +
-  geom_abline(linetype = "dashed") +
-  geom_hline(yintercept = g[2], colour = "#E74C3C") +
-  geom_point(alpha = 0.5, colour = "#0082c8") +
+  geom_abline(linetype = "dashed", colour = "grey50") +
+  geom_hline(yintercept = g[2], colour = "#eb6834") +
+  geom_point(alpha = 0.5, colour = "grey40") +
   scale_size_area(max_size = 3.5) +
-  labs(title = "SES slopes", x = "separate regression", y = "multilevel model", size = "students")
-s1 + s2 + plot_layout(guides = "collect")   # one legend for both panels
-round(rbind(separate_regressions = range(ols$slope), multilevel_model = range(ols$slope_mlm)), 2)
+  labs(
+    title = "SES slopes",
+    x = "Separate regression",
+    y = "Multilevel model",
+    size = "Students"
+  ) +
+  theme_bw()
+# one legend for both panels
+s1 + s2 + plot_layout(guides = "collect") & theme(legend.position = "bottom")
+slope_range <- rbind(
+  separate_regressions = range(ols$slope),
+  multilevel_model = range(ols$slope_mlm)
+)
+colnames(slope_range) <- c("lowest", "highest")
+round(slope_range, 2)
 ```
 
-The multilevel estimates are pulled from the dashed diagonal (each school on its own) towards the red line (the average of all schools). This is called **shrinkage**, and the estimates are called **empirical Bayes** estimates. For a school average in the random-intercept model the formula is:
+The multilevel estimates are pulled from the dashed diagonal (each school on its own) towards the orange line (the average of all schools). This is called **shrinkage**, and the estimates are called **empirical Bayes** estimates. For a school average in the random-intercept model the formula is:
 
 $$\hat\beta_{0j} = \lambda_j\,\bar y_j + (1 - \lambda_j)\,\hat\gamma_{00}, \qquad \lambda_j = \frac{\tau_{00}}{\tau_{00} + \sigma^2 / n_j}$$
 
@@ -317,7 +363,7 @@ lambda <- tau00 / (tau00 + sigma2 / n_j)
 round(c(smallest_school = min(lambda), median = median(lambda), largest_school = max(lambda)), 2)
 ```
 
-The **slopes** shrink much more than the intercepts. A slope estimated from 14 to 67 students is very noisy, and the slopes truly differ only a little ($\sqrt{\tau_{11}}$ = `r round(sqrt(tau11), 2)`), so most of the spread of the separate slopes (from `r round(min(ols$slope), 1)` to `r round(max(ols$slope), 1)`) is noise. The model keeps the part it believes is real (from `r round(min(ols$slope_mlm), 1)` to `r round(max(ols$slope_mlm), 1)`). The negative slopes of a few small schools were flukes.
+The **slopes** shrink much more than the intercepts. A slope estimated from 14 to 67 students is very noisy, and the slopes truly differ only a little ($\sqrt{\tau_{11}}$ = `r round(sqrt(tau11), 2)`), so most of the spread of the separate slopes (from `r round(min(ols$slope), 1)` to `r round(max(ols$slope), 1)`) is noise. The model keeps the part it believes is real (from `r round(min(ols$slope_mlm), 1)` to `r round(max(ols$slope_mlm), 1)`). The negative slopes of `r sum(ols$slope < 0)` schools were flukes: in the model every school's slope is positive.
 
 ---
 
@@ -341,10 +387,10 @@ VarCorr(m3)
 
 The two SES coefficients are very different:
 
-- **Within** a school, one SD more family SES goes with `r round(fixef(m3)["ses_within"], 2)` points more.
-- **Between** schools, a school whose students are on average one SD better off scores `r round(fixef(m3)["ses_school"], 2)` points higher.
+- **Within** a school, one unit more family SES goes with `r round(fixef(m3)["ses_within"], 2)` points more.
+- **Between** schools, a school whose students are on average one unit of SES better off scores `r round(fixef(m3)["ses_school"], 2)` points higher.
 
-The difference is the **contextual effect**: the extra score that comes from being in a better-off school, for two students with the **same** family SES. To get it directly, with its own standard error, use the uncentred SES together with the school mean (Raudenbush & Bryk, 2002). There the school-mean coefficient **is** the contextual effect:
+The difference is the **contextual effect**: the extra score that comes from being in a better-off school, for two students with the **same** family SES. To get it directly, with its own standard error, use the uncentered SES together with the school mean (Raudenbush & Bryk, 2002). There the school-mean coefficient **is** the contextual effect:
 
 ```{r contextual}
 m_ctx <- lme(math ~ ses + ses_school, random = ~ 1 | school, data = hsb)
@@ -405,18 +451,28 @@ No (*p* = `r round(anova(m4_no_slope, m4)[2, "p-value"], 2)`, and still clearly 
 The model's predictions show the pattern:
 
 ```{r predictions}
-grid <- expand.grid(ses_within = seq(-2, 2, length.out = 50), sector = c("Public", "Catholic"),
-                    ses_school = c(-0.5, 0, 0.5))
+grid <- expand.grid(
+  ses_within = seq(-2, 2, length.out = 50), sector = c("Public", "Catholic"),
+  ses_school = c(-0.5, 0, 0.5)
+)
 grid$sector <- factor(grid$sector, levels = levels(hsb$sector))
-grid$math <- predict(m4, newdata = grid, level = 0)        # level = 0: the fixed effects, for a typical school
-grid$school_ses <- factor(grid$ses_school, labels = c("poorer schools (mean SES -0.5)", "average schools (0)",
-                                                      "richer schools (+0.5)"))
+# level = 0: the fixed effects, for a typical school
+grid$math <- predict(m4, newdata = grid, level = 0)
+grid$school_ses <- factor(
+  grid$ses_school,
+  labels = c("Poorer schools (mean SES -0.5)", "Average schools (0)", "Richer schools (+0.5)")
+)
 ggplot(grid, aes(ses_within, math, colour = sector)) +
-  geom_line(linewidth = 1.1) +
+  geom_line(linewidth = 1) +
   facet_wrap(~school_ses) +
-  scale_colour_manual(values = c(Public = "#0082c8", Catholic = "#E74C3C")) +
-  labs(title = "Predicted maths score: the SES gap is smaller in Catholic schools",
-       x = "SES compared with schoolmates", y = "predicted maths score", colour = NULL) +
+  scale_colour_manual(values = sector_colours) +
+  labs(
+    title = "Predicted math score: the SES gap is smaller in Catholic schools",
+    x = "SES compared with schoolmates",
+    y = "Predicted math score",
+    colour = NULL
+  ) +
+  theme_bw() +
   theme(legend.position = "bottom")
 ```
 
@@ -464,15 +520,24 @@ A multilevel model assumes, at **each** level, normally distributed random parts
 ```{r diagnostics, fig.height = 6.5}
 d <- data.frame(fitted = fitted(m4), residual = resid(m4, type = "normalized"))
 re <- ranef(m4)
-qq <- function(x, title) ggplot(data.frame(x = x), aes(sample = x)) +
-  stat_qq(alpha = 0.4, colour = "#0082c8") + stat_qq_line() +
-  labs(title = title, x = "normal quantiles", y = "sample quantiles")
+qq <- function(x, title) {
+  ggplot(data.frame(x = x), aes(sample = x)) +
+    stat_qq(alpha = 0.4, colour = "grey40") +
+    stat_qq_line(colour = "#2a78d6") +
+    labs(title = title, x = "Normal quantiles", y = "Sample quantiles") +
+    theme_bw()
+}
 d1 <- ggplot(d, aes(fitted, residual)) +
-  geom_point(alpha = 0.15, size = 0.8) +
-  geom_hline(yintercept = 0, colour = "#E74C3C") +
-  labs(title = "Student residuals against fitted", x = "fitted maths score", y = "standardised residual")
-(d1 + qq(d$residual, "Student residuals")) / (qq(re[, "(Intercept)"], "School intercepts (u0)") +
-                                              qq(re[, "ses_within"], "School slopes (u1)"))
+  geom_point(alpha = 0.15, size = 0.8, colour = "grey40") +
+  geom_hline(yintercept = 0, colour = "#2a78d6") +
+  labs(
+    title = "Student residuals against fitted",
+    x = "Fitted math score",
+    y = "Standardized residual"
+  ) +
+  theme_bw()
+(d1 + qq(d$residual, "Student residuals")) /
+  (qq(re[, "(Intercept)"], "School intercepts (u0)") + qq(re[, "ses_within"], "School slopes (u1)"))
 ```
 
 - **Student residuals against fitted**: a band around 0 with no curve in it. Its sharp upper edge on the right is the **ceiling** of the test: the top score is 25, so a student predicted to score 20 cannot be more than 5 points above the prediction. The lower edge on the left is the floor, for the same reason.

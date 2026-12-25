@@ -88,12 +88,14 @@ Two things stand out. The record wiggles up and down every year: that is the **s
 
 ```{r look_residuals}
 ggplot(co2, aes(date, resid(linear))) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.4, linetype = "dashed") +
   geom_line(colour = "grey35", linewidth = 0.3) +
   scale_x_continuous(breaks = seq(1960, 2020, 10)) +
-  labs(title = "What the straight line misses",
-       subtitle = "Residuals: measured CO₂ minus the straight line",
-       x = NULL, y = "residual (ppm)") +
+  labs(
+    title = "What the straight line misses",
+    subtitle = "Residuals: measured CO₂ minus the straight line",
+    x = NULL, y = "residual (ppm)"
+  ) +
   theme_bw()
 ```
 
@@ -107,7 +109,7 @@ growth   <- data.frame(year = annual$year[-1], rise = diff(annual$ppm))
 head(growth, 3)
 tail(growth, 3)
 early  <- mean(growth$rise[growth$year <= 1969])
-recent <- mean(growth$rise[growth$year >= 2016])
+recent <- mean(tail(growth$rise, 10)) # the last ten complete years
 ```
 
 In the 1960s CO₂ rose by `r f2(early)` ppm a year on average; in the last ten years, by `r f2(recent)` ppm a year. The rise is speeding up.
@@ -177,10 +179,14 @@ The yearly rise that each model implies, against the measured rise:
 
 ```{r growth_chart}
 bc <- coef(lm(ppm ~ t + I(t^2) + I(t^3), data = co2))
-s  <- growth$year - 2000
-implied <- rbind(data.frame(year = growth$year, rise = rise_at(growth$year), model = "Quadratic"),
-                 data.frame(year = growth$year, rise = bc[2] + 2 * bc[3] * s + 3 * bc[4] * s^2,
-                            model = "Cubic"))
+s <- growth$year - 2000
+implied <- rbind(
+  data.frame(year = growth$year, rise = rise_at(growth$year), model = "Quadratic"),
+  data.frame(
+    year = growth$year, rise = bc[2] + 2 * bc[3] * s + 3 * bc[4] * s^2,
+    model = "Cubic"
+  )
+)
 implied$model <- factor(implied$model, levels = c("Quadratic", "Cubic"))
 
 ggplot(growth, aes(year, rise)) +
@@ -188,9 +194,14 @@ ggplot(growth, aes(year, rise)) +
   geom_line(data = implied, aes(colour = model), linewidth = 0.9) +
   scale_colour_manual(values = c(Quadratic = degree_colours[["2"]], Cubic = degree_colours[["3"]])) +
   scale_x_continuous(breaks = seq(1960, 2020, 10)) +
-  labs(title = "How much CO₂ rises each year",
-       subtitle = "Points: the measured rise from one year's mean to the next. Lines: the slope of each model.",
-       x = NULL, y = "rise (ppm per year)", colour = NULL) +
+  labs(
+    title = "How much CO₂ rises each year",
+    subtitle = paste0(
+      "Points: the measured rise from one year's mean to the next.\n",
+      "Lines: the slope of each model."
+    ),
+    x = NULL, y = "rise (ppm per year)", colour = NULL
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -202,17 +213,22 @@ The quadratic says that the yearly rise grows in a straight line; the cubic lets
 Why years since 2000, and not the year itself? Fit the same quadratic three ways:
 
 ```{r three_ways}
-raw_year   <- lm(ppm ~ date + I(date^2), data = co2)   # the year itself: 1958.2 ... 2026.8
-orthogonal <- lm(ppm ~ poly(date, 2), data = co2)      # orthogonal polynomials
-rbind(raw_year = coef(raw_year), centred = coef(quadratic), orthogonal = coef(orthogonal))
+raw_year <- lm(ppm ~ date + I(date^2), data = co2) # the year itself: 1958.2 to the latest month
+orthogonal <- lm(ppm ~ poly(date, 2), data = co2) # orthogonal polynomials
+rbind(raw_year = coef(raw_year), centered = coef(quadratic), orthogonal = coef(orthogonal))
 
 # the three give the same fitted curve
-c(max(abs(fitted(raw_year) - fitted(quadratic))), max(abs(fitted(orthogonal) - fitted(quadratic))))
+c(
+  raw_year = max(abs(fitted(raw_year) - fitted(quadratic))),
+  orthogonal = max(abs(fitted(orthogonal) - fitted(quadratic)))
+)
 
 # but their predictors are very different
-c(raw_year = cor(co2$date, co2$date^2), centred = cor(co2$t, co2$t^2))
-c(raw_year = kappa(model.matrix(raw_year)), centred = kappa(model.matrix(quadratic)),
-  orthogonal = kappa(model.matrix(orthogonal)))
+c(raw_year = cor(co2$date, co2$date^2), centered = cor(co2$t, co2$t^2))
+c(
+  raw_year = kappa(model.matrix(raw_year)), centered = kappa(model.matrix(quadratic)),
+  orthogonal = kappa(model.matrix(orthogonal))
+)
 ```
 
 - **The fitted curve is the same** in all three: they are the same model, written differently.
@@ -231,16 +247,18 @@ Fit degrees 1 to 6 and compare each with the one before:
 ```{r degrees}
 # ppm ~ poly(t, 1, raw = TRUE), ppm ~ poly(t, 2, raw = TRUE), ...: raw powers of t
 formulas <- lapply(1:8, function(k) as.formula(paste0("ppm ~ poly(t, ", k, ", raw = TRUE)")))
-fits     <- lapply(formulas[1:6], lm, data = co2)
-f_tests  <- do.call(anova, fits)
+fits <- lapply(formulas[1:6], lm, data = co2)
+f_tests <- do.call(anova, fits)
 f_tests
 
-degrees <- data.frame(degree = 1:6,
-                      R2     = sapply(fits, function(f) summary(f)$r.squared),
-                      sd     = sapply(fits, sigma),
-                      AIC    = sapply(fits, AIC),
-                      BIC    = sapply(fits, BIC))
-degrees
+degrees <- data.frame(
+  degree = 1:6,
+  R2 = sapply(fits, function(f) summary(f)$r.squared),
+  sd = sapply(fits, sigma),
+  AIC = sapply(fits, AIC),
+  BIC = sapply(fits, BIC)
+)
+print(degrees, digits = 5)
 ```
 
 Every extra degree is "significant" up to degree `r max(which(f_tests$"Pr(>F)" < .05))`, and AIC keeps falling. But look at the size of the gains: the residual standard deviation goes from `r f2(sigma(fits[[1]]))` ppm for the straight line to `r f2(sigma(fits[[2]]))` for the quadratic, and then only to `r f2(sigma(fits[[6]]))` at degree 6. With `r num(nrow(co2))` months even tiny improvements are significant, and section 7 shows that these *p* values are too small anyway. The extra degrees bend the curve around wiggles of the past, such as the slower rise of the early 1990s.
@@ -255,7 +273,6 @@ future <- subset(co2, date >= 2007)
 forward_fits <- lapply(formulas, lm, data = past)
 forward_rmse <- sapply(forward_fits, function(f) sqrt(mean((future$ppm - predict(f, future))^2)))
 round(setNames(forward_rmse, paste("degree", 1:8)), 1)
-best <- which.min(forward_rmse)
 ```
 
 ```{r forward_chart}
@@ -301,15 +318,17 @@ The residuals of the quadratic, month by month:
 
 ```{r seasonal_chart}
 co2$trend_residual <- resid(quadratic)
-co2$month_name     <- factor(month.abb[co2$month], levels = month.abb)
+co2$month_name <- factor(month.abb[co2$month], levels = month.abb)
 
 ggplot(co2, aes(month_name, trend_residual)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.4, linetype = "dashed") +
   geom_boxplot(fill = "grey90", colour = "grey30", outlier.size = 0.8) +
-  labs(title = "The residuals of the quadratic trend, by month",
-       x = NULL, y = "residual (ppm)") +
+  labs(
+    title = "The residuals of the quadratic trend, by month",
+    x = NULL, y = "residual (ppm)"
+  ) +
   theme_bw()
-cycle <- tapply(co2$trend_residual, co2$month, mean)   # the mean residual of each month, 1 to 12
+cycle <- tapply(co2$trend_residual, co2$month, mean) # the mean residual of each month, 1 to 12
 ```
 
 CO₂ peaks in `r month.name[which.max(cycle)]` and is lowest in `r month.name[which.min(cycle)]`, `r f1(max(cycle) - min(cycle))` ppm apart on average. In the Northern Hemisphere, which holds most of the world's land and plants, plants take up CO₂ as they grow in spring and summer, and release it as leaves decay in autumn and winter.

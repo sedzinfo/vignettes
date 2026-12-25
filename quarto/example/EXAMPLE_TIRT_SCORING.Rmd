@@ -1540,13 +1540,14 @@ compute_logprior <- function(eta) {
 stopifnot(abs(psi_named["Teamwork", "Calm"]) < 0.15, psi_named["Teamwork", "Drive"] < -0.15, psi_named["Drive", "Calm"] > 0.15)
 ```
 
-```{r prior-maps, fig.height = 4.2}
+```{r prior-maps, fig.height = 3.6}
 #| code-fold: true
 plot_prior_pair <- function(i, j, lim = 3.2) {
   s <- pars$Psi[c(i, j), c(i, j)]
   s_inv <- solve(s)
   g <- expand.grid(a = seq(-lim, lim, length.out = 181), b = seq(-lim, lim, length.out = 181))
-  g$d <- exp(-(s_inv[1, 1] * g$a^2 + 2 * s_inv[1, 2] * g$a * g$b + s_inv[2, 2] * g$b^2) / 2) / (2 * pi * sqrt(det(s)))
+  g$d <- exp(-(s_inv[1, 1] * g$a^2 + 2 * s_inv[1, 2] * g$a * g$b + s_inv[2, 2] * g$b^2) / 2) /
+    (2 * pi * sqrt(det(s)))
   plot <- ggplot(g, aes(a, b, z = d)) +
     geom_contour_filled(bins = 7, show.legend = FALSE) +
     scale_fill_manual(values = blue_ramp[1:7]) +
@@ -1555,10 +1556,13 @@ plot_prior_pair <- function(i, j, lim = 3.2) {
       title = sprintf("%s and %s", traits[[i]], traits[[j]]),
       subtitle = sprintf("correlation %s", format_signed(x = s[1, 2])),
       x = traits[[i]], y = traits[[j]]
-    )
+    ) +
+    # a panel's title smaller than the figure's, as the panel titles of the maps in Chapter 8
+    theme(plot.title = element_text(size = rel(0.8)), plot.subtitle = element_text(size = rel(0.8)))
   return(plot)
 }
-(plot_prior_pair(i = "trait1", j = "trait2") | plot_prior_pair(i = "trait1", j = "trait3") | plot_prior_pair(i = "trait2", j = "trait3")) +
+(plot_prior_pair(i = "trait1", j = "trait2") | plot_prior_pair(i = "trait1", j = "trait3") |
+  plot_prior_pair(i = "trait2", j = "trait3")) +
   plot_annotation(
     title = "The prior: how common each combination of trait levels is",
     subtitle = "Darker = more common. The hills lean along the correlations.",
@@ -1822,7 +1826,7 @@ hill3d <- hill3d |>
 finish_plotly(chart = hill3d, tools_to_remove = tools_3d)
 ```
 
-```{r posterior-maps, fig.height = 4.2}
+```{r posterior-maps, fig.height = 3.9}
 #| code-fold: true
 g <- expand.grid(e1 = seq(-2.8, 3.2, length.out = 141), e2 = seq(-3.6, 2.4, length.out = 141))
 eta_grid <- cbind(g$e1, g$e2, eta_sam[["Calm"]])
@@ -2300,7 +2304,7 @@ We built $F$ and $\nabla F$ from the formulas on this page. The climb above used
 max(abs(climb$par - unname(eta_sam)))
 ```
 
-They agree to `r formatC(max(abs(climb$par - unname(eta_sam))), format = "e", digits = 0)`; the last digits differ only because rwf inverts $\boldsymbol\Psi$ with its own routine and uses `log1p()`. We can also check the slope formula (9.2) against a brute-force slope, measured by nudging each trait a tiny bit:
+`r if (max(abs(climb$par - unname(eta_sam))) == 0) "They agree to the last digit, even though" else sprintf("They agree to %s; the last digits differ only because", formatC(max(abs(climb$par - unname(eta_sam))), format = "e", digits = 0))` rwf inverts $\boldsymbol\Psi$ with its own routine and uses `log1p()`. We can also check the slope formula (9.2) against a brute-force slope, measured by nudging each trait a tiny bit:
 
 ```{r gradient-check}
 compute_numeric_slope <- function(f, eta, y, h = 1e-6) {
@@ -2310,10 +2314,12 @@ compute_numeric_slope <- function(f, eta, y, h = 1e-6) {
     (f(e, y) - f(m, y)) / (2 * h)
   }))
 }
-rbind(
+slopes <- rbind(
   formula = compute_gradient(eta = c(0.5, -0.5, 0.2), y = y_sam),
   brute_force = compute_numeric_slope(f = compute_objective, eta = c(0.5, -0.5, 0.2), y = y_sam)
 )
+colnames(slopes) <- traits # the slopes in the direction of Teamwork, Drive and Calm
+slopes
 ```
 
 #### Safety net 1: missing answers
@@ -2557,7 +2563,7 @@ Never ignore that warning. And remember that `score_tirt_pattern()`, the one-per
 In this chapter
 
 - thurstonianIRT hands the scoring to lavaan
-- rwf matches lavaan exactly, if lavaan uses the same shortcut
+- rwf matches lavaan to about 0.0003, if lavaan uses the same shortcut
 - What lavaan does by default with triplets, and why it differs
 :::
 
@@ -2641,13 +2647,31 @@ generate_table(
 d_def <- abs(scores_all - lav_def[, colnames(scores_all)])
 n_def <- sum(apply(d_def, 1, max) > 0.05)
 # the paragraph below reads the table: one block passes, the eigenvalues have both signs, a positive one can still fail
-format_blocks <- function(b) {
-  return(paste(if (length(b) > 1) "blocks" else "block", knitr::combine_words(b, oxford_comma = FALSE)))
+# (true on Linux; on Windows blocks 2 and 4 pass and the signs agree with the test, so the words
+# follow the table: they need a block that passes, one that fails and eigenvalues of both signs)
+format_blocks <- function(b, verb = NULL) {
+  # "block 2" or "blocks 1, 3 and 4", followed by verb's singular or plural form when verb is given
+  result <- paste(
+    if (length(b) > 1) "blocks" else "block", knitr::combine_words(b, oxford_comma = FALSE)
+  )
+  if (!is.null(verb)) result <- paste(result, verb[[if (length(b) > 1) 2 else 1]])
+  return(result)
 }
-stopifnot(sum(blk$ok) == 1, any(blk$ev > 0), any(blk$ev < 0), any(blk$ev > 0 & !blk$ok))
+stopifnot(any(blk$ok), any(!blk$ok), any(blk$ev > 0), any(blk$ev < 0))
+positive_fails <- blk$block[blk$ev > 0 & !blk$ok]
+negative_passes <- blk$block[blk$ev < 0 & blk$ok]
+sign_note <- if (length(positive_fails) > 0) {
+  sprintf(
+    "Even a slightly positive eigenvalue is no guarantee (%s)", format_blocks(b = positive_fails)
+  )
+} else if (length(negative_passes) > 0) {
+  sprintf("Even a slightly negative eigenvalue can pass (%s)", format_blocks(b = negative_passes))
+} else {
+  "Here the blocks that pass are the ones with a positive eigenvalue, but that is no rule"
+}
 ```
 
-In plain words: lavaan's default treats `r format_blocks(b = blk$block[blk$ok])` differently from the other three blocks, by chance. In theory all four eigenvalues are 0 and all four tests fail. In the computer the eigenvalues are tiny numbers of either sign; `r format_blocks(b = blk$block[blk$ok])` passes and `r format_blocks(b = blk$block[!blk$ok])` fail. Even a slightly positive eigenvalue is no guarantee (`r format_blocks(b = blk$block[blk$ev > 0 & !blk$ok])`): at this size the eigenvalue calculation and the Cholesky test each make rounding errors of their own, and the two need not agree. Nothing about `r format_blocks(b = blk$block[blk$ok])` is special: its last digits happened to fall the right way, and another model, or another computer, could pass a different block.
+In plain words: lavaan's default treats `r format_blocks(b = blk$block[blk$ok])` differently from `r c("the other block", "the other two blocks", "the other three blocks")[sum(!blk$ok)]`, by chance. In theory all four eigenvalues are 0 and all four tests fail. In the computer the eigenvalues are tiny numbers of either sign; `r format_blocks(b = blk$block[blk$ok], verb = c("passes", "pass"))` and `r format_blocks(b = blk$block[!blk$ok], verb = c("fails", "fail"))`. `r sign_note`: at this size the eigenvalue calculation and the Cholesky test each make rounding errors of their own, and the two need not agree. Nothing about `r format_blocks(b = blk$block[blk$ok])` is special: `r if (sum(blk$ok) > 1) "their" else "its"` last digits happened to fall the right way, and another model, or another computer, could pass a different block.
 
 So lavaan's default scores some blocks jointly and others with the shortcut, by accident. Against rwf, the largest difference is `r format_number(x = max(d_def))`, and `r n_def` of the `r n_resp` respondents differ by more than 0.05 on at least one trait. The default is also much slower: timed while this page was built, it took `r format_number(x = t_def, d = 1)` seconds against `r format_number(x = t_li, d = 1)` for `local_independence = TRUE` and `r format_number(x = t_rwf, d = 1)` for rwf.
 
@@ -3107,7 +3131,7 @@ The second row of $\mathbf A$ is the sum of the other two, so $\operatorname{ran
 
 ### Appendix E · Software used {#appendix-e}
 
-Built with R `r getRversion()`, rwf's code as the site keeps it (`R/code_rwf.R`), thurstonianIRT `r as.character(packageVersion("thurstonianIRT"))` and lavaan `r as.character(packageVersion("lavaan"))`. The three-dimensional figures in Chapters 8 and 9 are drawn with plotly `r as.character(packageVersion("plotly"))`. The numbers on this page are recomputed every time it is rendered. If a future version of one of these packages changes its behavior, the text will show the new numbers, but the sentences around them may need a second look.
+Built with R `r getRversion()`, rwf's code as the site keeps it (`R/code_rwf.R`), thurstonianIRT `r as.character(packageVersion("thurstonianIRT"))` and lavaan `r as.character(packageVersion("lavaan"))`. The interactive figures, among them the three-dimensional ones in Chapters 8 and 9, are drawn with plotly `r as.character(packageVersion("plotly"))`. The numbers on this page are recomputed every time it is rendered. If a future version of one of these packages changes its behavior, the text will show the new numbers, but the sentences around them may need a second look.
 
 ## Acknowledgments
 

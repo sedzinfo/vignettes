@@ -31,10 +31,6 @@ event_colours <- c(`cancer (PCM)` = "#eb6834", `death without cancer` = "#2a78d6
 # number formats for the text
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
-# no leading zero
-nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
-pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
 num  <- function(x) trimws(format(x, big.mark = ","))
 pct  <- function(x, d = 1) paste0(formatC(100 * x, format = "f", digits = d), "%")
 ```
@@ -55,10 +51,11 @@ mgus$event <- factor(
   c("censored", "PCM", "death")
 )
 mgus <- subset(mgus, time > 0)
-mgus$age10 <- (mgus$age - 70) / 10; mgus$male <- as.integer(mgus$sex == "M")
+mgus$age10 <- (mgus$age - 70) / 10
+mgus$male <- as.integer(mgus$sex == "M")
 nrow(mgus)
 table(mgus$event)
-c(mean_age = mean(mgus$age), longest_follow_up = max(mgus$time))
+round(c(mean_age = mean(mgus$age), longest_follow_up = max(mgus$time)), 1)
 ```
 
 Each patient has **one** first event: the cancer (`PCM`), or `death` without it, or neither until the end of the study (`censored`). `age10` is the age at diagnosis in decades from 70, `male` the sex, and `mspike` the size of the abnormal protein in the blood (grams per deciliter), which is known to predict the cancer. Of `r num(nrow(mgus))` patients, `r sum(mgus$event == "PCM")` got the cancer, `r sum(mgus$event == "death")` died without it. (The other `r nrow(mgus2) - nrow(mgus)` of the `r num(nrow(mgus2))` are left out, because their M-spike was not measured.)
@@ -82,7 +79,7 @@ colnames(risk) <- paste(at, "years"); round(risk, 3)
 ```{r naive_chart}
 curves <- rbind(
   data.frame(time = km$time, risk = 1 - km$surv, what = "1 − Kaplan–Meier (deaths as censored)"),
-  data.frame(time = cif$time, risk = cif$pstate[, 2], what = "cumulative incidence of the cancer")
+  data.frame(time = cif$time, risk = cif$pstate[, 2], what = "Cumulative incidence of the cancer")
 )
 ggplot(curves, aes(time, risk, colour = what)) +
   geom_step(linewidth = 1) +
@@ -91,8 +88,8 @@ ggplot(curves, aes(time, risk, colour = what)) +
   coord_cartesian(xlim = c(0, 30)) +
   labs(
     title = "Two answers to: what is the risk of the cancer?",
-    x = "years since diagnosis",
-    y = NULL
+    x = "Years since diagnosis",
+    y = "Risk of the cancer"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -231,16 +228,17 @@ ggplot(all_hr, aes(HR, label, colour = model)) +
   geom_vline(xintercept = 1, linetype = "dashed", colour = "grey50") +
   geom_pointrange(
     aes(xmin = low, xmax = high),
-    position = position_dodge(width = 0.5),
+    # reverse: cause-specific above Fine–Gray, as in the legend
+    position = position_dodge(width = 0.5, reverse = TRUE),
     linewidth = 0.8
   ) +
-  facet_wrap(~event) +
+  facet_wrap(~event, labeller = as_labeller(c(cancer = "Cancer", death = "Death without cancer"))) +
   scale_x_log10(breaks = c(0.6, 0.8, 1, 1.5, 2, 3)) +
   scale_colour_manual(
     values = c(`cause-specific` = "#2a78d6", `Fine–Gray` = "#eb6834"),
     name = NULL
   ) +
-  labs(title = "Hazard ratios from the two models", x = "hazard ratio (log scale)", y = NULL) +
+  labs(title = "Hazard ratios from the two models", x = "Hazard ratio (log scale)", y = NULL) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -292,7 +290,7 @@ r20 <- risk_at(20)
 print(cbind(who = r20$who, round(r20[, -1], 3)), row.names = FALSE)
 ```
 
-```{r predictions_chart}
+```{r predictions_chart, fig.height = 6}
 pd <- do.call(
   rbind,
   lapply(1:4, function(j) {
@@ -316,14 +314,18 @@ pd$who <- factor(pd$who, levels = new$who)
 ggplot(pd, aes(time, p, fill = event)) +
   geom_area(alpha = 0.75) +
   facet_wrap(~who) +
-  scale_fill_manual(values = event_colours, name = NULL) +
+  scale_fill_manual(
+    values = event_colours,
+    labels = c("Cancer (PCM)", "Death without cancer"),
+    name = NULL
+  ) +
   scale_y_continuous(labels = function(v) paste0(100 * v, "%")) +
   coord_cartesian(xlim = c(0, 25)) +
   labs(
     title = "Four men: what will have happened?",
     subtitle = "The rest, up to 100%, is alive without cancer",
-    x = "years since diagnosis",
-    y = NULL
+    x = "Years since diagnosis",
+    y = "Cumulative probability"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -336,11 +338,11 @@ A man of 60 with a large protein has a 20-year risk of the cancer of `r pct(r20$
 ## 7. Checking the model
 
 ```{r zph}
-rbind(
+round(rbind(
   cause_specific_PCM = cox.zph(cs_pcm)$table[, "p"],
   cause_specific_death = cox.zph(cs_death)$table[, "p"],
   fine_gray_PCM = cox.zph(fg_pcm)$table[, "p"]
-)
+), 3)
 ```
 
 Proportional hazards can be checked for each model in the usual way. If the cause-specific hazards are proportional, the subdistribution hazards in general **cannot** be, and the other way round: the two models cannot both be exactly right. In practice both are approximations. That is what we see. For the cause-specific hazard of the **cancer** no predictor fails. For **death**, age does: its effect on mortality changes over 30 years of follow-up, as one would expect. And in the **Fine–Gray** model age fails as well: the subdistribution hazard mixes the two processes, and the competing deaths of the old come at other times than those of the young. Its single ratio for age is an average over the follow-up. For the risks of section 6, where this could matter, the two routes gave similar answers.

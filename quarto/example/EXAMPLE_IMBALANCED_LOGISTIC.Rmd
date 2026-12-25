@@ -34,9 +34,10 @@ As in other pages of this site, we **simulate** the data, so we know the true an
 
 ```{r packages}
 library(ggplot2)
-library(patchwork)  # put plots side by side
-library(pROC)       # ROC curves and the AUC
-library(logistf)    # Firth's penalized logistic regression (section 5)
+library(patchwork) # put plots side by side
+library(pROC) # ROC curves and the AUC
+library(logistf) # Firth's penalized logistic regression (section 5)
+theme_set(theme_bw()) # the site's look for every plot of the page
 ```
 
 ---
@@ -56,18 +57,18 @@ $$\log\frac{P(\text{disease})}{1 - P(\text{disease})} = -3.61 + 1.0 \times \text
 b_true <- c("(Intercept)" = -3.61, marker = 1.0, age10 = 0.5, smoker = 1.0)
 
 simulate_people <- function(n) {
-  marker <- rnorm(n)                  # blood marker, in standard deviations
-  age10  <- rnorm(n)                  # age in decades from 50
-  smoker <- rbinom(n, 1, 0.10)        # 10% smoke
+  marker <- rnorm(n) # blood marker, in standard deviations
+  age10 <- rnorm(n) # age in decades from 50
+  smoker <- rbinom(n, 1, 0.10) # 10% smoke
   log_odds <- b_true[1] + b_true[2] * marker + b_true[3] * age10 + b_true[4] * smoker
   data.frame(disease = rbinom(n, 1, plogis(log_odds)), marker, age10, smoker)
 }
 
 set.seed(2026)
-test  <- simulate_people(100000)   # "the future": new people we will judge the models on
-train <- simulate_people(20000)    # the data we fit the models to
+test <- simulate_people(100000) # "the future": new people we will judge the models on
+train <- simulate_people(20000) # the data we fit the models to
 
-c(people = nrow(train), sick = sum(train$disease), share_sick = mean(train$disease))
+data.frame(people = nrow(train), sick = sum(train$disease), share_sick = mean(train$disease))
 ```
 
 `plogis()` turns log-odds into a probability: $\text{plogis}(z) = 1 / (1 + e^{-z})$. So `rbinom(n, 1, plogis(log_odds))` gives each person the disease with their own probability.
@@ -126,9 +127,11 @@ table(truth = test$disease, called_sick)
 ```
 
 ```{r cutoff_half_rates}
-c(accuracy             = mean(called_sick == (test$disease == 1)),
-  accuracy_call_nobody = mean(test$disease == 0),         # call everybody healthy
-  sick_people_caught   = mean(called_sick[test$disease == 1]))
+round(c(
+  accuracy = mean(called_sick == (test$disease == 1)),
+  accuracy_call_nobody = mean(test$disease == 0), # call everybody healthy
+  sick_people_caught = mean(called_sick[test$disease == 1])
+), 3)
 ```
 
 The model is `r round(100 * mean(called_sick == (test$disease == 1)), 1)`% accurate, no better than calling everybody healthy, and it catches only `r round(100 * mean(called_sick[test$disease == 1]), 1)`% of the sick people. It looks like a useless model. It is not: the **cutoff** is the problem.
@@ -145,14 +148,21 @@ This person's risk is about `r round(predict(fit, data.frame(marker = 2, age10 =
 
 ```{r separability}
 plot_separability(observed = test$disease, predicted = p_test) +
-  geom_vline(xintercept = 0.5, linetype = "dashed") +
+  geom_vline(xintercept = 0.5, linetype = "dashed", color = "grey50") +
   annotate("text", x = 0.51, y = Inf, label = "0.5 cutoff", hjust = 0, vjust = 1.5, size = 3.5) +
-  scale_colour_manual(values = c("0" = "#0082c8", "1" = "#E74C3C"), labels = c("healthy (0)", "sick (1)")) +
-  labs(title = "Predicted probabilities of the healthy and the sick", x = "predicted probability of disease",
-       y = "density", colour = NULL, caption = NULL)
+  scale_colour_manual(
+    values = c("0" = "#2a78d6", "1" = "#eb6834"),
+    labels = c("healthy (0)", "sick (1)")
+  ) +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Predicted probabilities of the healthy and the sick",
+    x = "Predicted probability of disease",
+    y = "Density", colour = NULL, caption = NULL
+  )
 ```
 
-The sick people (red) do get higher probabilities than the healthy ones (blue). The model **does** tell them apart. But nearly all of both curves lies left of 0.5, so a 0.5 cutoff throws that information away.
+The sick people (orange) do get higher probabilities than the healthy ones (blue). The model **does** tell them apart. But nearly all of both curves lies left of 0.5, so a 0.5 cutoff throws that information away.
 
 ### Choosing the cutoff from the costs of the two errors
 
@@ -212,23 +222,34 @@ curve_df$cost <- sapply(grid, function(k) {
   flag <- p_test > k
   1000 * (cost_fn * mean(test$disease == 1 & !flag) + cost_fp * mean(test$disease == 0 & flag))
 })
-long <- rbind(data.frame(cutoff = grid, value = curve_df$sensitivity, measure = "sensitivity"),
-              data.frame(cutoff = grid, value = curve_df$specificity, measure = "specificity"),
-              data.frame(cutoff = grid, value = curve_df$precision,   measure = "precision"))
+long <- rbind(
+  data.frame(cutoff = grid, value = curve_df$sensitivity, measure = "sensitivity"),
+  data.frame(cutoff = grid, value = curve_df$specificity, measure = "specificity"),
+  data.frame(cutoff = grid, value = curve_df$precision, measure = "precision")
+)
 p1 <- ggplot(long, aes(cutoff, value, colour = measure)) +
-  geom_line(linewidth = 1.1) +
-  geom_vline(xintercept = c(cut_cost, 0.5), linetype = "dashed") +
-  scale_colour_manual(values = c(sensitivity = "#E74C3C", specificity = "#0082c8", precision = "#f39c12")) +
-  labs(title = "What each cutoff catches", x = NULL, y = NULL, colour = NULL)
+  geom_line(linewidth = 0.9) +
+  geom_vline(xintercept = c(cut_cost, 0.5), linetype = "dashed", color = "grey50") +
+  scale_colour_manual(
+    values = c(sensitivity = "#eb6834", specificity = "#2a78d6", precision = "#1baf7a")
+  ) +
+  labs(title = "What each cutoff catches", x = NULL, y = "Proportion", colour = NULL)
 p2 <- ggplot(curve_df, aes(cutoff, cost)) +
-  geom_line(linewidth = 1.1) +
-  geom_vline(xintercept = c(cut_cost, 0.5), linetype = "dashed") +
-  annotate("text", x = cut_cost + 0.01, y = max(curve_df$cost), label = "cost cutoff", hjust = 0, size = 3.5) +
+  # dark gray: in the legend below, blue is specificity
+  geom_line(linewidth = 0.9, color = "grey20") +
+  geom_vline(xintercept = c(cut_cost, 0.5), linetype = "dashed", color = "grey50") +
+  annotate("text",
+    x = cut_cost + 0.01, y = max(curve_df$cost), label = "cost cutoff", hjust = 0,
+    size = 3.5
+  ) +
   annotate("text", x = 0.49, y = max(curve_df$cost), label = "0.5", hjust = 1, size = 3.5) +
-  labs(title = "Cost per 1,000 people (a missed case costs 10, a false alarm 1)",
-       x = "cutoff", y = "cost")
-p1 / p2
-c(formula = cut_cost, lowest_cost_on_the_curve = grid[which.min(curve_df$cost)])
+  labs(
+    title = "Cost per 1,000 people (a missed case costs 10, a false alarm 1)",
+    x = "Cutoff (predicted probability)", y = "Cost"
+  )
+# one legend, below both panels
+p1 / p2 + plot_layout(guides = "collect") & theme(legend.position = "bottom")
+round(c(formula = cut_cost, lowest_cost_on_the_curve = grid[which.min(curve_df$cost)]), 3)
 ```
 
 ### When nobody can name the costs
@@ -237,7 +258,10 @@ A common choice is the cutoff that maximizes **sensitivity + specificity** (Youd
 
 ```{r youden}
 roc_test <- roc(test$disease, p_test, levels = c(0, 1), direction = "<", quiet = TRUE)
-coords(roc_test, "best", best.method = "youden", ret = c("threshold", "sensitivity", "specificity"))
+round(coords(roc_test, "best",
+  best.method = "youden",
+  ret = c("threshold", "sensitivity", "specificity")
+), 3)
 ```
 
 For a model with honest probabilities this cutoff lands near the **base rate** (here `r round(prevalence, 3)`). That is no accident: maximizing sensitivity + specificity is the cost rule with $C_{FN} / C_{FP} = (1 - \pi) / \pi$, where $\pi$ is the base rate, and then the formula gives $p > \pi$. So at a 5% base rate, Youden's cutoff quietly assumes that missing one sick person is as bad as `r round((1 - prevalence) / prevalence)` false alarms. Be aware of that choice.
@@ -281,23 +305,26 @@ Our model is as good as the truth. The poor sensitivity at 0.5 was never a fault
 ```{r roc_pr, fig.height = 4}
 th <- quantile(p_test, seq(0, 0.999, length.out = 400))
 rc <- as.data.frame(t(sapply(th, function(k) metrics(test$disease, p_test, k))))
-marks <- as.data.frame(t(sapply(c(0.5, cut_cost, prevalence), function(k) metrics(test$disease, p_test, k))))
+marks <- as.data.frame(t(sapply(
+  c(0.5, cut_cost, prevalence),
+  function(k) metrics(test$disease, p_test, k)
+)))
 marks$label <- c("0.5", "cost cutoff", "base rate")
 
 p_roc <- ggplot(rc, aes(1 - specificity, sensitivity)) +
-  geom_abline(linetype = "dotted") +
-  geom_line(colour = "#0082c8", linewidth = 1.1) +
-  geom_point(data = marks, colour = "#E74C3C", size = 2.5) +
+  geom_abline(linetype = "dotted", color = "grey50") +
+  geom_line(colour = "#2a78d6", linewidth = 0.9) +
+  geom_point(data = marks, colour = "#eb6834", size = 2.5) +
   geom_text(data = marks, aes(label = label), hjust = -0.15, vjust = 1.2, size = 3) +
   coord_equal() +
-  labs(title = "ROC curve", x = "false alarm rate (1 - specificity)", y = "sensitivity")
+  labs(title = "ROC curve", x = "False alarm rate (1 - specificity)", y = "Sensitivity")
 p_pr <- ggplot(rc, aes(sensitivity, precision)) +
-  geom_hline(yintercept = prevalence, linetype = "dotted") +
-  geom_line(colour = "#0082c8", linewidth = 1.1) +
-  geom_point(data = marks, colour = "#E74C3C", size = 2.5) +
+  geom_hline(yintercept = prevalence, linetype = "dotted", color = "grey50") +
+  geom_line(colour = "#2a78d6", linewidth = 0.9) +
+  geom_point(data = marks, colour = "#eb6834", size = 2.5) +
   geom_text(data = marks, aes(label = label), hjust = -0.15, vjust = -0.5, size = 3) +
   scale_y_continuous(limits = c(0, 1)) +
-  labs(title = "Precision-recall curve", x = "sensitivity (recall)", y = "precision")
+  labs(title = "Precision-recall curve", x = "Sensitivity (recall)", y = "Precision")
 p_roc + p_pr
 ```
 
@@ -310,10 +337,10 @@ The **Brier score** is the mean squared difference between the predicted probabi
 
 ```{r brier}
 brier <- function(y, p) mean((p - y)^2)
-base_rate_test <- mean(test$disease)                 # the base rate of the people we judge the model on
+base_rate_test <- mean(test$disease) # the base rate of the people we judge the model on
 b_model <- brier(test$disease, p_test)
-b_null  <- base_rate_test * (1 - base_rate_test)     # give everybody the base rate
-c(brier = b_model, brier_base_rate_only = b_null, scaled_brier = 1 - b_model / b_null)
+b_null <- base_rate_test * (1 - base_rate_test) # give everybody the base rate
+round(c(brier = b_model, brier_base_rate_only = b_null, scaled_brier = 1 - b_model / b_null), 4)
 ```
 
 The model improves on the base rate by about `r round(100 * (1 - b_model / b_null))`%. That sounds small, but it is typical: with a rare outcome both numbers are small and close together, because predicting "almost 0" for everybody is already nearly right. Use the Brier score to **compare** models fitted to the same outcome, not on its own.
@@ -327,20 +354,24 @@ calibration_bins <- function(y, p, bins = 20) {
 }
 cal <- calibration_bins(test$disease, p_test)
 ggplot(cal, aes(predicted, observed)) +
-  geom_abline(linetype = "dashed") +
-  geom_line(colour = "#0082c8") +
-  geom_point(colour = "#0082c8", size = 2.5) +
+  geom_abline(linetype = "dashed", color = "grey50") +
+  geom_line(colour = "#2a78d6") +
+  geom_point(colour = "#2a78d6", size = 2.5) +
   coord_equal(xlim = c(0, max(cal)), ylim = c(0, max(cal))) +
-  labs(title = "Calibration: predicted risk against the share who are sick",
-       x = "average predicted probability (20 groups)", y = "share sick in the group")
+  labs(
+    title = "Calibration: predicted risk against the share who are sick",
+    x = "Average predicted probability (20 groups)", y = "Share sick in the group"
+  )
 ```
 
 The points lie close to the diagonal. They sit slightly above it because, by chance, the training sample has a few fewer sick people (`r round(100 * prevalence, 1)`%) than the test set (`r round(100 * base_rate_test, 1)`%). Two numbers summarize the plot:
 
 ```{r calibration_numbers}
-lp <- qlogis(p_test)                                                         # predictions as log-odds
-c(calibration_intercept = unname(coef(glm(test$disease ~ offset(lp), family = binomial))[1]),   # ideal 0
-  calibration_slope     = unname(coef(glm(test$disease ~ lp, family = binomial))[2]))           # ideal 1
+lp <- qlogis(p_test) # predictions as log-odds
+round(c(
+  calibration_intercept = unname(coef(glm(test$disease ~ offset(lp), family = binomial))[1]), # ideal 0
+  calibration_slope = unname(coef(glm(test$disease ~ lp, family = binomial))[2]) # ideal 1
+), 3)
 ```
 
 - **Calibration intercept** (ideal 0): are the predictions too high (negative) or too low (positive) on average?
@@ -401,10 +432,12 @@ The Firth penalty also pulls the **intercept** towards 0, which pushes the predi
 
 ```{r flic}
 fit_flic <- flic(fit_firth)
-c(share_sick    = mean(small$disease),
-  glm           = mean(predict(fit_small, type = "response")),
-  firth         = mean(predict(fit_firth, newdata = small, type = "response")),
-  firth_flic    = mean(predict(fit_flic,  newdata = small, type = "response")))
+round(c(
+  share_sick = mean(small$disease),
+  glm = mean(predict(fit_small, type = "response")),
+  firth = mean(predict(fit_firth, newdata = small, type = "response")),
+  firth_flic = mean(predict(fit_flic, newdata = small, type = "response"))
+), 4)
 ```
 
 Use `logistf()` for the **coefficients** (odds ratios and their intervals) and `flic()` for **predicted probabilities**.
@@ -442,20 +475,25 @@ sim_table
 
 ```{r simulation_plot, fig.height = 7}
 sim$size <- factor(paste0(sim$n, " people\n~", round(ave(sim$events, sim$n)), " events"),
-                   levels = unique(paste0(sim$n, " people\n~", round(ave(sim$events, sim$n)), " events")))
+  levels = unique(paste0(sim$n, " people\n~", round(ave(sim$events, sim$n)), " events"))
+)
 long_sim <- rbind(
-  data.frame(size = sim$size, coefficient = "marker (truth 1)", method = "glm",   estimate = sim$glm_marker),
+  data.frame(size = sim$size, coefficient = "marker (truth 1)", method = "glm", estimate = sim$glm_marker),
   data.frame(size = sim$size, coefficient = "marker (truth 1)", method = "Firth", estimate = sim$firth_marker),
-  data.frame(size = sim$size, coefficient = "smoker (truth 1)", method = "glm",   estimate = sim$glm_smoker),
-  data.frame(size = sim$size, coefficient = "smoker (truth 1)", method = "Firth", estimate = sim$firth_smoker))
+  data.frame(size = sim$size, coefficient = "smoker (truth 1)", method = "glm", estimate = sim$glm_smoker),
+  data.frame(size = sim$size, coefficient = "smoker (truth 1)", method = "Firth", estimate = sim$firth_smoker)
+)
 ggplot(long_sim, aes(size, estimate, fill = method)) +
-  geom_hline(yintercept = 1, linetype = "dashed") +
+  geom_hline(yintercept = 1, linetype = "dashed", color = "grey50") +
   geom_boxplot(outlier.size = 0.6, outlier.alpha = 0.4) +
   facet_wrap(~coefficient, ncol = 1) +
-  coord_cartesian(ylim = c(-2.5, 4)) +   # glm's separated estimates (around -16) are below the chart
-  scale_fill_manual(values = c(glm = "#E74C3C", Firth = "#0082c8")) +
-  labs(title = "Estimates from 500 samples of each size, all with a 5% base rate",
-       x = NULL, y = "estimated coefficient", fill = NULL)
+  coord_cartesian(ylim = c(-2.5, 4)) + # glm's separated estimates (around -16) are below the chart
+  scale_fill_manual(values = c(glm = "#eb6834", Firth = "#2a78d6")) +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Estimates from 500 samples of each size, all with a 5% base rate",
+    x = NULL, y = "Estimated coefficient", fill = NULL
+  )
 ```
 
 What the table and plot show:
@@ -527,14 +565,20 @@ cal_all <- do.call(rbind, lapply(names(models), function(nm) {
 }))
 cal_all$model <- factor(cal_all$model, levels = names(models))
 ggplot(cal_all, aes(predicted, observed, colour = model)) +
-  geom_abline(linetype = "dashed") +
+  geom_abline(linetype = "dashed", color = "grey50") +
   geom_line() +
   geom_point(size = 2) +
-  scale_colour_manual(values = c("original" = "black", "undersampled" = "#E74C3C",
-                                 "oversampled" = "#f39c12", "class weights" = "#8E44AD")) +
+  # the balanced models overlap, and the last one is drawn on top: it gets the strongest color
+  scale_colour_manual(values = c(
+    "original" = "#2a78d6", "undersampled" = "#eda100",
+    "oversampled" = "#1baf7a", "class weights" = "#eb6834"
+  )) +
   coord_equal(xlim = c(0, 1), ylim = c(0, 1)) +
-  labs(title = "Balanced models predict far more disease than there is",
-       x = "average predicted probability (20 groups)", y = "share sick in the group", colour = NULL)
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Balanced models predict far more disease than there is",
+    x = "Average predicted probability (20 groups)", y = "Share sick in the group", colour = NULL
+  )
 ```
 
 The original model sits on the diagonal (in the bottom-left corner, where the risks of a rare disease are). The three balanced models lie on top of each other, far below it: where they predict about 60%, only about 7% are sick.
@@ -602,11 +646,14 @@ for (i in 1:k) {
   m <- glm(disease ~ marker + age10 + smoker, family = binomial, data = train[fold != i, ])
   p_cv[fold == i] <- predict(m, newdata = train[fold == i, ], type = "response")
 }
-c(events                 = sum(train$disease),
-  events_per_coefficient = sum(train$disease) / 3,
-  auc_cv                 = as.numeric(auc(roc(train$disease, p_cv, levels = c(0, 1), direction = "<", quiet = TRUE))),
-  scaled_brier_cv        = 1 - brier(train$disease, p_cv) / (prevalence * (1 - prevalence)),
-  calibration_slope_cv   = unname(coef(glm(train$disease ~ qlogis(p_cv), family = binomial))[2]))
+roc_cv <- roc(train$disease, p_cv, levels = c(0, 1), direction = "<", quiet = TRUE)
+data.frame(
+  events = sum(train$disease),
+  events_per_coefficient = round(sum(train$disease) / 3, 1),
+  auc_cv = round(as.numeric(auc(roc_cv)), 3),
+  scaled_brier_cv = round(1 - brier(train$disease, p_cv) / (prevalence * (1 - prevalence)), 3),
+  calibration_slope_cv = round(unname(coef(glm(train$disease ~ qlogis(p_cv), family = binomial))[2]), 3)
+)
 round(metrics(train$disease, p_cv, cut_cost), 3)
 ```
 

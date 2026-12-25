@@ -96,16 +96,21 @@ ggplot(brexit, aes(degree, leave)) +
     labels = c("other districts", "London"),
     name = NULL
   ) +
-  scale_y_continuous(labels = function(v) paste0(100 * v, "%")) +
+  scale_y_continuous(labels = scales::label_percent()) +
   labs(
     title = "Leave vote and education in 348 districts",
-    x = "adults with a degree (%)",
-    y = "vote for Leave"
+    subtitle = "Gray line: a smooth (loess) curve",
+    x = "Adults with a degree (%)",
+    y = "Vote for Leave"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
 cor(brexit$leave, brexit$degree)
-brexit[order(brexit$leave)[c(1:3, 346:348)], c("Area", "leave", "degree", "age65", "abroad")]
+extremes <- brexit[
+  order(brexit$leave)[c(1:3, 346:348)],
+  c("Area", "leave", "degree", "age65", "abroad")
+]
+transform(extremes, leave = round(leave, 3))
 ```
 
 The relation is one of the strongest in social statistics, *r* = `r nz(cor(brexit$leave, brexit$degree))`. It is nearly straight. The shares are mostly between 30% and 70%, so the limits 0 and 1 are far away, and we expect a straight line to do well, too. We shall see how much the beta regression adds.
@@ -133,7 +138,7 @@ shapes <- do.call(
         data.frame(
           y = grid,
           d = dbeta(grid, mu * phi, (1 - mu) * phi),
-          mean = paste("mean", mu),
+          mean = paste("Mean", mu),
           precision = paste0("φ = ", phi)
         )
       })
@@ -145,8 +150,18 @@ ggplot(shapes, aes(y, d, colour = precision)) +
   geom_line(linewidth = 0.9) +
   facet_wrap(~mean) +
   coord_cartesian(ylim = c(0, 12)) +
-  scale_colour_manual(values = c("#eda100", "#2a78d6", "#1baf7a"), name = NULL) +
-  labs(title = "Beta distributions", x = "y", y = "density") +
+  # short labels at the edges, so that those of neighboring panels do not touch
+  scale_x_continuous(
+    breaks = c(0, 0.25, 0.5, 0.75, 1),
+    labels = c("0", "0.25", "0.5", "0.75", "1")
+  ) +
+  scale_colour_manual(values = c("#2a78d6", "#eb6834", "#1baf7a"), name = NULL) +
+  labs(
+    title = "Beta distributions",
+    subtitle = "Three means, each with three precisions φ",
+    x = "Share (y)",
+    y = "Density"
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -230,18 +245,23 @@ Ten points more graduates go with a Leave share that is **`r f1(100 * abs(ame[["
 ```{r precision}
 # after the bar: the precision
 fit_phi <- betareg(leave ~ deg10 + old10 + abr10 | deg10 + abr10, data = brexit)
-round(summary(fit_phi)$coefficients$precision, 3)
+printCoefmat(
+  summary(fit_phi)$coefficients$precision,
+  digits = 3,
+  signif.stars = FALSE,
+  eps.Pvalue = 0.001
+)
 lr <- 2 * (as.numeric(logLik(fit_phi)) - as.numeric(logLik(fit)))
-c(
-  LR = lr,
+data.frame(
+  LR = round(lr, 2),
   df = 2,
-  p = pchisq(lr, 2, lower.tail = FALSE),
-  AIC_constant = AIC(fit),
-  AIC_varying = AIC(fit_phi)
+  p = signif(pchisq(lr, 2, lower.tail = FALSE), 2),
+  AIC_constant = round(AIC(fit), 1),
+  AIC_varying = round(AIC(fit_phi), 1)
 )
 g <- coef(fit_phi, model = "precision")
 sd_at <- function(abr) sqrt(0.25 / (1 + exp(g[[1]] + g[[3]] * (abr - 10) / 10)))
-c(SD_at_5pct_abroad = sd_at(5), SD_at_40pct_abroad = sd_at(40))
+round(c(SD_at_5pct_abroad = sd_at(5), SD_at_40pct_abroad = sd_at(40)), 3)
 ```
 
 The districts do not all scatter equally: the likelihood-ratio test of a varying precision gives $\chi^2$(2) = `r f1(lr)`, *p* `r pval(pchisq(lr, 2, lower.tail = FALSE))`. Around the same mean of 50%, districts with 5% born abroad have an SD of `r pct(sd_at(5))`, those with 40%, `r pct(sd_at(40))`. Diverse districts are less predictable. The coefficients of the **mean** and their standard errors change little:
@@ -263,7 +283,7 @@ round(
 ## 6. Against the alternatives
 
 ```{r alternatives}
-ols   <- lm(leave ~ deg10 + old10 + abr10, data = brexit)
+ols <- lm(leave ~ deg10 + old10 + abr10, data = brexit)
 logit <- lm(qlogis(leave) ~ deg10 + old10 + abr10, data = brexit)
 binom <- glm(
   cbind(Leave, Valid_Votes - Leave) ~ deg10 + old10 + abr10,
@@ -275,13 +295,21 @@ quasi <- glm(
   family = quasibinomial,
   data = brexit
 )
-effects <- rbind(`beta regression`       = c(coef(fit)["deg10"], sqrt(vcov(fit)["deg10", "deg10"])),
-                 `OLS on the logit`      = coef(summary(logit))["deg10", 1:2],
-                 `binomial (wrong)`      = coef(summary(binom))["deg10", 1:2],
-                 `quasi-binomial`        = coef(summary(quasi))["deg10", 1:2])
+effects <- rbind(
+  `beta regression` = c(coef(fit)["deg10"], sqrt(vcov(fit)["deg10", "deg10"])),
+  `OLS on the logit` = coef(summary(logit))["deg10", 1:2],
+  `binomial (wrong)` = coef(summary(binom))["deg10", 1:2],
+  `quasi-binomial` = coef(summary(quasi))["deg10", 1:2]
+)
 colnames(effects) <- c("b (logit scale)", "SE")
 round(effects, 4)
-c(OLS_effect_in_points = 100 * coef(ols)[["deg10"]], beta_effect_in_points = 100 * ame[["deg10"]])
+round(
+  c(
+    OLS_effect_in_points = 100 * coef(ols)[["deg10"]],
+    beta_effect_in_points = 100 * ame[["deg10"]]
+  ),
+  2
+)
 dispersion <- summary(quasi)$dispersion
 dispersion
 ```
@@ -306,37 +334,43 @@ res <- data.frame(
 )
 res$q <- qqnorm(res$r, plot.it = FALSE)$x
 pa <- ggplot(res, aes(fitted, r)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
-  geom_point(alpha = 0.5, colour = "grey30") +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
+  geom_point(alpha = 0.5, colour = "grey40") +
   geom_smooth(method = "loess", formula = y ~ x, se = FALSE, colour = "#eb6834") +
-  labs(title = "Quantile residuals against the fitted share", x = "fitted share", y = "residual") +
+  scale_x_continuous(labels = scales::label_percent()) +
+  labs(
+    title = "Quantile residuals against the fitted share",
+    x = "Fitted share of Leave votes",
+    y = "Quantile residual"
+  ) +
   theme_bw()
 pb <- ggplot(res, aes(reorder(Region, r, median), r)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
   geom_boxplot(fill = "grey90") +
   coord_flip() +
-  labs(title = "The same, by region", x = NULL, y = "residual") +
+  labs(title = "The same, by region", x = NULL, y = "Quantile residual") +
   theme_bw()
 patchwork::wrap_plots(pa, pb, ncol = 1)
 shapiro.test(res$r)$p.value
-res[order(-abs(res$r))[1:5], c("Area", "Region", "fitted", "r")]
+largest <- res[order(-abs(res$r))[1:5], c("Area", "Region", "fitted", "r")]
+transform(largest, fitted = round(fitted, 3), r = round(r, 2))
 ```
 
 Quantile residuals are standard normal if the model is right. They are not quite (the Shapiro–Wilk test rejects it): a few districts voted far less for Leave than their people suggest. Three of the five largest residuals are Liverpool and two of its neighbors. And the residuals are **grouped by region**: the districts of some regions lie above the model together, those of others below. The districts are not independent. Neighbors resemble each other for reasons that are not in the model.
 
 ```{r regions}
 fit_reg <- betareg(leave ~ deg10 + old10 + abr10 + Region, data = brexit)
-lr_reg  <- 2 * (as.numeric(logLik(fit_reg)) - as.numeric(logLik(fit)))
-df_reg  <- length(unique(brexit$Region)) - 1
-V_cl    <- vcovCL(fit, cluster = brexit$Region)
-rbind(without_regions = coef(fit)[2:4], with_regions = coef(fit_reg)[2:4])
-rbind(SE_usual = se[2:4], SE_clustered_by_region = sqrt(diag(V_cl))[2:4])
-c(
-  LR_regions = lr_reg,
+lr_reg <- 2 * (as.numeric(logLik(fit_reg)) - as.numeric(logLik(fit)))
+df_reg <- length(unique(brexit$Region)) - 1
+V_cl <- vcovCL(fit, cluster = brexit$Region)
+round(rbind(without_regions = coef(fit)[2:4], with_regions = coef(fit_reg)[2:4]), 3)
+round(rbind(SE_usual = se[2:4], SE_clustered_by_region = sqrt(diag(V_cl))[2:4]), 4)
+data.frame(
+  LR_regions = round(lr_reg, 1),
   df = df_reg,
-  p = pchisq(lr_reg, df_reg, lower.tail = FALSE),
-  R2_without = fit$pseudo.r.squared,
-  R2_with = fit_reg$pseudo.r.squared
+  p = signif(pchisq(lr_reg, df_reg, lower.tail = FALSE), 2),
+  R2_without = round(fit$pseudo.r.squared, 3),
+  R2_with = round(fit_reg$pseudo.r.squared, 3)
 )
 ```
 
@@ -350,20 +384,20 @@ Adding the regions improves the fit a lot, $\chi^2$(`r df_reg`) = `r f1(lr_reg)`
 grid <- data.frame(deg10 = (seq(14, 68, by = 1) - 27) / 10, old10 = 0, abr10 = 0)
 grid$degree <- grid$deg10 * 10 + 27
 grid$mean <- predict(fit_phi, grid, type = "response")
-grid$low  <- predict(fit_phi, grid, type = "quantile", at = 0.05)
+grid$low <- predict(fit_phi, grid, type = "quantile", at = 0.05)
 grid$high <- predict(fit_phi, grid, type = "quantile", at = 0.95)
 ggplot(grid, aes(degree, mean)) +
   geom_ribbon(aes(ymin = low, ymax = high), fill = "#2a78d6", alpha = 0.2) +
   geom_line(colour = "#2a78d6", linewidth = 1) +
-  geom_point(data = brexit, aes(degree, leave), alpha = 0.3, size = 1.3) +
-  scale_y_continuous(labels = function(v) paste0(100 * v, "%"), limits = c(0, 1)) +
+  geom_point(data = brexit, aes(degree, leave), colour = "grey40", alpha = 0.4, size = 1.3) +
+  scale_y_continuous(labels = scales::label_percent(), limits = c(0, 1)) +
   labs(
-    title = "Fitted mean and 90% range for a district with average age and few people born abroad",
-    x = "adults with a degree (%)",
-    y = "vote for Leave"
+    title = "Fitted mean and 90% range of the Leave vote",
+    subtitle = "A district with 17% aged 65+ and 10% born abroad;\npoints: all districts",
+    x = "Adults with a degree (%)",
+    y = "Vote for Leave"
   ) +
-  theme_bw() +
-  theme(plot.title = element_text(size = 11))
+  theme_bw()
 at <- function(d) {
   v <- round(
     100 *

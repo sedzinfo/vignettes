@@ -61,7 +61,7 @@ c(rows = nrow(wing), experiments = length(unique(wing$run)))
 summary(wing$db)
 ```
 
-The file is in the UCI machine learning repository. `db` is the sound level in decibels; the predictors are the frequency (log, `lf`), the angle of the blade (degrees), its length (`chord`, meters), the speed of the air (m/s) and the thickness of the boundary layer at the edge (log, `lt`), which is a property of the flow.
+The file is in the UCI machine learning repository. `db` is the sound level in decibels; the predictors are the frequency (log, `lf`), the angle of the blade (degrees), the length of its chord from the front edge to the back edge (`chord`, meters), the speed of the air (m/s) and the thickness of the boundary layer at the edge (log, `lt`), which is a property of the flow.
 
 The `r num(nrow(wing))` rows are **not** `r num(nrow(wing))` experiments. Each experiment, one blade at one speed and angle, gave a whole **spectrum** of about `r round(nrow(wing) / length(unique(wing$run)))` frequencies. There are `r length(unique(wing$run))` experiments.
 
@@ -88,17 +88,27 @@ c(
 ## 2. Look at the data
 
 ```{r look}
+# panel label of an experiment: angle, chord and speed with their units
+run_label <- function(run) {
+  parts <- strsplit(run, " ")
+  labels <- vapply(
+    parts,
+    function(p) paste0(p[1], "°, ", p[2], " m, ", p[3], " m/s"),
+    character(1)
+  )
+  return(labels)
+}
 set.seed(152)
 shown <- subset(wing, run %in% sample(runs, 9))
 ggplot(shown, aes(freq, db)) +
   geom_line(colour = "grey60") +
   geom_point(size = 1.3, colour = "#2a78d6") +
-  facet_wrap(~run) +
-  scale_x_log10(breaks = c(500, 2000, 8000)) +
+  facet_wrap(~run, labeller = labeller(run = run_label)) +
+  scale_x_log10(breaks = c(500, 2000, 8000), labels = scales::label_comma()) +
   labs(
     title = "Nine experiments (angle, chord, speed)",
-    x = "frequency (Hz, log scale)",
-    y = "sound level (dB)"
+    x = "Frequency (Hz, log scale)",
+    y = "Sound level (dB)"
   ) +
   theme_bw()
 ```
@@ -126,7 +136,7 @@ ggplot(losses, aes(e, loss, colour = kind)) +
   geom_line(linewidth = 1) +
   coord_cartesian(ylim = c(0, 4)) +
   scale_colour_manual(values = c("#1baf7a", "#eb6834", "#2a78d6"), name = NULL) +
-  labs(title = "Three ways to count an error", x = "error", y = "loss") +
+  labs(title = "Three ways to count an error", x = "Error", y = "Loss") +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -204,19 +214,26 @@ cv_error <- function(cost, gamma, epsilon, folds = fold) {
 grid <- expand.grid(cost = c(0.5, 2, 10, 50, 200), gamma = c(0.02, 0.05, 0.1, 0.2, 0.5, 1))
 grid$rmse <- mapply(cv_error, grid$cost, grid$gamma, 0.1)
 best <- grid[which.min(grid$rmse), ]
-eps  <- c(0.01, 0.05, 0.1, 0.2, 0.4)
+eps <- c(0.01, 0.05, 0.1, 0.2, 0.4)
 eps_rmse <- sapply(eps, function(e) cv_error(best$cost, best$gamma, e))
 best_eps <- eps[which.min(eps_rmse)]
-best; rbind(epsilon = eps, rmse = eps_rmse)
+print(round(best, 2), row.names = FALSE)
+print(data.frame(epsilon = eps, rmse = round(eps_rmse, 2)), row.names = FALSE)
 ```
 
 ```{r tuning_chart}
 ggplot(grid, aes(factor(gamma), factor(cost), fill = rmse)) +
   geom_tile(colour = "white") +
   geom_text(aes(label = f2(rmse)), size = 3.4) +
-  scale_fill_gradient(low = "#1baf7a", high = "white", name = "dB") +
-  labs(title = "Cross-validated error, whole experiments left out", x = "γ", y = "cost C") +
-  theme_minimal() +
+  scale_x_discrete(expand = c(0, 0)) +
+  scale_y_discrete(expand = c(0, 0)) +
+  scale_fill_gradient(low = "#2a78d6", high = "#cce3fd", name = "RMSE (dB)") +
+  labs(
+    title = "Cross-validated error, whole experiments left out",
+    x = "Gamma (γ)",
+    y = "Cost (C)"
+  ) +
+  theme_bw() +
   theme(panel.grid = element_blank())
 ```
 
@@ -235,10 +252,10 @@ grid$rmse_random <- mapply(
   MoreArgs = list(folds = random_fold)
 )
 best_random <- grid[which.min(grid$rmse_random), ]
-best_random
+print(round(best_random, 2), row.names = FALSE)
 ```
 
-If single **rows** are left out, the cross-validation promises an error of `r f2(best_random$rmse_random)` dB, and chooses $C$ = `r best_random$cost` and $\gamma$ = `r best_random$gamma`: the most flexible model. Whose promise is kept?
+If single **rows** are left out, the cross-validation promises an error of `r f2(best_random$rmse_random)` dB, and chooses $C$ = `r best_random$cost` and $\gamma$ = `r best_random$gamma`: one of the most flexible models of the grid. Whose promise is kept?
 
 ---
 
@@ -304,8 +321,12 @@ ggplot(results, aes(test_rmse, model)) +
   geom_vline(xintercept = best_random$rmse_random, linetype = "dashed", colour = "#eb6834") +
   labs(
     title = "Error on experiments that no model has seen",
-    subtitle = "95% bootstrap intervals over experiments. Dashed: what tuning by rows at random promised",
-    x = "root mean squared error (dB)",
+    subtitle = paste(
+      "95% bootstrap intervals over experiments.",
+      "Dashed: what tuning by rows at random promised",
+      sep = "\n"
+    ),
+    x = "Root mean squared error (dB)",
     y = NULL
   ) +
   theme_bw() +
@@ -321,21 +342,22 @@ With random splits, errors of 1 to 2 dB are easy to get on these data. They answ
 ```{r spectra_chart}
 few <- test_runs[1:6]
 show <- subset(test, run %in% few)
-show$SVR <- predict(svr, show); show$linear <- predict(linear, show)
+show$SVR <- predict(svr, show)
+show$linear <- predict(linear, show)
 long <- rbind(
   data.frame(show[, c("run", "freq")], db = show$SVR, what = "SVR"),
   data.frame(show[, c("run", "freq")], db = show$linear, what = "linear regression")
 )
 ggplot(show, aes(freq, db)) +
-  geom_point(size = 1.4, colour = "grey30") +
+  geom_point(size = 1.4, colour = "grey40") +
   geom_line(data = long, aes(colour = what), linewidth = 0.8) +
-  facet_wrap(~run) +
+  facet_wrap(~run, labeller = labeller(run = run_label)) +
   scale_colour_manual(values = c(SVR = "#2a78d6", `linear regression` = "#eb6834"), name = NULL) +
-  scale_x_log10(breaks = c(500, 2000, 8000)) +
+  scale_x_log10(breaks = c(500, 2000, 8000), labels = scales::label_comma()) +
   labs(
     title = "Six experiments of the test set: measured (points) and predicted",
-    x = "frequency (Hz, log scale)",
-    y = "dB"
+    x = "Frequency (Hz, log scale)",
+    y = "Sound level (dB)"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -359,10 +381,10 @@ pd_data <- do.call(
   rbind,
   lapply(
     list(
-      c("lf", "log10 frequency"),
-      c("angle", "angle (degrees)"),
-      c("chord", "chord (m)"),
-      c("speed", "speed (m/s)")
+      c("lf", "Frequency (log10 Hz)"),
+      c("angle", "Angle (degrees)"),
+      c("chord", "Chord (m)"),
+      c("speed", "Speed (m/s)")
     ),
     function(p) {
       values <- seq(min(train[[p[1]]]), max(train[[p[1]]]), length.out = 25)
@@ -374,13 +396,18 @@ pd_data$what <- factor(pd_data$what, levels = unique(pd_data$what))
 ggplot(pd_data, aes(x, db)) +
   geom_line(colour = "#2a78d6", linewidth = 1) +
   facet_wrap(~what, scales = "free_x") +
-  labs(title = "Partial dependence of the sound level", x = NULL, y = "predicted dB") +
-  theme_bw()
+  labs(
+    title = "Partial dependence of the sound level",
+    x = NULL,
+    y = "Predicted sound level (dB)"
+  ) +
+  theme_bw() +
+  theme(panel.spacing = unit(1, "lines"))
 range_of <- tapply(pd_data$db, pd_data$what, function(v) diff(range(v)))
 round(range_of, 1)
 ```
 
-The frequency changes the prediction most (by `r f1(range_of[[1]])` dB over its range), then the length of the blade (`r f1(range_of[["chord (m)"]])` dB) and the angle (`r f1(range_of[["angle (degrees)"]])`), and the speed least (`r f1(range_of[["speed (m/s)"]])`). The peak that moves with the conditions is an **interaction**, which such averages hide.
+The frequency changes the prediction most (by `r f1(range_of[[1]])` dB over its range), then the chord of the blade (`r f1(range_of[["Chord (m)"]])` dB) and the angle (`r f1(range_of[["Angle (degrees)"]])`), and the speed least (`r f1(range_of[["Speed (m/s)"]])`). The peak that moves with the conditions is an **interaction**, which such averages hide.
 
 ---
 
@@ -401,13 +428,13 @@ bad <- sample(nrow(spoiled), 20)
 spoiled$db[bad] <- spoiled$db[bad] + 60 # 20 wrong measurements
 out_svr <- svm(form, data = spoiled, cost = best$cost, gamma = best$gamma, epsilon = best_eps)
 out_gam <- update(gam_fit, data = spoiled)
-c(
+round(c(
   SVR = get("SVR, tuned by experiment"),
   SVR_unscaled = rmse(predict(noscale, test), test$db),
   SVR_with_outliers = rmse(predict(out_svr, test), test$db),
   GAM = get("GAM"),
   GAM_with_outliers = rmse(predict(out_gam, test), test$db)
-)
+), 2)
 sv_share <- sapply(c(0.01, 0.1, 0.4, 0.8), function(e) {
   svm(form, data = train, cost = best$cost, gamma = best$gamma, epsilon = e)$tot.nSV / nrow(train)
 })

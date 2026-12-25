@@ -12,7 +12,6 @@ source(paste0(directory, "R/code_rwf.R"))
 
 ```{r load, include=FALSE}
 library(ggplot2)
-library(grid)   # plot_multiplot() calls viewport() and grid.layout()
 library(MASS)
 library(car)
 library(pROC)
@@ -68,18 +67,24 @@ The links are the canonical ones, except the log for the Negative Binomial and G
 
 ### 2.1 Data and Rationale
 
-Medical insurance charges are right-skewed and strictly positive. A log transformation induces approximate normality, making a Gaussian GLM with identity link on $\log(\text{charges})$ appropriate. Alternatively, a Gamma GLM with log link directly models the original scale without requiring a transformation.
+Medical insurance charges are right-skewed and strictly positive. A log transformation removes most of the skew, so a Gaussian GLM with identity link on $\log(\text{charges})$ is a natural first model; section 2.7 checks how well it fits. Alternatively, a Gamma GLM with log link directly models the original scale without requiring a transformation.
 
 ```{r insurance_eda, fig.height=3.5}
-p1 <- ggplot(df_insurance, aes(x=charges)) +
-  geom_histogram(bins=50, fill="#2166ac", colour="white") +
-  theme_bw() + labs(title="Raw charges\n(right-skewed)", x="Charges (USD)")
+p1 <- ggplot(df_insurance, aes(x = charges)) +
+  geom_histogram(bins = 50, fill = "#2a78d6", color = "white") +
+  scale_x_continuous(labels = scales::label_dollar()) +
+  theme_bw() +
+  labs(title = "Raw charges\n(right-skewed)", x = "Charges (dollars)", y = "Count")
 
-p2 <- ggplot(df_insurance, aes(x=log_charges)) +
-  geom_histogram(bins=50, fill="#4dac26", colour="white") +
-  theme_bw() + labs(title="Log-transformed charges\n(approx. normal)", x="log(Charges)")
+p2 <- ggplot(df_insurance, aes(x = log_charges)) +
+  geom_histogram(bins = 50, fill = "#2a78d6", color = "white") +
+  theme_bw() +
+  labs(
+    title = "Log-transformed charges\n(less skewed)",
+    x = "Charges (natural log of dollars)", y = "Count"
+  )
 
-plot_multiplot(p1, p2, cols=2)
+plot_multiplot(p1, p2, cols = 2)
 ```
 
 ### 2.2 Model Specification and Estimation
@@ -161,27 +166,35 @@ plot(m_gauss_full, which=1:6)
 par(mfrow=c(1,1))
 ```
 
+The log scale does not make the residuals normal. In the Q-Q plot the largest residuals lie far above the line: some people are charged much more than the model predicts. And the residuals against the predicted values fall in separate bands instead of an even cloud around zero, so the model misses part of what drives the charges.
+
 ### 2.8 Marginal Effects of Smoking by BMI
 
 ```{r gaussian_interaction, fig.height=4}
 nd <- expand.grid(
-  age=mean(df_insurance$age),
-  sex="female",
-  bmi=seq(18, 53, length.out=100),
-  children=0,
-  smoker=c("no","yes"),
-  region="northeast"
+  age = mean(df_insurance$age),
+  sex = "female",
+  bmi = seq(18, 53, length.out = 100),
+  children = 0,
+  smoker = c("no", "yes"),
+  region = "northeast"
 )
-nd$fit <- predict(m_gauss_full, newdata=nd, type="response")
+nd$fit <- predict(m_gauss_full, newdata = nd, type = "response")
 
-ggplot(nd, aes(x=bmi, y=exp(fit), colour=smoker, fill=smoker)) +
-  geom_line(linewidth=1) +
-  scale_colour_manual(values=c("#2166ac","#d6604d")) +
+ggplot(nd, aes(x = bmi, y = exp(fit), color = smoker)) +
+  geom_line(linewidth = 1) +
+  scale_color_manual(values = c("#2a78d6", "#eb6834")) +
+  scale_y_continuous(labels = scales::label_dollar()) +
   theme_bw() +
-  labs(title="Predicted charges by BMI and smoking status",
-       subtitle="Marginal prediction at mean age, female, 0 children, northeast",
-       x="BMI", y="Predicted charges (USD)", colour="Smoker")
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Predicted charges by BMI and smoking status",
+    subtitle = "At mean age, female, 0 children, northeast",
+    x = "BMI (kg/m²)", y = "Predicted median charges (dollars)", color = "Smoker"
+  )
 ```
+
+The curves are exp() of the predicted log charges: the charge of a typical (median) person, not the mean, which is higher because charges are right-skewed.
 
 ---
 
@@ -196,17 +209,21 @@ $$\log\frac{P(\text{admit}=1|\mathbf{x})}{1-P(\text{admit}=1|\mathbf{x})} = \bet
 ### 3.2 Descriptive Overview
 
 ```{r logistic_desc, fig.height=3.5}
-p1 <- ggplot(df_admission, aes(x=gre, fill=factor(admit))) +
-  geom_density(alpha=0.5) +
-  scale_fill_manual(values=c("#2166ac","#d6604d"), labels=c("Rejected","Admitted")) +
-  theme_bw() + labs(title="GRE by admission", fill=NULL)
+p1 <- ggplot(df_admission, aes(x = gre, fill = factor(admit))) +
+  geom_density(alpha = 0.5, color = "grey30", linewidth = 0.3) +
+  scale_fill_manual(values = c("#2a78d6", "#eb6834"), labels = c("Rejected", "Admitted")) +
+  theme_bw() +
+  labs(title = "GRE by admission", x = "GRE score", y = "Density", fill = NULL)
 
-p2 <- ggplot(df_admission, aes(x=gpa, fill=factor(admit))) +
-  geom_density(alpha=0.5) +
-  scale_fill_manual(values=c("#2166ac","#d6604d"), labels=c("Rejected","Admitted")) +
-  theme_bw() + labs(title="GPA by admission", fill=NULL)
+p2 <- ggplot(df_admission, aes(x = gpa, fill = factor(admit))) +
+  geom_density(alpha = 0.5, color = "grey30", linewidth = 0.3) +
+  scale_fill_manual(values = c("#2a78d6", "#eb6834"), labels = c("Rejected", "Admitted")) +
+  theme_bw() +
+  labs(title = "GPA by admission", x = "Grade point average (GPA)", y = "Density", fill = NULL)
 
-plot_multiplot(p1, p2, cols=2)
+# one legend for both panels, below them
+patchwork::wrap_plots(p1, p2, guides = "collect") &
+  theme(legend.position = "bottom")
 ```
 
 ### 3.3 Model Estimation
@@ -263,12 +280,30 @@ cat("BIC                 :", round(BIC(m_admit_main), 2), "\n")
 ### 3.7 Discrimination — ROC Curve and AUC
 
 ```{r logistic_roc, fig.height=5}
-pred_prob <- predict(m_admit_main, type="response")
-roc_obj   <- roc(df_admission$admit, pred_prob, quiet=TRUE)
+pred_prob <- predict(m_admit_main, type = "response")
+roc_obj <- roc(df_admission$admit, pred_prob, quiet = TRUE)
 
-plot(roc_obj, col="#2166ac", lwd=2,
-     main=sprintf("ROC Curve — Graduate Admission  (AUC = %.3f)", auc(roc_obj)))
-abline(a=0, b=1, lty=2, col="grey60")
+# ROC curve: one point per threshold, with the diagonal of a model that only guesses
+plot_roc_curve <- function(roc_object, title) {
+  curve <- data.frame(
+    false_positive = 1 - roc_object$specificities,
+    true_positive = roc_object$sensitivities
+  )
+  plot <- ggplot(curve, aes(x = false_positive, y = true_positive)) +
+    geom_abline(intercept = 0, slope = 1, linetype = "dashed", color = "grey50", linewidth = 0.4) +
+    geom_path(color = "#2a78d6", linewidth = 0.8) +
+    coord_equal() +
+    theme_bw() +
+    labs(
+      title = title,
+      subtitle = sprintf("AUC = %.3f; the dashed line is a model that guesses", auc(roc_object)),
+      x = "False positive rate (1 - specificity)",
+      y = "True positive rate (sensitivity)"
+    )
+  return(plot)
+}
+
+plot_roc_curve(roc_object = roc_obj, title = "ROC curve: graduate admission")
 ```
 
 ### 3.8 Classification Table (threshold = 0.5)
@@ -286,19 +321,30 @@ cat(sprintf("Specificity: %.3f\n",  conf_mat[1,1]/sum(conf_mat[,1])))
 
 ```{r logistic_curves, fig.height=4}
 nd2 <- expand.grid(
-  gre  = seq(220, 800, length.out=200),
-  gpa  = c(2.5, 3.0, 3.5, 4.0),
-  rank = factor("Rank2", levels=levels(df_admission$rank))
+  gre = seq(220, 800, length.out = 200),
+  gpa = c(2.5, 3.0, 3.5, 4.0),
+  rank = factor("Rank2", levels = levels(df_admission$rank))
 )
-nd2$prob <- predict(m_admit_main, newdata=nd2, type="response")
+nd2$prob <- predict(m_admit_main, newdata = nd2, type = "response")
+# labels at the right end of the lines, in place of a legend
+line_ends <- nd2[nd2$gre == max(nd2$gre), ]
 
-ggplot(nd2, aes(x=gre, y=prob, colour=factor(gpa), group=factor(gpa))) +
-  geom_line(linewidth=1) +
-  scale_colour_brewer(palette="RdYlBu", direction=-1) +
+ggplot(nd2, aes(x = gre, y = prob, color = factor(gpa))) +
+  geom_line(linewidth = 1) +
+  geom_text(
+    data = line_ends, aes(label = sprintf("GPA %.1f", gpa)),
+    hjust = -0.15, size = 3.2, color = "grey20"
+  ) +
+  # light to dark blue for low to high GPA
+  scale_color_manual(values = colorRampPalette(c("#cce3fd", "#0e3d7e"))(5)[-1], guide = "none") +
+  scale_x_continuous(expand = expansion(mult = c(0.05, 0.15))) +
+  scale_y_continuous(labels = scales::label_percent()) +
   theme_bw() +
-  labs(title="Predicted admission probability by GRE and GPA",
-       subtitle="Institutional rank fixed at Rank 2",
-       x="GRE score", y="P(admit = 1)", colour="GPA")
+  labs(
+    title = "Predicted admission probability by GRE and GPA",
+    subtitle = "Institutional rank fixed at Rank 2",
+    x = "GRE score", y = "Probability of admission"
+  )
 ```
 
 ---
@@ -317,11 +363,12 @@ cat("Var  of children:", round(var(df_insurance$children),  4), "\n")
 cat("Dispersion ratio :", round(var(df_insurance$children)/mean(df_insurance$children), 4), "\n")
 ```
 
-```{r poisson_hist, fig.height=4}
-ggplot(df_insurance, aes(x=children)) +
-  geom_bar(fill="#2166ac", colour="white") +
+```{r poisson_hist, fig.height=3.5}
+ggplot(df_insurance, aes(x = children)) +
+  geom_bar(fill = "#2a78d6", color = "white") +
+  scale_x_continuous(breaks = 0:5) +
   theme_bw() +
-  labs(title="Distribution of number of children", x="Children", y="Count")
+  labs(title = "Distribution of number of children", x = "Number of children", y = "Count")
 ```
 
 ### 4.3 Poisson Model
@@ -389,21 +436,24 @@ round(irr_table, 3)
 
 ```{r nb_plot, fig.height=4}
 nd3 <- expand.grid(
-  age    = seq(18, 64, length.out=100),
-  sex    = "female",
-  bmi    = mean(df_insurance$bmi),
-  smoker = c("no","yes"),
+  age = seq(18, 64, length.out = 100),
+  sex = "female",
+  bmi = mean(df_insurance$bmi),
+  smoker = c("no", "yes"),
   region = "northeast"
 )
-nd3$predicted <- predict(m_nb, newdata=nd3, type="response")
+nd3$predicted <- predict(m_nb, newdata = nd3, type = "response")
 
-ggplot(nd3, aes(x=age, y=predicted, colour=smoker)) +
-  geom_line(linewidth=1) +
-  scale_colour_manual(values=c("#2166ac","#d6604d")) +
+ggplot(nd3, aes(x = age, y = predicted, color = smoker)) +
+  geom_line(linewidth = 1) +
+  scale_color_manual(values = c("#2a78d6", "#eb6834")) +
   theme_bw() +
-  labs(title="Predicted number of children by age and smoking status",
-       subtitle="Negative Binomial GLM — marginal at mean BMI, female, northeast",
-       x="Age", y="Predicted count", colour="Smoker")
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Predicted number of children by age and smoking status",
+    subtitle = "Negative Binomial GLM — marginal at mean BMI, female, northeast",
+    x = "Age (years)", y = "Predicted number of children", color = "Smoker"
+  )
 ```
 
 ---
@@ -439,28 +489,30 @@ round(cbind(OR=exp(coef(m_titanic_int)), exp(confint(m_titanic_int))), 3)
 ### 5.3 Estimated Marginal Means (Survival Probability)
 
 ```{r titanic_emm, fig.height=4}
-emm <- emmeans(m_titanic_int, ~ sex * pclass, type="response")
+emm <- emmeans(m_titanic_int, ~ sex * pclass, type = "response")
 emm_df <- as.data.frame(emm)
 
-ggplot(emm_df, aes(x=pclass, y=prob, colour=sex, group=sex)) +
-  geom_point(size=3) +
-  geom_line(linewidth=1) +
-  geom_errorbar(aes(ymin=asymp.LCL, ymax=asymp.UCL), width=0.15) +
-  scale_colour_manual(values=c("#d6604d","#2166ac")) +
+ggplot(emm_df, aes(x = pclass, y = prob, color = sex, group = sex)) +
+  geom_point(size = 3) +
+  geom_line(linewidth = 1) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15) +
+  scale_color_manual(values = c("#2a78d6", "#eb6834")) +
+  scale_y_continuous(labels = scales::label_percent(), limits = c(0, 1)) +
   theme_bw() +
-  labs(title="Estimated marginal survival probabilities",
-       subtitle="Titanic — sex × passenger class interaction (95% CI)",
-       x="Passenger class", y="P(survived = 1)", colour="Sex")
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Estimated marginal survival probabilities",
+    subtitle = "Titanic — sex × passenger class interaction, at mean age (95% CI)",
+    x = "Passenger class", y = "Survival probability", color = "Sex"
+  )
 ```
 
 ### 5.4 ROC and AUC
 
 ```{r titanic_roc, fig.height=5}
-pred_titanic <- predict(m_titanic_int, type="response")
-roc_titanic  <- roc(df_titanic$survived, pred_titanic, quiet=TRUE)
-plot(roc_titanic, col="#d6604d", lwd=2,
-     main=sprintf("ROC Curve — Titanic Survival  (AUC = %.3f)", auc(roc_titanic)))
-abline(a=0, b=1, lty=2, col="grey60")
+pred_titanic <- predict(m_titanic_int, type = "response")
+roc_titanic <- roc(df_titanic$survived, pred_titanic, quiet = TRUE)
+plot_roc_curve(roc_object = roc_titanic, title = "ROC curve: Titanic survival")
 ```
 
 ---
@@ -508,12 +560,27 @@ AIC and BIC compare models of the same outcome fitted to the same observations. 
 | No multicollinearity | VIF < 5 | VIF < 5 | VIF < 5 |
 | Equidispersion | — | — | Deviance / df ≈ 1 |
 
-```{r diagnostics_combined, fig.height=9}
-par(mfrow=c(3,1))
-plot(m_gauss_full,   which=1, main="Gaussian GLM — residuals vs fitted")
-plot(m_admit_main,   which=1, main="Logistic GLM — residuals vs fitted")
-plot(m_nb,           which=1, main="Neg. Binom — residuals vs fitted")
-par(mfrow=c(1,1))
+```{r diagnostics_combined, fig.height=8}
+# Pearson residuals against the fitted values on the link scale, with the lowess smoother
+# that plot(model, which = 1) draws for a GLM (iter = 0: no robustness iterations)
+plot_residuals_fitted <- function(model, title) {
+  points <- data.frame(fitted = predict(model), residual = residuals(model, type = "pearson"))
+  smooth <- as.data.frame(lowess(points$fitted, points$residual, iter = 0))
+  plot <- ggplot(points, aes(x = fitted, y = residual)) +
+    geom_hline(yintercept = 0, linetype = "dashed", color = "grey50", linewidth = 0.4) +
+    geom_point(color = "grey50", alpha = 0.4, size = 1) +
+    geom_line(data = smooth, aes(x = x, y = y), color = "#2a78d6", linewidth = 0.8) +
+    theme_bw() +
+    labs(title = title, x = "Fitted value (link scale)", y = "Pearson residual")
+  return(plot)
+}
+
+patchwork::wrap_plots(
+  plot_residuals_fitted(model = m_gauss_full, title = "Gaussian GLM: log charges"),
+  plot_residuals_fitted(model = m_admit_main, title = "Logistic GLM: admission"),
+  plot_residuals_fitted(model = m_nb, title = "Negative Binomial GLM: children"),
+  ncol = 1
+)
 ```
 
 ---

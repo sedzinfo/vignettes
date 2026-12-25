@@ -28,7 +28,6 @@ library(ggplot2)
 f0   <- function(x) formatC(x, format = "f", digits = 0, big.mark = ",")
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
@@ -81,7 +80,7 @@ summary(words$rt)
 ```{r look, fig.height = 6}
 pa <- ggplot(words, aes(rt)) +
   geom_histogram(binwidth = 25, fill = "#2a78d6", colour = "white", linewidth = 0.1) +
-  labs(title = "Reaction times", x = "milliseconds", y = "answers") +
+  labs(title = "Reaction times", x = "Reaction time (ms)", y = "Answers") +
   theme_bw()
 bysub <- aggregate(rt ~ subject + foreign, data = words, FUN = function(v) {
   c(mean = mean(v), sd = sd(v))
@@ -95,9 +94,13 @@ pb <- ggplot(bysub, aes(mean, sd, colour = native)) +
   geom_point(size = 2.6) +
   scale_colour_manual(
     values = c(English = "#2a78d6", other = "#eb6834"),
-    name = "native language"
+    name = "Native language"
   ) +
-  labs(title = "Mean and standard deviation of each person", x = "mean (ms)", y = "SD (ms)") +
+  labs(
+    title = "Mean and standard deviation of each person",
+    x = "Mean reaction time (ms)",
+    y = "SD of reaction time (ms)"
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 patchwork::wrap_plots(pa, pb, ncol = 1)
@@ -119,11 +122,11 @@ $$\mu = \frac{a}{v} \;\text{(mean)}, \qquad \lambda = a^2 \;\text{(shape)}$$
 
 A simulation of such random walks:
 
-```{r walks}
+```{r walks, fig.height = 6}
 set.seed(101)
-v <- 0.1
-a <- 30
-steps <- 1500 # drift per millisecond, threshold
+v <- 0.1 # drift per millisecond
+a <- 30 # threshold
+steps <- 1500 # the longest walk, in milliseconds
 walk <- function() {
   w <- cumsum(v + rnorm(steps))
   hit <- which(w >= a)[1]
@@ -138,16 +141,23 @@ few <- do.call(
     data.frame(walk = i, t = 1:n, x = w$path[1:n])
   })
 )
-pa <- ggplot(few, aes(t, x, group = walk, colour = factor(walk))) +
-  geom_line(linewidth = 0.4) +
+hits <- subset(few, x >= a) # the moment each walk reaches the threshold
+pa <- ggplot(few, aes(t, x, group = walk)) +
+  geom_line(linewidth = 0.4, colour = "grey50") +
   geom_hline(yintercept = a, linetype = "dashed") +
-  guides(colour = "none") +
-  labs(title = "Six decisions: evidence until the threshold", x = "milliseconds", y = "evidence") +
+  geom_point(data = hits, colour = "#2a78d6", size = 2) +
+  labs(
+    title = "Six decisions: evidence until the threshold",
+    subtitle = "Blue points: the times at which the walks reach the threshold",
+    x = "Time (ms)",
+    y = "Evidence"
+  ) +
   theme_bw()
 dig <- function(x, mu, lambda) {
   sqrt(lambda / (2 * pi * x^3)) * exp(-lambda * (x - mu)^2 / (2 * mu^2 * x))
 } # the density
-curve_data <- data.frame(t = 10:1200); curve_data$d <- dig(curve_data$t, a / v, a^2)
+curve_data <- data.frame(t = 10:steps)
+curve_data$d <- dig(curve_data$t, a / v, a^2)
 pb <- ggplot(data.frame(times), aes(times)) +
   geom_histogram(
     aes(y = after_stat(density)),
@@ -159,8 +169,8 @@ pb <- ggplot(data.frame(times), aes(times)) +
   geom_line(data = curve_data, aes(t, d), colour = "#eb6834", linewidth = 1) +
   labs(
     title = "4,000 such times, and the inverse Gaussian density",
-    x = "milliseconds",
-    y = "density"
+    x = "Time to reach the threshold (ms)",
+    y = "Density"
   ) +
   theme_bw()
 patchwork::wrap_plots(pa, pb, ncol = 1)
@@ -286,13 +296,13 @@ ggplot(grid, aes(freq, rt, colour = native)) +
   geom_point(data = bins, size = 2.4) +
   scale_colour_manual(
     values = c(English = "#2a78d6", other = "#eb6834"),
-    name = "native language"
+    name = "Native language"
   ) +
   labs(
     title = "Mean reaction time and word frequency",
     subtitle = "Lines: inverse Gaussian model. Points: means in sixths of the frequency",
-    x = "log frequency (centred)",
-    y = "milliseconds"
+    x = "Log frequency (centered)",
+    y = "Mean reaction time (ms)"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -314,7 +324,11 @@ mixed <- glmer(
   control = glmerControl(optimizer = "bobyqa", optCtrl = list(maxfun = 2e5))
 )
 sm <- coef(summary(mixed))
-round(sm, 4)
+data.frame(
+  round(sm[, 1:3], 2),
+  p = sapply(sm[, 4], function(p) sub("^= ", "", pval(p))),
+  check.names = FALSE
+)
 VarCorr(mixed)
 ```
 
@@ -357,7 +371,7 @@ pig <- function(x, mu, lambda) {
     exp(2 * lambda / mu) * pnorm(-sqrt(lambda / x) * (x / mu + 1))
 } # the distribution function
 quantile_res <- function(y, mu, phi) qnorm(pmin(pmax(pig(y, mu, 1 / phi), 1e-12), 1 - 1e-12))
-phi_m  <- sum(residuals(mixed, type = "pearson")^2) / (nrow(words) - 6)
+phi_m <- sum(residuals(mixed, type = "pearson")^2) / (nrow(words) - 6)
 chk <- rbind(
   data.frame(
     r = quantile_res(words$rt, fitted(fit), phi),
@@ -375,14 +389,14 @@ chk <- do.call(
   lapply(split(chk, chk$model), function(d) cbind(d, q = qqnorm(d$r, plot.it = FALSE)$x))
 )
 ggplot(chk, aes(q, r)) +
-  geom_abline(colour = "grey60") +
+  geom_abline(linetype = "dashed", colour = "grey50") +
   geom_point(alpha = 0.3, size = 0.8, colour = "#2a78d6") +
   facet_wrap(~model) +
   coord_cartesian(ylim = c(-5, 8)) +
   labs(
     title = "Quantile residuals against the normal distribution",
-    x = "normal quantile",
-    y = "residual"
+    x = "Normal quantile",
+    y = "Quantile residual"
   ) +
   theme_bw()
 tail_share <- tapply(chk$r, chk$model, function(v) mean(v > 3))
@@ -411,10 +425,11 @@ If the model is right, the points lie on the line. The normal models have a long
 A report (APA 7th edition) needs the distribution and the link with reasons, the exclusions, the random effects, the estimates in milliseconds, and the comparison with other distributions if the choice matters. The numbers come from the R objects:
 
 ```{r apa_numbers}
-ci_low <- sm[, 1] - 1.96 * sm[, 2]; ci_high <- sm[, 1] + 1.96 * sm[, 2]
+ci_low <- sm[, 1] - 1.96 * sm[, 2]
+ci_high <- sm[, 1] + 1.96 * sm[, 2]
 apa_table <- data.frame(
   Term = c(
-    "Intercept", "Frequency (log, centred)", "Native language other than English",
+    "Intercept", "Frequency (log, centered)", "Native language other than English",
     "Frequency × native language"
   ),
   b = f1(sm[, 1]),

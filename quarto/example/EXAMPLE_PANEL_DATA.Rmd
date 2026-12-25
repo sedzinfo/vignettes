@@ -32,7 +32,6 @@ f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
-num  <- function(x) trimws(format(x, big.mark = ","))
 pct  <- function(x, d = 0) paste0(formatC(100 * x, format = "f", digits = d), "%")
 ```
 
@@ -40,7 +39,7 @@ pct  <- function(x, d = 0) paste0(formatC(100 * x, format = "f", digits = d), "%
 
 ## 1. The data
 
-The data were collected by Christopher Ruhm (1996) and became famous through the textbook of Stock and Watson. They are in the R package `AER`, and as a CSV file in the *Rdatasets* collection:
+The data were collected by Christopher Ruhm (1996) and became famous through the textbook of Stock and Watson (2007). They are in the R package `AER`, and as a CSV file in the *Rdatasets* collection:
 
 ```{r download}
 raw  <- read.csv("https://vincentarelbundock.github.io/Rdatasets/csv/AER/Fatalities.csv")
@@ -69,9 +68,8 @@ summary(road[, c("rate", "tax")])
 ## 2. Look at the data
 
 ```{r look, fig.height = 5}
-pooled <- lm(rate ~ tax, data = road)
-means  <- aggregate(cbind(rate, tax) ~ state, data = road, FUN = mean)
-some   <- c("ga", "nd", "sc", "nm", "fl", "nc", "wy", "ut")
+means <- aggregate(cbind(rate, tax) ~ state, data = road, FUN = mean)
+some <- c("ga", "nd", "sc", "nm", "fl", "nc", "wy", "ut")
 ggplot(road, aes(tax, rate)) +
   geom_point(alpha = 0.25, size = 1, colour = "grey40") +
   geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = "#eb6834", linewidth = 1) +
@@ -81,18 +79,22 @@ ggplot(road, aes(tax, rate)) +
     colour = "#2a78d6",
     linewidth = 0.9
   ) +
-  geom_text(
-    data = subset(road, state %in% some & year == 1988),
-    aes(label = toupper(state)),
+  # each state's name at its 1988 point, kept clear of the points of the eight paths
+  ggrepel::geom_text_repel(
+    data = subset(road, state %in% some),
+    aes(label = ifelse(year == 1988, toupper(state), "")),
     size = 3,
-    hjust = -0.3,
-    colour = "#2a78d6"
+    colour = "grey20",
+    segment.colour = "grey50",
+    min.segment.length = 0.2,
+    seed = 1
   ) +
+  scale_x_continuous(labels = scales::label_dollar()) +
   labs(
     title = "Beer tax and traffic deaths",
-    subtitle = "Orange: all the points together. Blue: the path of eight states from 1982 to 1988",
-    x = "tax on a case of beer (dollars)",
-    y = "deaths per 10,000 people and year"
+    subtitle = "Orange: all the points together\nBlue: the path of eight states from 1982 to 1988",
+    x = "Tax on a case of beer (1988 dollars)",
+    y = "Deaths per 10,000 people per year"
   ) +
   theme_bw()
 
@@ -194,13 +196,13 @@ ggplot(td, aes(b, model)) +
   labs(
     title = "The same data, five models",
     subtitle = "95% intervals (clustered by state where possible)",
-    x = "deaths per 10,000 people for one dollar more tax",
+    x = "Deaths per 10,000 people for one dollar more tax",
     y = NULL
   ) +
   theme_bw()
 ```
 
-- **Pooled**: +`r f2(tab[1, 1])`. One dollar more tax goes with `r f2(tab[1, 1])` **more** deaths per 10,000 people. The **between** regression, of the 48 state means, gives the same.
+- **Pooled**: +`r f2(tab[1, 1])`. One dollar more tax goes with `r f2(tab[1, 1])` **more** deaths per 10,000 people. The **between** regression, of the 48 state means, gives nearly the same, `r f2(tab[2, 1])`.
 - **State fixed effects**: `r f2(tab[4, 1])`. The sign has turned. When a state's tax is a dollar higher **than its own average**, it has `r f2(abs(tab[4, 1]))` deaths **fewer** per 10,000 people, with a mean rate of `r f2(mean(road$rate))`. (It is [Simpson's paradox](EXAMPLE_PARADOX.Rmd), in a panel.)
 - **With year effects**: `r f2(tab[5, 1])`.
 - **Random effects**: `r f2(tab[3, 1])`, with $\theta$ = `r f2(theta)`. A mixture of the two comparisons, with opposite signs, which answers neither question.
@@ -215,7 +217,7 @@ The errors of a state in different years are related: a bad year is followed by 
 bg <- pbgtest(fe)
 bg$p.value
 ratio <- tab[5, 3] / tab[5, 2]
-ratio
+round(ratio, 2)
 ```
 
 The Breusch–Godfrey test finds serial correlation, *p* `r pval(bg$p.value)`. With clustering, the standard error is `r f1(ratio)` times as large, and the 95% interval of the last model is [`r f2(tab[5, 1] - 1.96 * tab[5, 3])`, `r f2(tab[5, 1] + 1.96 * tab[5, 3])`]. It just includes zero. Bertrand et al. (2004) showed how often panel studies without this correction find effects that do not exist.
@@ -268,9 +270,13 @@ full <- feols(
   data = road,
   cluster = ~state
 )
-sf <- coeftable(full); cif <- confint(full)
+sf <- coeftable(full)
+cif <- confint(full)
 round(sf, 3)
-c(n = full$nobs, within_R2 = fitstat(full, "wr2")[[1]])
+print(
+  data.frame(n = full$nobs, within_R2 = round(unname(fitstat(full, "wr2")[[1]]), 3)),
+  row.names = FALSE
+)
 ```
 
 With the drinking age, strict punishment, the miles driven, unemployment and income, the effect of the tax is `r f2(sf["tax", 1])`, 95% CI [`r f2(cif["tax", 1])`, `r f2(cif["tax", 2])`]. The clear results are those of the economy: a rise of unemployment by one point goes with `r f2(abs(sf["unemp", 1]))` deaths **fewer** per 10,000, a rise of income with more. The legal measures show nothing that can be told from zero.
@@ -286,7 +292,9 @@ states <- unique(road$state)
 loo <- sapply(states, function(s) {
   coef(feols(rate ~ tax | state + year, data = subset(road, state != s)))[["tax"]]
 })
-range(loo); loo[order(abs(loo - tab[5, 1]), decreasing = TRUE)[1:4]]
+round(range(loo), 3)
+# the four states whose absence moves the estimate most
+round(loo[order(abs(loo - tab[5, 1]), decreasing = TRUE)[1:4]], 3)
 changes <- sapply(split(road$tax, road$state), function(v) max(v) - min(v))
 sum(changes > 0.15)
 names(changes)[changes > 0.15]
@@ -302,10 +310,10 @@ Another way to remove $\alpha_i$: subtract the **year before** instead of the me
 fd <- plm(rate ~ tax, data = panel, model = "fd")
 long_diff <- merge(subset(road, year == 1982), subset(road, year == 1988), by = "state")
 ld <- lm(I(rate.y - rate.x) ~ I(tax.y - tax.x), data = long_diff)
-rbind(
+round(rbind(
   first_differences = c(coef(fd)[["tax"]], sqrt(vcovHC(fd)["tax", "tax"])),
   `1988 minus 1982` = coef(summary(ld))[2, 1:2]
-)
+), 3)
 ```
 
 The first differences give `r f2(coef(fd)[["tax"]])`, and the change from 1982 to 1988 gives `r f2(coef(ld)[[2]])`. If the model were exactly right, they would agree. That the answer changes with the length of the difference suggests that the effect takes time, or that the model misses something. A reader should know this.
@@ -403,3 +411,5 @@ Hausman, J. A. (1978). Specification tests in econometrics. *Econometrica*, *46*
 Mundlak, Y. (1978). On the pooling of time series and cross section data. *Econometrica*, *46*(1), 69–85. https://doi.org/10.2307/1913646
 
 Ruhm, C. J. (1996). Alcohol policies and highway vehicle fatalities. *Journal of Health Economics*, *15*(4), 435–454. https://doi.org/10.1016/S0167-6296(96)00490-0
+
+Stock, J. H., & Watson, M. W. (2007). *Introduction to econometrics* (2nd ed.). Addison Wesley.

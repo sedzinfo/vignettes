@@ -28,7 +28,6 @@ library(ggplot2)
 
 # number formats for the text
 f0   <- function(x) formatC(x, format = "f", digits = 0, big.mark = ",")
-f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
 f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 num  <- function(x) trimws(format(x, big.mark = ","))
@@ -40,10 +39,14 @@ rmse <- function(a, b) sqrt(mean((a - b)^2))
 
 ## 1. The data
 
-The county around Seattle (King County, Washington) publishes every sale of a house. This file has the sales from May 2014 to May 2015, and OpenML (2019) serves it as CSV:
+The county around Seattle (King County, Washington) publishes every sale of a house. This file has the sales from May 2014 to May 2015, and OpenML (2019) serves it as an ARFF file: a header that names the columns, then the rows as comma-separated values.
 
 ```{r download}
-raw <- read.csv("https://www.openml.org/data/get_csv/21578898/house_sales.arff")
+# the header lines that start with @ATTRIBUTE name the columns; the rows follow @DATA
+arff <- readLines("https://www.openml.org/data/download/21578898/house_sales.arff")
+columns <- sub("^@ATTRIBUTE\\s+(\\S+).*", "\\1", grep("^@ATTRIBUTE", arff, value = TRUE))
+first_row <- grep("^@DATA", arff) + 1
+raw <- read.csv(text = arff[first_row:length(arff)], header = FALSE, col.names = columns)
 house <- with(
   raw,
   data.frame(
@@ -81,19 +84,23 @@ c(train = nrow(train), validation = nrow(valid), test = nrow(test))
 
 ## 2. Look at the data
 
-```{r look, fig.height = 6}
-ggplot(train, aes(east, north, colour = logp)) +
+```{r look, fig.height = 5}
+ggplot(train, aes(east, north, color = logp)) +
   geom_point(size = 0.5, alpha = 0.7) +
   coord_fixed() +
-  scale_colour_viridis_c(
+  scale_color_viridis_c(
     option = "C",
-    name = "price",
+    name = "Sale price\n(dollars)",
     breaks = log10(c(1e5, 2.5e5, 5e5, 1e6, 2.5e6)),
     labels = c("100k", "250k", "500k", "1M", "2.5M"),
     limits = log10(c(1.5e5, 2.5e6)),
     oob = scales::squish
   ) +
-  labs(title = "House prices around Seattle", x = "km east", y = "km north") +
+  labs(
+    title = "House prices around Seattle",
+    subtitle = "Sales from May 2014 to January 2015 (the training set)",
+    x = "East (km)", y = "North (km)"
+  ) +
   theme_bw()
 ```
 
@@ -131,7 +138,7 @@ cbind(
   train[near, c("price", "built", "grade")],
   size = round(2^train$lsize[near])
 )
-c(predicted = 10^mean(train$logp[near]), sold_for = new$price)
+round(c(predicted = 10^mean(train$logp[near]), sold_for = new$price))
 ```
 
 ### Step 3: the choice of $k$
@@ -150,9 +157,10 @@ Try three definitions, each with several $k$, on the validation sales:
 
 ```{r scaling}
 vars <- c("east", "north", "lsize", "grade", "built", "llot", "view", "water")
-centre <- colMeans(train[, vars]); spread <- apply(train[, vars], 2, sd)
+center <- colMeans(train[, vars])
+spread <- apply(train[, vars], 2, sd)
 Z <- function(d, w = rep(1, length(vars))) {
-  sweep(sweep(sweep(as.matrix(d[, vars]), 2, centre), 2, spread, "/"), 2, w, "*")
+  sweep(sweep(sweep(as.matrix(d[, vars]), 2, center), 2, spread, "/"), 2, w, "*")
 } # standardize with the training data, then weight
 knn <- function(Ztr, Zte, k, y = train$logp) knn.reg(Ztr, Zte, y, k = k)$pred
 ks <- c(1, 2, 3, 5, 8, 12, 20, 35, 60, 100)
@@ -171,23 +179,30 @@ curves <- rbind(
   data.frame(
     k = ks,
     rmse = sapply(ks, function(k) rmse(knn(Z(train), Z(valid), k), valid$logp)),
-    what = "all predictors, standardised"
+    what = "all predictors, standardized"
   )
 )
 best <- do.call(rbind, lapply(split(curves, curves$what), function(d) d[which.min(d$rmse), ]))
-best
+round(best[, c("k", "rmse")], 4)
 ```
 
 ```{r k_chart}
-ggplot(curves, aes(k, rmse, colour = what)) +
+ggplot(curves, aes(k, rmse, color = what)) +
   geom_line(linewidth = 0.9) +
   geom_point(size = 2) +
   scale_x_log10(breaks = ks) +
-  scale_colour_manual(values = c("#eda100", "#2a78d6", "#eb6834"), name = NULL) +
+  scale_color_manual(
+    values = c(
+      "all predictors, standardized" = "#2a78d6",
+      "all predictors, raw units" = "#eb6834",
+      "place only" = "#1baf7a"
+    ),
+    name = NULL
+  ) +
   labs(
-    title = "Error on later sales, by the number of neighbours",
-    x = "k (log scale)",
-    y = "RMSE of log10(price)"
+    title = "Error on later sales, by the number of neighbors",
+    x = "Number of neighbors, k (log scale)",
+    y = expression("RMSE of" ~ log[10] * "(price)")
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -196,7 +211,7 @@ ggplot(curves, aes(k, rmse, colour = what)) +
 - The classic **U-shape**: too few neighbors are noisy, too many are not similar.
 - With **place only**, `r f3(best["place only", "rmse"])` at best.
 - With all the predictors in **raw units**, `r f3(best["all predictors, raw units", "rmse"])`. The year of construction runs over a hundred units and the waterfront over one, so the years decide who is a neighbor.
-- **Standardized**, `r f3(best["all predictors, standardised", "rmse"])`. Each predictor has the same weight now.
+- **Standardized**, `r f3(best["all predictors, standardized", "rmse"])`. Each predictor has the same weight now.
 
 ### Weights for the predictors
 
@@ -205,7 +220,8 @@ But why the **same** weight? Place matters more than the size of the garden. We 
 ```{r weights}
 w <- setNames(rep(1, length(vars)), vars)
 score <- function(w, k = 8) rmse(knn(Z(train, w), Z(valid, w), k), valid$logp)
-current <- score(w); history <- data.frame(step = 0, changed = "start", rmse = current)
+current <- score(w)
+history <- data.frame(step = 0, changed = "start", rmse = current)
 for (round in 1:4) {
   for (v in vars) {
     for (f in c(2, 0.5)) {
@@ -226,7 +242,11 @@ for (round in 1:4) {
 }
 w
 k_w <- ks[which.min(sapply(ks, function(k) score(w, k)))]
-c(standardised = best["all predictors, standardised", "rmse"], weighted = score(w, k_w), k = k_w)
+data.frame(
+  rmse_standardized = round(best["all predictors, standardized", "rmse"], 4),
+  rmse_weighted = round(score(w, k_w), 4),
+  k = k_w
+)
 ```
 
 The search gives the most weight to `r paste(names(sort(w, decreasing = TRUE))[1:3], collapse = ", ")`, and the error falls to `r f3(score(w, k_w))`. **The weights are the model.** They were tuned on the validation sales, so that error is too good; the test set will tell. (Weighting the neighbors themselves by their distance is another refinement, which helps a little.)
@@ -238,13 +258,14 @@ The search gives the most weight to `r paste(names(sort(w, decreasing = TRUE))[1
 An advantage that few other methods of machine learning have: the prediction can be **shown**.
 
 ```{r comparables}
-Zt <- Z(train, w); Zn <- Z(test, w)
+Zt <- Z(train, w)
+Zn <- Z(test, w)
 one <- 3
 nn <- get.knnx(Zt, Zn[one, , drop = FALSE], k = k_w)
 comp <- train[nn$nn.index[1, ], ]
 show <- rbind(
   cbind(what = "to be valued", test[one, ]),
-  cbind(what = paste("neighbour", seq_len(k_w)), comp)
+  cbind(what = paste("neighbor", seq_len(k_w)), comp)
 )
 data.frame(
   what = show$what,
@@ -255,7 +276,7 @@ data.frame(
   km = round(sqrt((show$east - test$east[one])^2 + (show$north - test$north[one])^2), 1),
   row.names = NULL
 )
-c(predicted = 10^mean(comp$logp), sold_for = test$price[one])
+round(c(predicted = 10^mean(comp$logp), sold_for = test$price[one]))
 ```
 
 A person who doubts the value of `r f0(10^mean(comp$logp))` dollars can look at the `r k_w` houses and say which of them is not comparable.
@@ -266,9 +287,9 @@ A person who doubts the value of `r f0(10^mean(comp$logp))` dollars can look at 
 
 ```{r compare}
 learn <- rbind(train, valid) # the test may use everything before April
-Zl <- sweep(sweep(sweep(as.matrix(learn[, vars]), 2, centre), 2, spread, "/"), 2, w, "*")
+Zl <- sweep(sweep(sweep(as.matrix(learn[, vars]), 2, center), 2, spread, "/"), 2, w, "*")
 knn_pred <- knn.reg(Zl, Zn, learn$logp, k = k_w)$pred
-lin  <- lm(logp ~ east + north + lsize + grade + built + llot + view + water, data = learn)
+lin <- lm(logp ~ east + north + lsize + grade + built + llot + view + water, data = learn)
 # each postal code its own level
 linz <- lm(logp ~ zip + lsize + grade + built + llot + view + water, data = learn)
 gm <- bam(
@@ -293,11 +314,11 @@ local <- knn.reg(learn[, place], test[, place], res_learn, k = 15)$pred
 preds <- list(
   `Linear regression` = predict(lin, test),
   `Regression + postal codes` = predict(linz, test),
-  `kNN, standardised` = knn.reg(
+  `kNN, standardized` = knn.reg(
     Z(learn),
     Z(test),
     learn$logp,
-    k = best["all predictors, standardised", "k"]
+    k = best["all predictors, standardized", "k"]
   )$pred,
   `kNN, weighted` = knn_pred,
   `GAM with a map` = as.numeric(predict(gm, test)),
@@ -319,14 +340,18 @@ get <- function(m, col = "rmse") results[results$model == m, col]
 ```
 
 ```{r compare_chart}
-results$model <- factor(results$model, levels = rev(results$model))
+# the smallest median error at the top
+results$model <- factor(results$model,
+  levels = results$model[order(results$median_error, decreasing = TRUE)]
+)
 ggplot(results, aes(median_error, model)) +
-  geom_segment(aes(x = 0, xend = median_error, yend = model), colour = "grey75") +
-  geom_point(size = 3, colour = "#2a78d6") +
-  scale_x_continuous(labels = function(v) paste0(100 * v, "%"), limits = c(0, NA)) +
+  geom_segment(aes(x = 0, xend = median_error, yend = model), color = "grey75") +
+  geom_point(size = 3, color = "#2a78d6") +
+  scale_x_continuous(labels = scales::label_percent(), limits = c(0, NA)) +
   labs(
     title = "Median error on the sales of April and May 2015",
-    x = "half of the predictions are closer than this",
+    subtitle = "Half of the predictions are closer to the price than this",
+    x = "Median error of the predicted price",
     y = NULL
   ) +
   theme_bw() +
@@ -336,7 +361,7 @@ ggplot(results, aes(median_error, model)) +
 - Plain **linear regression** misses half of the houses by more than `r pct(get("Linear regression", "median_error"))`; the weighted **kNN** by more than `r pct(get("kNN, weighted", "median_error"))`. Knowing the neighbors is worth a lot.
 - A regression with **postal codes** comes close to kNN (RMSE `r f3(get("Regression + postal codes"))` against `r f3(get("kNN, weighted"))`). It uses a simple formula for what is simple (size, grade, age), and the neighborhood for the rest.
 - The same idea without postal codes: a **regression for the house and kNN for the place**, that is, the linear regression plus the average residual of the 15 nearest houses. A few lines of code take the RMSE of the regression from `r f3(get("Linear regression"))` to `r f3(get("Regression + kNN of its residuals"))`. It does not reach the weighted kNN, because the formula of the regression is too simple for the rest, too.
-- The **GAM** with a smooth map and smooth curves has the smallest error, `r f3(get("GAM with a map"))`, and the **random forest** has `r f3(get("Random forest"))`.
+- The **GAM** with a smooth map and smooth curves has the smallest RMSE, `r f3(get("GAM with a map"))`, and the **random forest** has `r f3(get("Random forest"))`.
 
 Where kNN loses, it is because it cannot learn that a doubling of the size adds a certain share of the price **everywhere**. It must find, for every place and grade, houses of the right size. The GAM adds up one map and one curve per predictor, and learns each of them from all the sales.
 
@@ -354,7 +379,8 @@ noise <- matrix(
   ncol = max(extra),
   dimnames = list(NULL, paste0("noise", seq_len(max(extra))))
 )
-in_learn <- seq_len(nrow(learn)); in_test <- nrow(learn) + seq_len(nrow(test))
+in_learn <- seq_len(nrow(learn))
+in_test <- nrow(learn) + seq_len(nrow(test))
 curse <- sapply(extra, function(m) {
   A <- cbind(Z(learn), noise[in_learn, seq_len(m), drop = FALSE])
   B <- cbind(Z(test), noise[in_test, seq_len(m), drop = FALSE])
@@ -365,7 +391,11 @@ lm_noise <- sapply(extra, function(m) {
   Te <- cbind(test[, vars], noise[in_test, seq_len(m), drop = FALSE])
   rmse(predict(lm(logp ~ ., data = L), Te), test$logp)
 })
-rbind(noise_predictors = extra, kNN = round(curse, 4), linear_regression = round(lm_noise, 4))
+data.frame(
+  noise_predictors = extra,
+  kNN = round(curse, 4),
+  linear_regression = round(lm_noise, 4)
+)
 dist_ratio <- sapply(c(2, 8, 24), function(p) {
   set.seed(163)
   u <- matrix(runif(2000 * p), ncol = p)
@@ -384,10 +414,10 @@ With 16 useless predictors the error of kNN goes from `r f3(curse[1])` to `r f3(
 kNN has no standard errors. **Conformal prediction** gives intervals for any method, with one simple idea: look at the errors on sales that were not used, and take their 90% quantile (Lei et al., 2018). Here: predict the validation sales from the training sales, and use those errors for the test.
 
 ```{r conformal}
-err   <- abs(knn(Z(train, w), Z(valid, w), k_w) - valid$logp)
-q90   <- sort(err)[ceiling(0.9 * (length(err) + 1))]
+err <- abs(knn(Z(train, w), Z(valid, w), k_w) - valid$logp)
+q90 <- sort(err)[ceiling(0.9 * (length(err) + 1))]
 inside <- abs(knn_pred - test$logp) <= q90
-c(half_width_log10 = q90, factor = 10^q90, coverage_in_test = mean(inside))
+round(c(half_width_log10 = q90, factor = 10^q90, coverage_in_test = mean(inside)), 3)
 cheap <- cut(
   knn_pred,
   quantile(knn_pred, 0:4 / 4),

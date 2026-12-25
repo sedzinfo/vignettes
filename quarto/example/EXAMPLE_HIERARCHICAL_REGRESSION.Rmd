@@ -87,20 +87,40 @@ Hierarchical regression compares models fitted to **the same people**. If some v
 ```{r look, fig.height = 7.5}
 r_beauty <- cor(d$beauty, d$eval)
 p1 <- ggplot(d, aes(beauty, eval)) +
-  geom_point(colour = "#0082c8", alpha = 0.5, size = 1.8) +
-  geom_smooth(method = "lm", formula = y ~ x, colour = "#E74C3C", fill = "#E74C3C", alpha = 0.15) +
-  labs(title = sprintf("Better-looking instructors get somewhat better evaluations (r = %.2f)", r_beauty),
-       x = "beauty rating (0 = average)", y = "course evaluation (1 to 5)")
+  geom_point(colour = "grey50", alpha = 0.5, size = 1.8) +
+  geom_smooth(method = "lm", formula = y ~ x, colour = "#2a78d6", fill = "#2a78d6", alpha = 0.15) +
+  labs(
+    title = "Better-looking instructors get somewhat better evaluations",
+    subtitle = sprintf("Correlation r = %.2f", r_beauty),
+    x = "beauty rating (0 = average)",
+    y = "course evaluation (1 to 5)"
+  ) +
+  theme_bw()
 
-predictors <- c("female", "minority", "non_native", "age", "tenure_track",
-                "lower_division", "single_credit", "log2_size", "beauty")
-cors <- data.frame(predictor = factor(predictors, levels = rev(predictors)),
-                   with_eval = sapply(d[predictors], cor, y = d$eval))
-p2 <- ggplot(cors, aes(with_eval, predictor, fill = with_eval > 0)) +
+predictors <- c(
+  "female", "minority", "non_native", "age", "tenure_track",
+  "lower_division", "single_credit", "log2_size", "beauty"
+)
+# the predictors in plain words, for the figures
+predictor_labels <- c(
+  female = "female", minority = "minority", non_native = "non-native English",
+  age = "age (decades)", tenure_track = "tenure track", lower_division = "lower division",
+  single_credit = "single-credit course", log2_size = "class size (log2)", beauty = "beauty"
+)
+cors <- data.frame(
+  predictor = factor(predictors, levels = rev(predictors)),
+  with_eval = sapply(d[predictors], cor, y = d$eval)
+)
+p2 <- ggplot(cors, aes(with_eval, predictor, fill = predictor == "beauty")) +
   geom_col() +
-  geom_vline(xintercept = 0) +
-  scale_fill_manual(values = c(`TRUE` = "#0082c8", `FALSE` = "#E74C3C"), guide = "none") +
-  labs(title = "Correlation of each predictor with the evaluation", x = "correlation", y = NULL)
+  geom_vline(xintercept = 0, colour = "grey50", linewidth = 0.4) +
+  scale_fill_manual(values = c(`TRUE` = "#e74c3c", `FALSE` = "#2a78d6"), guide = "none") +
+  scale_y_discrete(labels = predictor_labels) +
+  labs(
+    title = "Correlation of each predictor with the evaluation",
+    x = "correlation (r)", y = NULL
+  ) +
+  theme_bw()
 p1 / p2
 ```
 
@@ -153,34 +173,60 @@ The top is the variance explained by the new block, per predictor added. The bot
 ```{r steps}
 n <- nrow(d)
 models <- list(m0, m1, m2, m3)
-k_of <- function(m) length(coef(m)) - 1                     # number of predictors
+k_of <- function(m) length(coef(m)) - 1 # number of predictors
 steps <- do.call(rbind, lapply(2:4, function(i) {
-  small <- models[[i - 1]]; big <- models[[i]]
+  small <- models[[i - 1]]
+  big <- models[[i]]
   r2_small <- summary(small)$r.squared
-  r2_big   <- summary(big)$r.squared
-  delta    <- r2_big - r2_small
-  dk       <- k_of(big) - k_of(small)
-  df2      <- n - k_of(big) - 1
+  r2_big <- summary(big)$r.squared
+  delta <- r2_big - r2_small
+  dk <- k_of(big) - k_of(small)
+  df2 <- n - k_of(big) - 1
   F_change <- (delta / dk) / ((1 - r2_big) / df2)
-  data.frame(step = i - 1, k = k_of(big), r2 = r2_big, adj_r2 = summary(big)$adj.r.squared,
-             delta_r2 = delta, F_change = F_change, df1 = dk, df2 = df2,
-             p = pf(F_change, dk, df2, lower.tail = FALSE), f2 = delta / (1 - r2_big))
+  data.frame(
+    step = i - 1, k = k_of(big), r2 = r2_big, adj_r2 = summary(big)$adj.r.squared,
+    delta_r2 = delta, F_change = F_change, df1 = dk, df2 = df2,
+    p = pf(F_change, dk, df2, lower.tail = FALSE), f2 = delta / (1 - r2_big)
+  )
 }))
 steps$block <- c("1: who the instructor is", "2: + the job and the course", "3: + beauty")
-format(steps[, c("block", "k", "r2", "adj_r2", "delta_r2", "F_change", "df1", "df2", "p", "f2")], digits = 3)
+# the table to read, with p values below .001 shown as such
+shown <- steps[, c("block", "k", "r2", "adj_r2", "delta_r2", "F_change", "df1", "df2", "p", "f2")]
+shown$p <- ifelse(shown$p < .001, "< .001", sprintf("%.3f", shown$p))
+knitr::kable(
+  shown,
+  digits = 3,
+  col.names = c("Step", "k", "R²", "adjusted R²", "ΔR²", "F change", "df1", "df2", "p", "f²"),
+  row.names = FALSE
+)
 ```
 
 ```{r steps_plot, fig.height = 4}
-bars <- data.frame(model = factor(rep(steps$block, 1:3), levels = steps$block),
-                   block = factor(c(steps$block[1], steps$block[1:2], steps$block[1:3]), levels = steps$block),
-                   value = c(steps$delta_r2[1], steps$delta_r2[1:2], steps$delta_r2[1:3]))
+bars <- data.frame(
+  model = factor(rep(steps$block, 1:3), levels = steps$block),
+  block = factor(c(steps$block[1], steps$block[1:2], steps$block[1:3]), levels = steps$block),
+  value = c(steps$delta_r2[1], steps$delta_r2[1:2], steps$delta_r2[1:3])
+)
+# the colors of the three blocks, the same in every figure: beauty stands out
+block_colors <- c("#95a5a6", "#eda100", "#e74c3c")
 ggplot(bars, aes(model, value, fill = block)) +
-  geom_col(width = 0.65, position = position_stack(reverse = TRUE)) +
-  geom_text(data = steps, aes(x = block, y = r2, label = sprintf("R² = %.3f\nΔR² = %.3f", r2, delta_r2)),
-            inherit.aes = FALSE, vjust = -0.3, size = 3.2, lineheight = 0.9) +
-  scale_fill_manual(values = c("#95A5A6", "#f39c12", "#E74C3C"), labels = c("block 1", "block 2", "beauty")) +
+  geom_col(
+    width = 0.65,
+    position = position_stack(reverse = TRUE),
+    colour = "white",
+    linewidth = 0.3
+  ) +
+  geom_text(
+    data = steps, aes(x = block, y = r2, label = sprintf("R² = %.3f\nΔR² = %.3f", r2, delta_r2)),
+    inherit.aes = FALSE, vjust = -0.3, size = 3.2, lineheight = 0.9
+  ) +
+  scale_fill_manual(values = block_colors, labels = c("block 1", "block 2", "beauty")) +
   scale_y_continuous(limits = c(0, 0.22), labels = scales::percent) +
-  labs(title = "Variance of the evaluations explained, step by step", x = NULL, y = "R²", fill = NULL)
+  labs(
+    title = "Variance of the evaluations explained, step by step",
+    x = NULL, y = "R²", fill = NULL
+  ) +
+  theme_bw()
 ```
 
 Step by step:
@@ -264,18 +310,24 @@ The *b*'s are in different units (decades, doublings of the class, rating points
 ```{r standardised, fig.height = 4.5}
 sd_ratio <- sapply(d[predictors], sd) / sd(d$eval)
 ci <- confint(m3)[predictors, ]
-betas <- data.frame(predictor = factor(predictors, levels = rev(predictors)),
-                    b = coef(m3)[predictors], beta = coef(m3)[predictors] * sd_ratio,
-                    low = ci[, 1] * sd_ratio, high = ci[, 2] * sd_ratio)
+betas <- data.frame(
+  predictor = factor(predictors, levels = rev(predictors)),
+  b = coef(m3)[predictors], beta = coef(m3)[predictors] * sd_ratio,
+  low = ci[, 1] * sd_ratio, high = ci[, 2] * sd_ratio
+)
 round(betas[, -1], 3)
 
 ggplot(betas, aes(beta, predictor)) +
-  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_vline(xintercept = 0, colour = "grey50", linewidth = 0.4, linetype = "dashed") +
   geom_errorbar(aes(xmin = low, xmax = high), width = 0.25, colour = "grey40") +
   geom_point(aes(colour = predictor == "beauty"), size = 3) +
-  scale_colour_manual(values = c(`TRUE` = "#E74C3C", `FALSE` = "#0082c8"), guide = "none") +
-  labs(title = "Standardised coefficients of the final model, with 95% CIs",
-       x = "β (SDs of evaluation per SD of the predictor)", y = NULL)
+  scale_colour_manual(values = c(`TRUE` = "#e74c3c", `FALSE` = "#2a78d6"), guide = "none") +
+  scale_y_discrete(labels = predictor_labels) +
+  labs(
+    title = "Standardized coefficients of the final model, with 95% CIs",
+    x = "β (SDs of evaluation per SD of the predictor)", y = NULL
+  ) +
+  theme_bw()
 ```
 
 Beauty ($\beta$ = `r round(betas["beauty", "beta"], 2)`) and single-credit electives ($\beta$ = `r round(betas["single_credit", "beta"], 2)`) are the strongest predictors. For 0/1 dummies, a "one *SD* change" is an odd idea, so many authors report $\beta$ only for continuous predictors and $b$ for dummies.
@@ -289,44 +341,80 @@ What if we had entered beauty **first**? Its share would then be its squared cor
 ```{r order}
 full_r2 <- summary(m3)$r.squared
 order_tab <- do.call(rbind, lapply(predictors, function(v) {
-  alone   <- summary(lm(reformulate(v, "eval"), data = d))$r.squared            # entered first: r²
+  alone <- summary(lm(reformulate(v, "eval"), data = d))$r.squared # entered first: r²
   without <- summary(update(m3, as.formula(paste(". ~ . -", v))))$r.squared
-  data.frame(predictor = v, entered_first = alone, entered_last = full_r2 - without)   # entered last: sr²
+  data.frame(
+    predictor = v,
+    entered_first = alone,
+    entered_last = full_r2 - without # entered last: sr²
+  )
 }))
-format(order_tab, digits = 2)
+knitr::kable(
+  order_tab,
+  digits = 4,
+  col.names = c("Predictor", "Entered first (r²)", "Entered last (sr²)")
+)
 ```
 
 ```{r order_plot, fig.height = 8}
 # (a) the same total R², credited differently in two orders
 b1 <- lm(eval ~ beauty, data = d)
 b2 <- update(b1, . ~ . + female + minority + non_native + age)
+order_names <- c(
+  "planned order:\nbackground, course, beauty",
+  "beauty first:\nbeauty, background, course"
+)
+block_names <- c("block 1: background", "block 2: course", "beauty")
 orders <- data.frame(
-  order = factor(rep(c("planned order:\nbackground, course, beauty", "beauty first:\nbeauty, background, course"), each = 3),
-                 levels = c("planned order:\nbackground, course, beauty", "beauty first:\nbeauty, background, course")),
-  block = factor(rep(c("block 1: background", "block 2: course", "beauty"), 2),
-                 levels = c("block 1: background", "block 2: course", "beauty")),
-  value = c(steps$delta_r2,
-            summary(b2)$r.squared - summary(b1)$r.squared, full_r2 - summary(b2)$r.squared, summary(b1)$r.squared),
-  entry = c(1, 2, 3, 2, 3, 1))                     # the step at which each block enters: stacked in that order
+  order = factor(rep(order_names, each = 3), levels = order_names),
+  block = factor(rep(block_names, 2), levels = block_names),
+  value = c(
+    steps$delta_r2,
+    summary(b2)$r.squared - summary(b1)$r.squared,
+    full_r2 - summary(b2)$r.squared,
+    summary(b1)$r.squared
+  ),
+  entry = c(1, 2, 3, 2, 3, 1) # the step at which each block enters: stacked in that order
+)
 pa <- ggplot(orders, aes(order, value, fill = block, group = entry)) +
-  geom_col(width = 0.6, position = position_stack(reverse = TRUE)) +
-  geom_text(aes(label = sprintf("%.3f", value)), position = position_stack(vjust = 0.5, reverse = TRUE), size = 3.2) +
-  scale_fill_manual(values = c("#95A5A6", "#f39c12", "#E74C3C")) +
+  geom_col(
+    width = 0.6,
+    position = position_stack(reverse = TRUE),
+    colour = "white",
+    linewidth = 0.3
+  ) +
+  geom_text(
+    aes(label = sprintf("%.3f", value)),
+    position = position_stack(vjust = 0.5, reverse = TRUE),
+    size = 3.2
+  ) +
+  scale_fill_manual(values = block_colors) +
   scale_y_continuous(labels = scales::percent) +
   coord_flip() +
   labs(title = "(a) The same total R², credited differently", x = NULL, y = "R²", fill = NULL) +
+  theme_bw() +
   theme(legend.position = "bottom")
 
 # (b) each predictor entered first (r²) and last (sr²)
 order_tab$predictor <- factor(order_tab$predictor, levels = rev(predictors))
 pb <- ggplot(order_tab, aes(y = predictor)) +
-  geom_segment(aes(x = entered_first, xend = entered_last, yend = predictor), colour = "grey60", linewidth = 1) +
+  geom_segment(
+    aes(x = entered_first, xend = entered_last, yend = predictor),
+    colour = "grey60",
+    linewidth = 1
+  ) +
   geom_point(aes(x = entered_first, colour = "entered first (r²)"), size = 3) +
   geom_point(aes(x = entered_last, colour = "entered last (sr²)"), size = 3) +
-  scale_colour_manual(values = c("entered first (r²)" = "#0082c8", "entered last (sr²)" = "#E74C3C")) +
+  scale_colour_manual(
+    values = c("entered first (r²)" = "#2a78d6", "entered last (sr²)" = "#1baf7a")
+  ) +
   scale_x_continuous(labels = scales::percent) +
-  labs(title = "(b) Variance each predictor explains, entered first or last",
-       x = "share of the variance of the evaluations", y = NULL, colour = NULL) +
+  scale_y_discrete(labels = predictor_labels) +
+  labs(
+    title = "(b) Variance each predictor explains, entered first or last",
+    x = "share of the variance of the evaluations", y = NULL, colour = NULL
+  ) +
+  theme_bw() +
   theme(legend.position = "bottom")
 pa / pb
 ```
@@ -377,9 +465,12 @@ Each instructor taught between `r min(table(d$prof))` and `r max(table(d$prof))`
 ```{r clusters}
 ggplot(d, aes(beauty, eval, group = prof)) +
   geom_line(colour = "grey70") +
-  geom_point(colour = "#0082c8", alpha = 0.6, size = 1.6) +
-  labs(title = "Each vertical strip is one instructor and their courses",
-       x = "beauty rating of the instructor", y = "course evaluation")
+  geom_point(colour = "#2a78d6", alpha = 0.6, size = 1.6) +
+  labs(
+    title = "Each vertical strip is one instructor and their courses",
+    x = "beauty rating of the instructor", y = "course evaluation (1 to 5)"
+  ) +
+  theme_bw()
 ```
 
 Courses of the same instructor are rated alike. The share of the unexplained variance that lies **between instructors**, the intraclass correlation of the residuals, is:

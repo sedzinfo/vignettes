@@ -34,7 +34,6 @@ dist_colours <- c(
 f0   <- function(x) formatC(x, format = "f", digits = 0, big.mark = ",")
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
@@ -64,7 +63,10 @@ aggregate(time ~ temp, data = motors, FUN = max) # when the test of each group w
 ```{r look}
 ggplot(motors, aes(temp, time, colour = factor(status), shape = factor(status))) +
   geom_point(position = position_jitter(width = 1.5, height = 0, seed = 1), size = 2.6) +
-  scale_y_log10(breaks = c(300, 1000, 3000, 10000, 30000, 100000)) +
+  scale_y_log10(
+    breaks = c(300, 1000, 3000, 10000, 30000, 100000),
+    labels = scales::label_comma()
+  ) +
   scale_colour_manual(
     values = c(`0` = "grey55", `1` = "#eb6834"),
     labels = c("still running", "failed"),
@@ -76,7 +78,11 @@ ggplot(motors, aes(temp, time, colour = factor(status), shape = factor(status)))
     name = NULL
   ) +
   coord_cartesian(xlim = c(125, 225), ylim = c(300, 100000)) +
-  labs(title = "40 motors", x = "temperature (°C)", y = "hours (log scale)") +
+  labs(
+    title = "40 motors in an accelerated life test",
+    x = "temperature (°C)",
+    y = "hours (log scale)"
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -107,7 +113,11 @@ ggplot(shapes, aes(t, h, colour = shape)) +
   geom_line(linewidth = 1) +
   coord_cartesian(ylim = c(0, 5)) +
   scale_colour_viridis_d(end = 0.9, name = NULL) +
-  labs(title = "The hazard of the Weibull distribution (η = 1)", x = "time", y = "hazard") +
+  labs(
+    title = "The hazard of the Weibull distribution (η = 1)",
+    x = "time (in units of η)",
+    y = "hazard"
+  ) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
@@ -160,7 +170,7 @@ b <- coef(fit); s <- summary(fit)$table; k <- 1 / fit$scale
 ratio10 <- exp(b[["x"]] * (1000 / (150 + 273.16) - 1000 / (160 + 273.16))) # from 160 to 150 degrees
 ```
 
-- **`x`** = `r f2(b[["x"]])`: the slope of the Arrhenius line. Easier to say: going from 160 to 150 °C multiplies the lifetime by `r f2(ratio10)`. An old rule of engineers says that 10 degrees less double the life.
+- **`x`** = `r f2(b[["x"]])`: the slope of the Arrhenius line. Easier to say: going from 160 to 150 °C multiplies the lifetime by `r f2(ratio10)`. An old rule of engineers says that 10 degrees less doubles the life.
 - **`Scale`** = `r f2(fit$scale)` is $\sigma$, so the **shape** is $k = 1/\sigma$ = `r f2(k)`: well above 1. The hazard rises steeply: the insulation **wears out**.
 - **`Log(scale)`**: its test asks whether $\sigma = 1$, that is whether the exponential distribution would do. *p* `r pval(s["Log(scale)", "p"])`: it would not.
 - **`Loglik`, `Chisq`**: the likelihood-ratio test of all the predictors.
@@ -173,10 +183,11 @@ The time by which a share $p$ of the motors has failed:
 $$t_p = \exp\big(\beta_0 + \beta_1 x + \sigma\, w_p\big), \qquad w_p = \log[-\log(1 - p)]$$
 
 ```{r quantiles}
-at <- data.frame(temp = c(130, 150, 170, 190, 220)); at$x <- 1000 / (at$temp + 273.16)
+at <- data.frame(temp = c(130, 150, 170, 190, 220))
+at$x <- 1000 / (at$temp + 273.16)
 q <- predict(fit, at, type = "quantile", p = c(0.1, 0.5, 0.9))
 colnames(q) <- c("10%", "50%", "90%")
-round(cbind(temp = at$temp, q))
+print(round(data.frame(temp = at$temp, q, check.names = FALSE)), row.names = FALSE)
 ```
 
 ---
@@ -209,8 +220,9 @@ By the AIC the Weibull (`r f1(compare["weibull", "AIC"])`) and the log-logistic 
 - The **median** life is `r f0(compare["weibull", "median_130"])`, `r f0(compare["lognormal", "median_130"])` and `r f0(compare["loglogistic", "median_130"])` hours. These agree: about five years of running day and night.
 - The time when **one in a thousand** has failed, which matters for a guarantee, is `r f0(compare["weibull", "q0.1_130"])`, `r f0(compare["lognormal", "q0.1_130"])` and `r f0(compare["loglogistic", "q0.1_130"])` hours. Here the distributions disagree by a factor of `r f1(max(compare[1:3, "q0.1_130"]) / min(compare[1:3, "q0.1_130"]))`. Nothing in the data can decide, because there is no data in that tail. (The exponential distribution, which the data reject, would say `r f0(compare["exponential", "q0.1_130"])` hours.)
 
-```{r extrapolation}
-line <- data.frame(temp = seq(125, 225, by = 1)); line$x <- 1000 / (line$temp + 273.16)
+```{r extrapolation, fig.height = 5.5}
+line <- data.frame(temp = seq(125, 225, by = 1))
+line$x <- 1000 / (line$temp + 273.16)
 qs <- do.call(
   rbind,
   lapply(c(0.1, 0.5, 0.9), function(p) {
@@ -239,16 +251,19 @@ ggplot(qs, aes(temp, est, colour = q)) +
     aes(temp, time, shape = factor(status)),
     inherit.aes = FALSE,
     size = 1.8,
-    colour = "grey30"
+    colour = "grey40"
   ) +
-  geom_vline(xintercept = 130, linetype = "dashed") +
+  geom_vline(xintercept = 130, linetype = "dashed", colour = "grey50", linewidth = 0.4) +
   scale_shape_manual(
     values = c(`0` = 2, `1` = 16),
     labels = c("still running", "failed"),
     name = NULL
   ) +
   scale_colour_manual(values = c("#eda100", "#2a78d6", "#1baf7a"), name = NULL) +
-  scale_y_log10(breaks = c(300, 1000, 3000, 10000, 30000, 100000)) +
+  scale_y_log10(
+    breaks = c(300, 1000, 3000, 10000, 30000, 100000),
+    labels = scales::label_comma()
+  ) +
   guides(colour = guide_legend(order = 1), shape = guide_legend(order = 2)) +
   labs(
     title = "Weibull model: quantiles of the lifetime",
@@ -258,7 +273,7 @@ ggplot(qs, aes(temp, est, colour = q)) +
   ) +
   theme_bw() +
   theme(legend.position = "bottom", legend.box = "vertical")
-med130 <- interval(fit, 0.5); q10 <- interval(fit, 0.1)
+med130 <- interval(fit, 0.5)
 ```
 
 The median at 130 °C is **`r f0(med130[1])` hours**, 95% CI [`r f0(med130[2])`, `r f0(med130[3])`]. The interval is wide, and it contains only the uncertainty of the **estimates**. It does not contain the uncertainty about the Weibull, about the Arrhenius line, and about whether the same kind of failure happens at 130 °C at all. Meeker and Escobar (1998) list the ways in which such extrapolations go wrong.
@@ -274,11 +289,18 @@ The AFT model assumes one $\sigma$. Let each temperature have its own (`strata`)
 ```{r strata}
 # at 150 degrees nothing failed: no information about sigma
 with_failures <- subset(motors, temp > 150)
-one  <- survreg(Surv(time, status) ~ x, data = with_failures, dist = "weibull")
+one <- survreg(Surv(time, status) ~ x, data = with_failures, dist = "weibull")
 many <- survreg(Surv(time, status) ~ x + strata(temp), data = with_failures, dist = "weibull")
-lr   <- 2 * (as.numeric(logLik(many)) - as.numeric(logLik(one)))
-many$scale
-c(LR = lr, df = 2, p = pchisq(lr, 2, lower.tail = FALSE))
+lr <- 2 * (as.numeric(logLik(many)) - as.numeric(logLik(one)))
+round(many$scale, 3)
+print(
+  data.frame(
+    LR = round(lr, 3),
+    df = 2,
+    p = round(pchisq(lr, 2, lower.tail = FALSE), 3)
+  ),
+  row.names = FALSE
+)
 ```
 
 The scales are `r paste(f2(many$scale), collapse = ", ")` at 170, 190 and 220 °C, and the test of equality gives *p* `r pval(pchisq(lr, 2, lower.tail = FALSE))`. The spread is probably **not** the same: at 220 °C the failures were all found at two neighboring inspections. With five to seven failures per group no estimate of a spread is reliable, but the assumption of one $\sigma$ is doubtful, and again it is the highest temperature that stands out.
@@ -287,11 +309,18 @@ The scales are `r paste(f2(many$scale), collapse = ", ")` at 170, 190 and 220 °
 
 ```{r linearity}
 curve <- survreg(Surv(time, status) ~ x + I(x^2), data = motors, dist = "weibull")
-free  <- survreg(Surv(time, status) ~ factor(temp), data = with_failures, dist = "weibull")
-c(AIC_line = AIC(fit), AIC_curve = AIC(curve))
-c(AIC_line = AIC(one), AIC_each_temperature_free = AIC(free))
+free <- survreg(Surv(time, status) ~ factor(temp), data = with_failures, dist = "weibull")
+round(c(AIC_line = AIC(fit), AIC_curve = AIC(curve)), 1)
+round(c(AIC_line = AIC(one), AIC_each_temperature_free = AIC(free)), 1)
 lr_line <- 2 * (as.numeric(logLik(free)) - as.numeric(logLik(one)))
-c(LR = lr_line, df = 1, p = pchisq(lr_line, 1, lower.tail = FALSE))
+print(
+  data.frame(
+    LR = round(lr_line, 3),
+    df = 1,
+    p = round(pchisq(lr_line, 1, lower.tail = FALSE), 3)
+  ),
+  row.names = FALSE
+)
 ```
 
 A bend (a squared term) lowers the AIC by only `r f1(AIC(fit) - AIC(curve))`. Against a model where each of the three temperatures with failures has its own level, the Arrhenius line loses $\chi^2$(1) = `r f2(lr_line)`, *p* `r pval(pchisq(lr_line, 1, lower.tail = FALSE))`. `r if (pchisq(lr_line, 1, lower.tail = FALSE) < .05) "The line is not perfect. The lifetimes at the highest temperature are longer than it says, perhaps because the mechanism of failure is another one there. If so, the points at 220 °C should not help to predict 130 °C." else "The line is compatible with the data."`
@@ -299,7 +328,7 @@ A bend (a squared term) lowers the AIC by only `r f1(AIC(fit) - AIC(curve))`. Ag
 ```{r without_220}
 no220 <- survreg(Surv(time, status) ~ x, data = subset(motors, temp < 220), dist = "weibull")
 m2 <- interval(no220, 0.5)
-m2
+round(m2)
 ```
 
 Without the motors tested at 220 °C the median at 130 °C becomes `r f0(m2[1])` hours, [`r f0(m2[2])`, `r f0(m2[3])`], instead of `r f0(med130[1])`. This is the size of the problem with extrapolation.
@@ -313,12 +342,12 @@ km <- survfit(Surv(exp(z), motors$status) ~ 1)
 resid_data <- data.frame(z = log(km$time), S = km$surv)
 resid_data <- subset(resid_data, S > 0 & S < 1)
 ggplot(resid_data, aes(z, log(-log(S)))) +
-  geom_abline(colour = "grey60") +
+  geom_abline(colour = "grey50", linetype = "dashed", linewidth = 0.4) +
   geom_point(size = 2.2, colour = "#2a78d6") +
   labs(
-    title = "Standardised residuals on Weibull paper",
+    title = "Standardized residuals on Weibull paper",
     subtitle = "A straight line with slope 1 if the Weibull model is right",
-    x = "residual",
+    x = "standardized residual",
     y = "log(-log(share not failed))"
   ) +
   theme_bw()
@@ -339,7 +368,8 @@ rossi <- read.csv("https://vincentarelbundock.github.io/Rdatasets/csv/carData/Ro
 rossi$money <- as.integer(rossi$fin == "yes")
 aft <- survreg(Surv(week, arrest) ~ money + age + prio, data = rossi, dist = "weibull")
 cox <- coxph(Surv(week, arrest) ~ money + age + prio, data = rossi)
-tr  <- exp(coef(aft)[["money"]]); tr_ci <- exp(confint(aft)["money", ])
+tr <- exp(coef(aft)[["money"]])
+tr_ci <- exp(confint(aft)["money", ])
 hr_weibull <- exp(-coef(aft) / aft$scale)[-1]
 round(
   rbind(
@@ -349,7 +379,7 @@ round(
   ),
   3
 )
-c(shape = 1 / aft$scale)
+round(c(shape = 1 / aft$scale), 3)
 ```
 
 - The **hazard ratio** of the payment is `r f2(hr_weibull[["money"]])` by the Weibull model and `r f2(exp(coef(cox)[["money"]]))` by Cox. They agree, without Cox assuming any shape.
@@ -383,13 +413,6 @@ c(shape = 1 / aft$scale)
 A report (APA 7th edition) needs the number of events and of censored cases, the distribution and why, the transformation of the predictors, time ratios or quantiles with intervals, and the basis of any extrapolation. The numbers come from the R objects:
 
 ```{r apa_numbers}
-apa_table <- data.frame(
-  Term = c("Intercept", "1000 / temperature (K)", "log σ"),
-  b = f2(s[, 1]),
-  SE = f2(s[, 2]),
-  z = f2(s[, 3]),
-  p = sapply(s[, 4], function(p) sub("^= ", "", pval(p)))
-)
 pred_table <- data.frame(temp = c(130, 150, 170, 190, 220))
 pred_table <- cbind(
   pred_table,

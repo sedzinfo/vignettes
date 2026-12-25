@@ -68,10 +68,16 @@ There are `r nrow(ge)` years, `r min(ge$year)` to `r max(ge$year)`, for each fir
 ```{r look}
 both <- rbind(ge, wh)
 ggplot(both, aes(year, invest, colour = firm)) +
-  geom_line(linewidth = 0.9) + geom_point(size = 2) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2) +
   scale_colour_manual(values = firm_colours, name = NULL) +
-  labs(title = "Investment of the two firms", x = NULL, y = "million dollars (constant prices)") +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Investment of the two firms",
+    x = NULL,
+    y = "Investment (million dollars, constant prices)"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 General Electric is the larger firm, and the two series move together. But do the **errors** of the two regressions move together? That is what matters.
@@ -90,11 +96,24 @@ r_errors
 ```{r residuals}
 errors <- data.frame(year = ge$year, GE = resid(ols_ge), W = resid(ols_wh))
 ggplot(errors, aes(GE, W)) +
-  geom_hline(yintercept = 0, colour = "grey70") + geom_vline(xintercept = 0, colour = "grey70") +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.5) +
+  geom_vline(xintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.5) +
+  # the year next to each point, moved apart where two labels would overlap
+  # (on a white box without a border, so that the zero lines do not cross the numbers)
+  ggrepel::geom_label_repel(
+    aes(label = year),
+    size = 2.8, colour = "grey40", fill = "white", linetype = "blank", label.padding = 0.1,
+    point.size = 2, seed = 1, min.segment.length = Inf
+  ) +
   geom_point(size = 2, colour = "grey25") +
-  geom_text(aes(label = year), size = 2.8, nudge_y = 1.4, colour = "grey40") +
-  labs(title = "Residuals of the two separate regressions",
-       x = "General Electric (million dollars)", y = "Westinghouse (million dollars)") +
+  # room below the lowest points for their labels
+  scale_y_continuous(expand = expansion(mult = c(0.1, 0.05))) +
+  labs(
+    title = "Residuals of the two separate regressions",
+    subtitle = "One point per year",
+    x = "General Electric residual (million dollars)",
+    y = "Westinghouse residual (million dollars)"
+  ) +
   theme_bw()
 ```
 
@@ -146,24 +165,28 @@ The gain is largest when the errors are highly correlated and the predictors are
 ## 4. The estimates by hand
 
 ```{r by_hand}
-X_ge <- model.matrix(ols_ge); X_wh <- model.matrix(ols_wh)
-Tn <- nrow(X_ge); k <- ncol(X_ge)
-Z  <- matrix(0, Tn, k)
-X  <- rbind(cbind(X_ge, Z), cbind(Z, X_wh))                            # the block matrix of step 2
-y  <- c(ge$invest, wh$invest)
+X_ge <- model.matrix(ols_ge)
+X_wh <- model.matrix(ols_wh)
+Tn <- nrow(X_ge)
+k <- ncol(X_ge)
+Z <- matrix(0, Tn, k)
+X <- rbind(cbind(X_ge, Z), cbind(Z, X_wh)) # the block matrix of step 2
+y <- c(ge$invest, wh$invest)
 colnames(X) <- c(
   paste0("GE_", c("intercept", "value", "capital")),
   paste0("W_", c("intercept", "value", "capital"))
 )
 
-E     <- cbind(GE = resid(ols_ge), W = resid(ols_wh))
+E <- cbind(GE = resid(ols_ge), W = resid(ols_wh))
 Sigma <- crossprod(E) / Tn
 round(Sigma, 1)
 
-W     <- kronecker(solve(Sigma), diag(Tn))                             # inverse of Sigma ⊗ I
+W <- kronecker(solve(Sigma), diag(Tn)) # inverse of Sigma ⊗ I
 V_sur <- solve(t(X) %*% W %*% X)
 b_sur <- drop(V_sur %*% t(X) %*% W %*% y)
-cbind(OLS = c(coef(ols_ge), coef(ols_wh)), SUR = b_sur, SE_SUR = sqrt(diag(V_sur)))
+round(cbind(
+  OLS = unname(c(coef(ols_ge), coef(ols_wh))), SUR = b_sur, SE_SUR = sqrt(diag(V_sur))
+), 4)
 ```
 
 With the package, the equations are a list of formulas. The data must be in **wide** form, one row per year:
@@ -222,7 +245,7 @@ plot_data$label <- factor(
 t_crit <- qt(0.975, Tn - k)
 
 ggplot(plot_data, aes(est, label, colour = method)) +
-  geom_vline(xintercept = 0, colour = "grey60") +
+  geom_vline(xintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.5) +
   geom_pointrange(
     aes(xmin = est - t_crit * se, xmax = est + t_crit * se),
     position = position_dodge(width = 0.5),
@@ -231,7 +254,7 @@ ggplot(plot_data, aes(est, label, colour = method)) +
   scale_colour_manual(values = c(OLS = "#eb6834", SUR = "#2a78d6"), name = NULL) +
   labs(
     title = "Separate (OLS) and joint (SUR) estimates with 95% intervals",
-    x = "coefficient",
+    x = "Coefficient (dollars of investment per dollar)",
     y = NULL
   ) +
   theme_bw() +
@@ -250,7 +273,10 @@ The null hypothesis is that $\Sigma$ is diagonal. Under it, $T$ times the sum of
 
 ```{r breusch_pagan}
 lm_stat <- Tn * r_errors^2
-c(LM = lm_stat, df = 1, p = pchisq(lm_stat, 1, lower.tail = FALSE))
+data.frame(
+  LM = round(lm_stat, 2), df = 1, p = signif(pchisq(lm_stat, 1, lower.tail = FALSE), 3),
+  row.names = ""
+)
 ```
 
 The errors are related, $\chi^2$(1) = `r f2(lm_stat)`, *p* `r pval(pchisq(lm_stat, 1, lower.tail = FALSE))`.
@@ -278,7 +304,7 @@ diffs <- rbind(
   value = difference("GE_value_ge", "W_value_wh"),
   capital = difference("GE_capital_ge", "W_capital_wh")
 )
-diffs
+round(diffs, 4)
 ```
 
 We cannot say that the slopes differ, *F*(`r equal_slopes$Df[2]`, `r equal_slopes$Res.Df[2]`) = `r f2(equal_slopes$F[2])`, *p* `r pval(equal_slopes$"Pr(>F)"[2])`. That is not evidence that they are the same: with `r Tn` years the standard errors of the differences are large. If theory says that the slopes are equal, we can impose it, and estimate them with both firms' data:
@@ -304,7 +330,7 @@ iterated <- systemfit(
   maxiter = 500,
   tol = 1e-8
 )
-cbind(two_steps = coef(sur), iterated = coef(iterated))
+round(cbind(two_steps = coef(sur), iterated = coef(iterated)), 4)
 c(iterations = iterated$iter)
 ```
 
@@ -392,14 +418,15 @@ ggplot(sim_long, aes(rho, sd, colour = what, linetype = what)) +
     name = NULL,
     breaks = c("OLS: true spread", "SUR: true spread", "SUR: reported standard error")
   ) +
+  scale_x_continuous(breaks = rhos) +
   scale_y_continuous(limits = c(0, NA)) +
   labs(
     title = "The slope of value for General Electric, 1,000 simulations each",
-    x = "correlation of the errors of the two equations",
-    y = "standard deviation of the estimate"
+    x = "Correlation of the errors of the two equations",
+    y = "Standard deviation of the estimate"
   ) +
   theme_bw() +
-  theme(legend.position = "bottom", legend.direction = "vertical")
+  theme(legend.position = "bottom")
 ```
 
 - With uncorrelated errors SUR gains nothing (`r f1(100 * experiment$gain[1])`%). It even loses a little, because it estimates a correlation that is zero.
@@ -411,24 +438,26 @@ ggplot(sim_long, aes(rho, sd, colour = what, linetype = what)) +
 ```{r five_firms}
 five <- c("General Motors", "Chrysler", "General Electric", "Westinghouse", "US Steel")
 fits <- lapply(five, function(f) lm(invest ~ value + capital, data = subset(grunfeld, firm == f)))
-R5 <- cor(sapply(fits, resid)); dimnames(R5) <- list(five, five)
+R5 <- cor(sapply(fits, resid))
+dimnames(R5) <- list(five, five)
 round(R5, 2)
 lm5 <- Tn * sum(R5[lower.tri(R5)]^2)
-c(LM = lm5, df = 10, p = pchisq(lm5, 10, lower.tail = FALSE))
+data.frame(
+  LM = round(lm5, 2), df = 10, p = signif(pchisq(lm5, 10, lower.tail = FALSE), 3),
+  row.names = ""
+)
 
 panel5 <- plm::pdata.frame(
   subset(grunfeld, firm %in% five)[, c("firm", "year", "invest", "value", "capital")],
   index = c("firm", "year")
 )
 sur5 <- systemfit(invest ~ value + capital, method = "SUR", data = panel5)
-ols5 <- systemfit(invest ~ value + capital, method = "OLS", data = panel5)
-ratio5 <- sqrt(diag(vcov(sur5)) / diag(vcov(ols5)))
 ge_rows <- c("General.Electric_value", "General.Electric_capital")
-data.frame(
+round(data.frame(
   two_firms = se[c("GE_value_ge", "GE_capital_ge")],
   five_firms = sqrt(diag(vcov(sur5)))[ge_rows],
   row.names = c("GE value", "GE capital")
-)
+), 4)
 ```
 
 With five firms there are 10 correlations to estimate from `r Tn` years. They range from `r f2(min(R5[lower.tri(R5)]))` to `r f2(max(R5[lower.tri(R5)]))`: the electrical firms and US Steel go together, the car makers hardly go with them. The reported standard errors of General Electric get smaller with more firms. Can we believe them?
@@ -499,7 +528,7 @@ dw <- rbind(
 round(dw, 3)
 ```
 
-- The Durbin–Watson statistics (`r f2(dw[1, 1])` and `r f2(dw[2, 1])`, far below 2) show positive autocorrelation, so **all** the standard errors of this page, OLS and SUR, are too small. A serious analysis would add autoregressive errors to each equation (Parks' method), or dynamics.
+- The Durbin–Watson statistics (`r f2(dw[1, 1])` and `r f2(dw[2, 1])`, both below 2 with *p* < .05) show positive autocorrelation, so **all** the standard errors of this page, OLS and SUR, are too small. A serious analysis would add autoregressive errors to each equation (Parks' method), or dynamics.
 - **One wrong equation spoils the others.** If the equation of one firm lacks an important predictor, its error goes through $\Sigma$ into the estimates of the other firms. OLS keeps such damage inside its own equation. SUR is more precise when everything is right, and less robust when something is wrong.
 - **Endogeneity.** SUR does not help if a predictor depends on the errors, for example if investment raises the value of the firm in the same year. (Here the value is that of the beginning of the year.) Three-stage least squares combines SUR with [instrumental variables](EXAMPLE_INSTRUMENTAL_VARIABLES.Rmd): `method = "3SLS"`.
 - **Pooling.** If the coefficients are the same in all equations, a panel model is simpler and more precise. SUR is for few units, many times and different coefficients.

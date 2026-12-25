@@ -30,10 +30,11 @@ The names are confusing: "missing at random" does **not** mean random. It means 
 Most software, R included, handles missing values by quietly dropping every incomplete row (**listwise deletion**). This page shows when that is harmless, when it is not, why the popular quick fixes are worse, and how **multiple imputation** does better. Because we simulate the data, we know the true answers and can check every method against them.
 
 ```{r packages}
-library(mice)       # multiple imputation by chained equations
-library(MASS)       # mvrnorm(): correlated normal data
+library(mice) # multiple imputation by chained equations
+library(MASS) # mvrnorm(): correlated normal data
 library(ggplot2)
-library(patchwork)  # put plots side by side
+library(patchwork) # put plots side by side
+theme_set(theme_bw()) # the site's theme, for every figure below
 ```
 
 ---
@@ -50,22 +51,24 @@ Hours, sleep quality and wellbeing are drawn from a multivariate normal distribu
 
 ```{r simulate}
 means <- c(hours = 40, sleep = 6, wellbeing = 60)
-sds   <- c(hours = 8, sleep = 1.5, wellbeing = 12)
-corr  <- matrix(c( 1.00, -0.20, -0.30,
-                  -0.20,  1.00,  0.60,
-                  -0.30,  0.60,  1.00), 3, dimnames = list(names(means), names(means)))
-Sigma <- diag(sds) %*% corr %*% diag(sds)          # the covariance matrix
+sds <- c(hours = 8, sleep = 1.5, wellbeing = 12)
+corr <- matrix(c(
+  1.00, -0.20, -0.30,
+  -0.20, 1.00, 0.60,
+  -0.30, 0.60, 1.00
+), 3, dimnames = list(names(means), names(means)))
+Sigma <- diag(sds) %*% corr %*% diag(sds) # the covariance matrix
 dimnames(Sigma) <- dimnames(corr)
 
-true_mean  <- 60
-true_slope <- unname(corr["hours", "wellbeing"] * sds["wellbeing"] / sds["hours"])   # r * SD_y / SD_x
+true_mean <- 60
+true_slope <- unname(corr["hours", "wellbeing"] * sds["wellbeing"] / sds["hours"]) # r * SD_y / SD_x
 true_slope
 
 make_people <- function(n) as.data.frame(mvrnorm(n, means, Sigma))
 set.seed(2026)
 full <- make_people(1000)
 fit_full <- lm(wellbeing ~ hours, data = full)
-c(mean_wellbeing = mean(full$wellbeing), slope = unname(coef(fit_full)["hours"]))
+round(c(mean_wellbeing = mean(full$wellbeing), slope = unname(coef(fit_full)["hours"])), 3)
 ```
 
 In the population, wellbeing drops by `r sprintf("%.2f", abs(true_slope))` points per extra hour of work ($b = r \times SD_y / SD_x = -0.30 \times 12 / 8$). Our sample of 1,000 gives `r sprintf("%.2f", mean(full$wellbeing))` and `r sprintf("%.3f", coef(fit_full)["hours"])`: these are the answers we would get **without** missing data, the benchmark for every method below.
@@ -107,19 +110,31 @@ data_mnar <- add_missing(full, "MNAR")
 In real data we never see the missing values. Here we do, so we can look at **who** went missing:
 
 ```{r mechanisms, fig.height = 4}
-mech <- rbind(data.frame(full, missing = is.na(data_mcar$wellbeing), mechanism = "MCAR: at random"),
-              data.frame(full, missing = is.na(data_mar$wellbeing),  mechanism = "MAR: depends on sleep"),
-              data.frame(full, missing = is.na(data_mnar$wellbeing), mechanism = "MNAR: depends on wellbeing"))
+mech <- rbind(
+  data.frame(full, missing = is.na(data_mcar$wellbeing), mechanism = "MCAR: at random"),
+  data.frame(full, missing = is.na(data_mar$wellbeing), mechanism = "MAR: depends on sleep"),
+  data.frame(full, missing = is.na(data_mnar$wellbeing), mechanism = "MNAR: depends on wellbeing")
+)
 mech$mechanism <- factor(mech$mechanism, levels = unique(mech$mechanism))
-ggplot(mech, aes(sleep, wellbeing, colour = missing)) +
+ggplot(mech, aes(sleep, wellbeing, color = missing)) +
   geom_point(alpha = 0.5, size = 0.9) +
   facet_wrap(~mechanism) +
-  scale_colour_manual(values = c(`FALSE` = "#0082c8", `TRUE` = "#E74C3C"), labels = c("observed", "missing")) +
-  labs(title = "Which wellbeing values went missing", x = "sleep quality", y = "wellbeing", colour = NULL) +
+  scale_color_manual(
+    values = c(`FALSE` = "#2a78d6", `TRUE` = "#eb6834"),
+    labels = c("observed", "missing")
+  ) +
+  # legend dots large enough to see
+  guides(color = guide_legend(override.aes = list(size = 2.5, alpha = 1))) +
+  labs(
+    title = "Which wellbeing values went missing",
+    x = "Sleep quality (0 to 10)",
+    y = "Wellbeing (0 to 100)",
+    color = NULL
+  ) +
   theme(legend.position = "bottom")
 ```
 
-- **MCAR**: the red points are scattered everywhere.
+- **MCAR**: the orange points are scattered everywhere.
 - **MAR**: they gather on the **left**, among people who sleep badly. Since bad sleepers also have lower wellbeing, the missing values are mostly low ones.
 - **MNAR**: they gather at the **bottom**: the low wellbeing values themselves are missing.
 
@@ -153,10 +168,16 @@ pat <- md.pattern(data_mar, plot = FALSE)
 counts <- as.numeric(rownames(pat)[-nrow(pat)])
 tiles <- expand.grid(pattern = seq_along(counts), variable = colnames(pat)[-ncol(pat)])
 tiles$observed <- as.vector(pat[-nrow(pat), -ncol(pat)]) == 1
-tiles$label <- factor(paste0(counts, " people")[tiles$pattern], levels = rev(paste0(counts, " people")))
+tiles$label <- factor(
+  paste0(counts, " people")[tiles$pattern],
+  levels = rev(paste0(counts, " people"))
+)
 ggplot(tiles, aes(variable, label, fill = observed)) +
-  geom_tile(colour = "white", linewidth = 1) +
-  scale_fill_manual(values = c(`TRUE` = "#0082c8", `FALSE` = "#E74C3C"), labels = c("missing", "observed")) +
+  geom_tile(color = "white", linewidth = 1) +
+  scale_fill_manual(
+    values = c(`TRUE` = "#2a78d6", `FALSE` = "#eb6834"),
+    labels = c("missing", "observed")
+  ) +
   labs(title = "Missing-data patterns (MAR data)", x = NULL, y = NULL, fill = NULL)
 ```
 
@@ -203,22 +224,37 @@ round(quick, 3)
 
 ```{r quick_plot, fig.height = 4}
 shown <- c("mean imputation", "regression imputation", "stochastic regression")
-pts <- do.call(rbind, lapply(shown, function(nm)
-  data.frame(filled[[nm]][, c("hours", "wellbeing")], imputed = is.na(data_mar$wellbeing), method = nm)))
+pts <- do.call(rbind, lapply(shown, function(nm) {
+  data.frame(
+    filled[[nm]][, c("hours", "wellbeing")],
+    imputed = is.na(data_mar$wellbeing),
+    method = nm
+  )
+}))
 pts$method <- factor(pts$method, levels = shown)
-ggplot(pts, aes(hours, wellbeing, colour = imputed)) +
+ggplot(pts, aes(hours, wellbeing, color = imputed)) +
   geom_point(alpha = 0.45, size = 0.9) +
   facet_wrap(~method) +
-  scale_colour_manual(values = c(`FALSE` = "#0082c8", `TRUE` = "#E74C3C"), labels = c("observed", "imputed")) +
-  labs(title = "Where the imputed wellbeing values land", x = "weekly hours", y = "wellbeing", colour = NULL) +
+  scale_color_manual(
+    values = c(`FALSE` = "#2a78d6", `TRUE` = "#eb6834"),
+    labels = c("observed", "imputed")
+  ) +
+  # legend dots large enough to see
+  guides(color = guide_legend(override.aes = list(size = 2.5, alpha = 1))) +
+  labs(
+    title = "Where the imputed wellbeing values land",
+    x = "Weekly working hours",
+    y = "Wellbeing (0 to 100)",
+    color = NULL
+  ) +
   theme(legend.position = "bottom")
 ```
 
 Row by row:
 
 - **Listwise deletion** keeps `r quick["listwise deletion", "n"]` of 1,000 people. Its mean (`r sprintf("%.2f", quick["listwise deletion", "mean"])`) is too high, because the bad sleepers, who are less happy, are the ones who left.
-- **Mean imputation** is the worst. Every hole gets the same value: the horizontal red line in the plot, and the vertical blue line of people whose hours were filled with the mean. So the mean stays as biased as with deletion, the SD shrinks (`r sprintf("%.2f", quick["mean imputation", "sd"])` against `r sprintf("%.2f", quick["complete data (benchmark)", "sd"])`), and the correlation and slope are pulled towards 0 (`r sprintf("%.3f", quick["mean imputation", "slope"])`). On top of that, R treats the 1,000 rows as real data, so the standard error is too small.
-- **Regression imputation** uses sleep, so the mean is nearly right. But each imputed value is an exact prediction from hours and sleep, with none of the scatter of real data around the prediction, so in the middle plot the red points are packed more tightly than the blue ones. The SD is too small, the correlation too strong (`r sprintf("%.3f", quick["regression imputation", "r"])` against `r sprintf("%.3f", quick["complete data (benchmark)", "r"])`), and the standard error too small.
+- **Mean imputation** is the worst. Every hole gets the same value: the horizontal orange line in the plot, and the vertical blue line of people whose hours were filled with the mean. So the mean stays as biased as with deletion, the SD shrinks (`r sprintf("%.2f", quick["mean imputation", "sd"])` against `r sprintf("%.2f", quick["complete data (benchmark)", "sd"])`), and the correlation and slope are pulled towards 0 (`r sprintf("%.3f", quick["mean imputation", "slope"])`). On top of that, R treats the 1,000 rows as real data, so the standard error is too small.
+- **Regression imputation** uses sleep, so the mean is nearly right. But each imputed value is an exact prediction from hours and sleep, with none of the scatter of real data around the prediction, so in the middle plot the orange points are packed more tightly than the blue ones. The SD is too small, the correlation too strong (`r sprintf("%.3f", quick["regression imputation", "r"])` against `r sprintf("%.3f", quick["complete data (benchmark)", "r"])`), and the standard error too small.
 - **Stochastic regression** adds random scatter, so the mean, SD, correlation and slope all come out about right. Only the standard error is still wrong: R thinks the imputed values are as certain as observed ones, but they are guesses. The next section fixes that.
 
 ---
@@ -250,7 +286,7 @@ pooled_mean <- summary(pool(with(imp, lm(wellbeing ~ 1))), conf.int = TRUE)   # 
 pooled_mean
 ```
 
-The columns are read like a regression table: `estimate`, `std.error`, `statistic` (*t*), `df`, `p.value` and the 95% confidence interval. The pooled mean of wellbeing is `r sprintf("%.2f", pooled_mean$estimate)`, against `r sprintf("%.2f", mean(full$wellbeing))` in the complete data and `r sprintf("%.2f", quick["listwise deletion", "mean"])` after listwise deletion.
+The columns are read like a regression table: `estimate`, `std.error`, `statistic` (*t*), `df`, `p.value` and the 95% confidence interval (`conf.low`, `conf.high`). The pooled mean of wellbeing is `r sprintf("%.2f", pooled_mean$estimate)`, against `r sprintf("%.2f", mean(full$wellbeing))` in the complete data and `r sprintf("%.2f", quick["listwise deletion", "mean"])` after listwise deletion.
 
 ### Rubin's rules, by hand
 
@@ -297,29 +333,48 @@ The FMI is not simply the share of missing values. The better the other variable
 
 ```{r checks, fig.height = 4}
 imp_trace <- mice(data_mar, m = 5, maxit = 20, seed = 1, printFlag = FALSE)
-chains <- imp_trace$chainMean["wellbeing", , ]                    # iterations x chains
-trace_df <- data.frame(iteration = rep(seq_len(nrow(chains)), ncol(chains)), chain = factor(rep(seq_len(ncol(chains)), each = nrow(chains))),
-                       mean = as.vector(chains))
-c1 <- ggplot(trace_df, aes(iteration, mean, colour = chain)) +
+chains <- imp_trace$chainMean["wellbeing", , ] # iterations x chains
+trace_df <- data.frame(
+  iteration = rep(seq_len(nrow(chains)), ncol(chains)),
+  chain = factor(rep(seq_len(ncol(chains)), each = nrow(chains))),
+  mean = as.vector(chains)
+)
+c1 <- ggplot(trace_df, aes(iteration, mean, color = chain)) +
   geom_line(linewidth = 0.8) +
-  labs(title = "Convergence of the\nimputed mean", x = "iteration", y = "mean of imputed wellbeing") +
+  scale_color_manual(values = c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4")) +
+  labs(
+    title = "Convergence of the\nimputed mean",
+    x = "Iteration",
+    y = "Mean of imputed wellbeing"
+  ) +
   theme(legend.position = "none")
 
-imputed <- imp$imp$wellbeing                                     # one column per imputation
-dens <- rbind(data.frame(value = data_mar$wellbeing[!is.na(data_mar$wellbeing)], set = "observed", draw = "0"),
-              data.frame(value = unlist(imputed), set = "imputed", draw = rep(names(imputed), each = nrow(imputed))))
-c2 <- ggplot(dens, aes(value, group = draw, colour = set, linewidth = set)) +
-  geom_density() +
-  scale_colour_manual(values = c(observed = "#0082c8", imputed = "#E74C3C")) +
-  scale_linewidth_manual(values = c(observed = 1.4, imputed = 0.2)) +
-  labs(title = "Observed and imputed wellbeing\n(one red line per imputation)", x = "wellbeing", y = "density",
-       colour = NULL, linewidth = NULL) +
+imputed <- imp$imp$wellbeing # one column per imputation
+dens <- rbind(
+  data.frame(value = data_mar$wellbeing[!is.na(data_mar$wellbeing)], set = "observed", draw = "0"),
+  data.frame(
+    value = unlist(imputed),
+    set = "imputed",
+    draw = rep(names(imputed), each = nrow(imputed))
+  )
+)
+c2 <- ggplot(dens, aes(value, group = draw, color = set, linewidth = set)) +
+  geom_density(key_glyph = "path") +
+  scale_color_manual(values = c(observed = "#2a78d6", imputed = "#eb6834")) +
+  scale_linewidth_manual(values = c(observed = 1, imputed = 0.25)) +
+  labs(
+    title = "Observed and imputed wellbeing\n(one orange line per imputation)",
+    x = "Wellbeing (0 to 100)",
+    y = "Density",
+    color = NULL,
+    linewidth = NULL
+  ) +
   theme(legend.position = "bottom")
 c1 + c2 + plot_layout(widths = c(1, 1.3))
 ```
 
 - **Left**: the chains wander around the same level from the first iterations, with no trend. Five iterations (the default) are enough here.
-- **Right**: the imputed values (red) lie **lower** than the observed ones (blue). That is not a fault. Under MAR the people with missing wellbeing sleep worse, so their wellbeing is expected to be lower. A difference between observed and imputed values is a problem only if it makes no sense; impossible values (say, below 0) would be one.
+- **Right**: the imputed values (orange) lie **lower** than the observed ones (blue). That is not a fault. Under MAR the people with missing wellbeing sleep worse, so their wellbeing is expected to be lower. A difference between observed and imputed values is a problem only if it makes no sense; impossible values (say, below 0) would be one.
 
 ### How many imputations?
 
@@ -383,28 +438,46 @@ What we can do is a **sensitivity analysis**: ask how the results change if the 
 deltas <- c(0, -2, -4, -6, -8, -10)
 sens <- do.call(rbind, lapply(deltas, function(delta) {
   post <- make.post(data_mnar)
-  post["wellbeing"] <- paste("imp[[j]][, i] <- imp[[j]][, i] +", delta)      # shift every imputed value by delta
+  # shift every imputed value by delta
+  post["wellbeing"] <- paste("imp[[j]][, i] <- imp[[j]][, i] +", delta)
   im <- mice(data_mnar, m = 20, method = "pmm", post = post, seed = 2026, printFlag = FALSE)
   pm <- summary(pool(with(im, lm(wellbeing ~ 1))), conf.int = TRUE)
   ps <- summary(pool(with(im, lm(wellbeing ~ hours))), conf.int = TRUE)
-  data.frame(delta, mean = pm$estimate, mean_low = pm$`2.5 %`, mean_high = pm$`97.5 %`,
-             slope = ps$estimate[2], slope_low = ps$`2.5 %`[2], slope_high = ps$`97.5 %`[2])
+  data.frame(delta,
+    mean = pm$estimate, mean_low = pm$conf.low, mean_high = pm$conf.high,
+    slope = ps$estimate[2], slope_low = ps$conf.low[2], slope_high = ps$conf.high[2]
+  )
 }))
 round(sens, 3)
 ```
 
 ```{r delta_plot, fig.height = 4}
 s1 <- ggplot(sens, aes(delta, mean)) +
-  geom_hline(yintercept = mean(full$wellbeing), linetype = "dashed") +
-  geom_ribbon(aes(ymin = mean_low, ymax = mean_high), fill = "#0082c8", alpha = 0.2) +
-  geom_line(colour = "#0082c8", linewidth = 1.1) + geom_point(colour = "#0082c8", size = 2) +
-  labs(title = "Mean wellbeing", x = "delta (shift of the imputed values)", y = "pooled estimate, 95% CI")
+  geom_hline(
+    yintercept = mean(full$wellbeing),
+    linetype = "dashed", color = "grey50", linewidth = 0.5
+  ) +
+  geom_ribbon(aes(ymin = mean_low, ymax = mean_high), fill = "#2a78d6", alpha = 0.2) +
+  geom_line(color = "#2a78d6", linewidth = 0.8) +
+  geom_point(color = "#2a78d6", size = 2) +
+  scale_x_continuous(breaks = deltas) +
+  labs(
+    title = "Mean wellbeing",
+    x = "Shift of the imputed values (δ)",
+    y = "Pooled estimate with 95% CI"
+  )
 s2 <- ggplot(sens, aes(delta, slope)) +
-  geom_hline(yintercept = unname(coef(fit_full)["hours"]), linetype = "dashed") +
-  geom_ribbon(aes(ymin = slope_low, ymax = slope_high), fill = "#E74C3C", alpha = 0.2) +
-  geom_line(colour = "#E74C3C", linewidth = 1.1) + geom_point(colour = "#E74C3C", size = 2) +
-  labs(title = "Slope of hours", x = "delta (shift of the imputed values)", y = NULL)
-s1 + s2 + plot_annotation(caption = "Dashed line: the complete-data value, which real data never show")
+  geom_hline(
+    yintercept = unname(coef(fit_full)["hours"]),
+    linetype = "dashed", color = "grey50", linewidth = 0.5
+  ) +
+  geom_ribbon(aes(ymin = slope_low, ymax = slope_high), fill = "#2a78d6", alpha = 0.2) +
+  geom_line(color = "#2a78d6", linewidth = 0.8) +
+  geom_point(color = "#2a78d6", size = 2) +
+  scale_x_continuous(breaks = deltas) +
+  labs(title = "Slope of hours", x = "Shift of the imputed values (δ)", y = NULL)
+s1 + s2 +
+  plot_annotation(caption = "Dashed line: the complete-data value, which real data never show")
 ```
 
 As $\delta$ grows, the estimated mean falls, and somewhere around $\delta$ = `r sens$delta[which.min(abs(sens$mean - mean(full$wellbeing)))]` it reaches the complete-data value (which in real life we would not know). The slope moves less and stays clearly negative for every $\delta$ tried.
@@ -419,53 +492,98 @@ One dataset can be lucky. We repeat everything 100 times for each mechanism (500
 
 ```{r simulation}
 ci_lm <- function(f, term) {
-  e <- coef(f)[[term]]; se <- summary(f)$coefficients[term, "Std. Error"]; q <- qt(0.975, df.residual(f))
+  e <- coef(f)[[term]]
+  se <- summary(f)$coefficients[term, "Std. Error"]
+  q <- qt(0.975, df.residual(f))
   c(estimate = e, low = e - q * se, high = e + q * se)
 }
-both <- function(d) rbind(mean = ci_lm(lm(wellbeing ~ 1, data = d), "(Intercept)"),
-                          slope = ci_lm(lm(wellbeing ~ hours, data = d), "hours"))
+both <- function(d) {
+  rbind(
+    mean = ci_lm(lm(wellbeing ~ 1, data = d), "(Intercept)"),
+    slope = ci_lm(lm(wellbeing ~ hours, data = d), "hours")
+  )
+}
 one_run <- function(mechanism, n = 500) {
   d <- add_missing(make_people(n), mechanism)
-  out <- list("listwise deletion"     = both(na.omit(d)),
-              "mean imputation"       = both(complete(mice(d, m = 1, maxit = 1, method = "mean", printFlag = FALSE))),
-              "regression imputation" = both(complete(mice(d, m = 1, method = "norm.predict", printFlag = FALSE))),
-              "stochastic regression" = both(complete(mice(d, m = 1, method = "norm.nob", printFlag = FALSE))))
+  out <- list(
+    "listwise deletion" = both(na.omit(d)),
+    "mean imputation" = both(complete(mice(d, m = 1, maxit = 1, method = "mean", printFlag = FALSE))),
+    "regression imputation" = both(complete(mice(d, m = 1, method = "norm.predict", printFlag = FALSE))),
+    "stochastic regression" = both(complete(mice(d, m = 1, method = "norm.nob", printFlag = FALSE)))
+  )
   im <- mice(d, m = 5, method = "pmm", printFlag = FALSE)
   pm <- summary(pool(with(im, lm(wellbeing ~ 1))), conf.int = TRUE)
   ps <- summary(pool(with(im, lm(wellbeing ~ hours))), conf.int = TRUE)
-  out[["multiple imputation"]] <- rbind(mean  = c(pm$estimate, pm$`2.5 %`, pm$`97.5 %`),
-                                        slope = c(ps$estimate[2], ps$`2.5 %`[2], ps$`97.5 %`[2]))
-  do.call(rbind, lapply(names(out), function(nm) data.frame(mechanism, method = nm, estimand = c("mean", "slope"),
-                                                            estimate = out[[nm]][, 1], low = out[[nm]][, 2], high = out[[nm]][, 3])))
+  out[["multiple imputation"]] <- rbind(
+    mean = c(pm$estimate, pm$conf.low, pm$conf.high),
+    slope = c(ps$estimate[2], ps$conf.low[2], ps$conf.high[2])
+  )
+  do.call(rbind, lapply(names(out), function(nm) {
+    data.frame(mechanism,
+      method = nm, estimand = c("mean", "slope"),
+      estimate = out[[nm]][, 1], low = out[[nm]][, 2], high = out[[nm]][, 3]
+    )
+  }))
 }
 set.seed(11)
-sim <- do.call(rbind, lapply(c("MCAR", "MAR", "MNAR"), function(mech) do.call(rbind, replicate(100, one_run(mech), simplify = FALSE))))
-sim$truth   <- ifelse(sim$estimand == "mean", true_mean, true_slope)
+sim <- do.call(rbind, lapply(c("MCAR", "MAR", "MNAR"), function(mech) {
+  do.call(rbind, replicate(100, one_run(mech), simplify = FALSE))
+}))
+sim$truth <- ifelse(sim$estimand == "mean", true_mean, true_slope)
 sim$covered <- sim$low <= sim$truth & sim$truth <= sim$high
-res <- aggregate(cbind(bias = estimate - truth, coverage = covered) ~ mechanism + method + estimand, data = sim, FUN = mean)
+res <- aggregate(cbind(bias = estimate - truth, coverage = covered) ~ mechanism + method + estimand,
+  data = sim, FUN = mean
+)
 res$mechanism <- factor(res$mechanism, levels = c("MCAR", "MAR", "MNAR"))
-res$method <- factor(res$method, levels = rev(c("listwise deletion", "mean imputation", "regression imputation",
-                                                "stochastic regression", "multiple imputation")))
+res$method <- factor(res$method, levels = rev(c(
+  "listwise deletion", "mean imputation", "regression imputation",
+  "stochastic regression", "multiple imputation"
+)))
 res <- res[order(res$estimand, res$mechanism, -as.integer(res$method)), ]
 rownames(res) <- NULL
-res
+transform(res, bias = round(bias, 3))
 # one number from the table, for the text below
-get <- function(mech, meth, est, what) res[res$mechanism == mech & res$method == meth & res$estimand == est, what]
+get <- function(mech, meth, est, what) {
+  return(res[res$mechanism == mech & res$method == meth & res$estimand == est, what])
+}
 ```
 
 ```{r simulation_plot, fig.height = 6.5}
-long <- rbind(data.frame(res[, c("mechanism", "method")], panel = paste("Bias of the", res$estimand), value = res$bias),
-              data.frame(res[, c("mechanism", "method")], panel = paste("Coverage of the", res$estimand), value = res$coverage))
-long$panel <- factor(long$panel, levels = c("Bias of the mean", "Bias of the slope", "Coverage of the mean", "Coverage of the slope"))
-refs <- data.frame(panel = factor(levels(long$panel), levels = levels(long$panel)), x = c(0, 0, 0.95, 0.95))
-ggplot(long, aes(value, method, colour = mechanism)) +
-  geom_vline(data = refs, aes(xintercept = x), linetype = "dashed") +
+long <- rbind(
+  data.frame(res[, c("mechanism", "method")],
+    panel = paste("Bias of the", res$estimand), value = res$bias
+  ),
+  data.frame(res[, c("mechanism", "method")],
+    panel = paste("Coverage of the", res$estimand), value = res$coverage
+  )
+)
+long$panel <- factor(long$panel, levels = c(
+  "Bias of the mean", "Bias of the slope", "Coverage of the mean", "Coverage of the slope"
+))
+refs <- data.frame(
+  panel = factor(levels(long$panel), levels = levels(long$panel)),
+  x = c(0, 0, 0.95, 0.95)
+)
+ggplot(long, aes(value, method, color = mechanism)) +
+  geom_vline(
+    data = refs, aes(xintercept = x),
+    linetype = "dashed", color = "grey50", linewidth = 0.5
+  ) +
   geom_point(size = 2.8, position = position_dodge(width = 0.5)) +
   facet_wrap(~panel, scales = "free_x", ncol = 2) +
-  scale_colour_manual(values = c(MCAR = "#0082c8", MAR = "#f39c12", MNAR = "#E74C3C")) +
-  labs(title = "100 samples per mechanism: average error and 95% CI coverage\n(dashed: no bias, 95% coverage)",
-       x = NULL, y = NULL, colour = NULL) +
-  theme(legend.position = "bottom", panel.spacing.x = unit(1.5, "lines"))
+  scale_color_manual(values = c(MCAR = "#2a78d6", MAR = "#eb6834", MNAR = "#1baf7a")) +
+  labs(
+    title = "Bias and 95% CI coverage, 100 samples per mechanism",
+    subtitle = "Dashed lines: no bias and 95% coverage",
+    x = NULL,
+    y = NULL,
+    color = NULL
+  ) +
+  theme(
+    legend.position = "bottom",
+    panel.spacing.x = unit(1.5, "lines"),
+    plot.margin = margin(5.5, 12, 5.5, 5.5) # room for the last label of the x axis
+  )
 ```
 
 What the simulation shows (the true slope is negative, so a positive bias of the slope means a slope that is too flat):
@@ -499,7 +617,7 @@ pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
 
 **Results:**
 
-> Across the imputed datasets, mean wellbeing was `r f2(pooled_mean$estimate)`, 95% CI [`r f2(pooled_mean[["2.5 %"]])`, `r f2(pooled_mean[["97.5 %"]])`]. Each additional weekly working hour was associated with lower wellbeing, *b* = `r f2(row$estimate)`, *SE* = `r f2(row$std.error)`, *t*(`r round(row$df, 1)`) = `r f2(row$statistic)`, *p* `r pval(row$p.value)`, 95% CI [`r f2(row[["2.5 %"]])`, `r f2(row[["97.5 %"]])`]. The fraction of missing information for this coefficient was `r nz(pf$fmi)`.
+> Across the imputed datasets, mean wellbeing was `r f2(pooled_mean$estimate)`, 95% CI [`r f2(pooled_mean[["conf.low"]])`, `r f2(pooled_mean[["conf.high"]])`]. Each additional weekly working hour was associated with lower wellbeing, *b* = `r f2(row$estimate)`, *SE* = `r f2(row$std.error)`, *t*(`r round(row$df, 1)`) = `r f2(row$statistic)`, *p* `r pval(row$p.value)`, 95% CI [`r f2(row[["conf.low"]])`, `r f2(row[["conf.high"]])`]. The fraction of missing information for this coefficient was `r nz(pf$fmi)`.
 
 **Table 1**
 
@@ -507,16 +625,19 @@ pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
 
 ```{r apa_table, echo=FALSE}
 knitr::kable(
-  data.frame(Predictor = c("Intercept", "Weekly working hours"),
-             b   = f2(sp$estimate),
-             SE  = f2(sp$std.error),
-             t   = f2(sp$statistic),
-             df  = formatC(sp$df, format = "f", digits = 1),
-             p   = sapply(sp$p.value, function(p) sub("^= ", "", pval(p))),
-             CI  = paste0("[", f2(sp[["2.5 %"]]), ", ", f2(sp[["97.5 %"]]), "]"),
-             FMI = nz(pooled$pooled$fmi)),
+  data.frame(
+    Predictor = c("Intercept", "Weekly working hours"),
+    b = f2(sp$estimate),
+    SE = f2(sp$std.error),
+    t = f2(sp$statistic),
+    df = formatC(sp$df, format = "f", digits = 1),
+    p = sapply(sp$p.value, function(p) sub("^= ", "", pval(p))),
+    CI = paste0("[", f2(sp[["conf.low"]]), ", ", f2(sp[["conf.high"]]), "]"),
+    FMI = nz(pooled$pooled$fmi)
+  ),
   col.names = c("Predictor", "*b*", "*SE*", "*t*", "*df*", "*p*", "95% CI", "FMI"),
-  align = "lrrrrrrr", format = "pipe", row.names = FALSE)
+  align = "lrrrrrrr", format = "pipe", row.names = FALSE
+)
 ```
 
 *Note.* *N* = 1,000. *df* are Barnard–Rubin degrees of freedom. FMI = fraction of missing information.

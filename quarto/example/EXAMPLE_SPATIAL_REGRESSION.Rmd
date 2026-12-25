@@ -30,11 +30,9 @@ library(ggplot2)
 # number formats for the text
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
-pct  <- function(x, d = 0) paste0(formatC(100 * x, format = "f", digits = d), "%")
 ```
 
 ---
@@ -96,7 +94,7 @@ There are `r nrow(d)` regions of `r length(unique(d$CNTR_CODE))` countries. The 
 
 ## 2. Look at the map
 
-```{r look, fig.height = 5.5}
+```{r look, fig.height = 6.5}
 ggplot(europe) +
   geom_sf(aes(fill = unemp), colour = "white", linewidth = 0.1) +
   scale_fill_viridis_c(
@@ -104,10 +102,10 @@ ggplot(europe) +
     direction = -1,
     trans = "log",
     breaks = c(2, 4, 8, 16),
-    name = "%"
+    name = "Percent\n(log scale)"
   ) +
   coord_sf(xlim = c(2.5e6, 6e6), ylim = c(1.4e6, 5.3e6)) +
-  labs(title = "Unemployment in the regions of Europe, 2019") +
+  labs(title = "Unemployment rate in the regions of Europe, 2019") +
   theme_bw() +
   theme(axis.text = element_blank(), axis.ticks = element_blank(), panel.grid = element_blank())
 ```
@@ -125,12 +123,13 @@ moran$estimate[["Moran I statistic"]]
 
 ```{r moran_chart}
 ggplot(d, aes(log_u, lag_u)) +
-  geom_point(alpha = 0.6, colour = "#2a78d6") +
-  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = "#eb6834") +
+  geom_point(alpha = 0.6, colour = "grey45") +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = "#2a78d6") +
   labs(
-    title = "Each region and the mean of its five neighbours",
-    x = "log unemployment of the region",
-    y = "mean of its neighbours"
+    title = "Each region and the mean of its five neighbors",
+    subtitle = "The slope of the line is Moran's I",
+    x = "Unemployment of the region (log %)",
+    y = "Mean of its neighbors (log %)"
   ) +
   theme_bw()
 ```
@@ -145,7 +144,7 @@ ggplot(d, aes(log_u, lag_u)) +
 ols <- lm(log_u ~ deg10 + log_gdp, data = d)
 round(coef(summary(ols)), 3)
 mr <- lm.morantest(ols, W)
-c(Moran_I_of_the_residuals = mr$estimate[[1]], p = mr$p.value[[1]])
+round(c(Moran_I_of_the_residuals = mr$estimate[[1]], p = mr$p.value[[1]]), 3)
 ```
 
 OLS finds that richer regions have less unemployment (`r f2(coef(ols)[["log_gdp"]])`: 10% more income, `r f1(100 * (1 - 1.1^coef(ols)[["log_gdp"]]))`% less unemployment) and, oddly, that regions with **more** graduates have more of it, once income is held constant. Both are "highly significant". But the **residuals** have a Moran's I of `r f2(mr$estimate[[1]])`: the model has explained almost nothing of the map. The `r nrow(d)` regions are not `r nrow(d)` independent pieces of information, and neither result can be trusted.
@@ -273,9 +272,8 @@ Look again at the map. The edges of the patches are often **national borders**. 
 
 ```{r countries}
 ols_c <- lm(log_u ~ deg10 + log_gdp + factor(CNTR_CODE), data = d)
-mc    <- lm.morantest(ols_c, W)
+mc <- lm.morantest(ols_c, W)
 sar_c <- lagsarlm(log_u ~ deg10 + log_gdp + factor(CNTR_CODE), data = d, listw = W)
-sem_c <- errorsarlm(log_u ~ deg10 + log_gdp + factor(CNTR_CODE), data = d, listw = W)
 comp <- rbind(
   `OLS` = c(coef(ols)[2:3], mr$estimate[[1]], AIC(ols)),
   `spatial lag` = c(sar$coefficients[2:3], resid_I[["lag"]], AIC(sar)),
@@ -288,7 +286,7 @@ comp <- rbind(
 )
 colnames(comp) <- c("deg10", "log_gdp", "Moran's I of the residuals", "AIC")
 round(comp, 2)
-c(rho_without_countries = sar$rho, rho_with_countries = sar_c$rho)
+round(c(rho_without_countries = unname(sar$rho), rho_with_countries = unname(sar_c$rho)), 3)
 ```
 
 With country effects, plain OLS leaves a Moran's I of `r f2(mc$estimate[[1]])`, instead of `r f2(mr$estimate[[1]])`. The $\rho$ of the lag model falls from `r f2(sar$rho)` to `r f2(sar_c$rho)`, and the AIC by another `r f1(AIC(sar) - AIC(ols_c))` points for the simple model with countries. **Most of the "contagion" was the country.** Within countries, unemployment falls with income (`r f2(coef(ols_c)[["log_gdp"]])`), and what is left of the neighbors is small. And the positive coefficient of the graduates is back (`r f2(coef(ols_c)[["deg10"]])`, *t* = `r f1(coef(summary(ols_c))["deg10", 3])`): the spatial models had hidden it. Within a country, regions with more graduates than their income suggests have a little more unemployment. The big cities may be part of it, but these data cannot say.
@@ -297,10 +295,10 @@ With country effects, plain OLS leaves a Moran's I of `r f2(mc$estimate[[1]])`, 
 pairs <- data.frame(i = rep(seq_len(n), each = 5), j = unlist(W$neighbours))
 pairs$same <- d$CNTR_CODE[pairs$i] == d$CNTR_CODE[pairs$j]
 gap <- tapply(abs(d$log_u[pairs$i] - d$log_u[pairs$j]), pairs$same, mean)
-gap
+round(c(across_a_border = gap[["FALSE"]], same_country = gap[["TRUE"]]), 3)
 set.seed(142)
 random_gap <- mean(abs(d$log_u - sample(d$log_u)))
-random_gap
+round(random_gap, 3)
 ```
 
 Neighbors in the **same** country differ by `r f2(gap[["TRUE"]])` on the log scale, neighbors **across a border** by `r f2(gap[["FALSE"]])`, and two random regions by `r f2(random_gap)`. The border explains a good part of the pattern, but not all of it: neighbors across a border are still more alike than strangers (compare Overman & Puga, 2002).
@@ -320,7 +318,7 @@ make_W <- list(
 )
 sens <- t(sapply(make_W, function(w) {
   m <- lagsarlm(log_u ~ deg10 + log_gdp, data = d, listw = w, zero.policy = TRUE)
-  c(rho = m$rho, m$coefficients[2:3], AIC = AIC(m))
+  c(rho = unname(m$rho), m$coefficients[2:3], AIC = AIC(m))
 }))
 round(sens, 3)
 ```

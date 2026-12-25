@@ -79,15 +79,19 @@ prop <- aggregate(cbind(bad, month) ~ visit + terb, data = nail, FUN = mean)
 prop$n <- aggregate(bad ~ visit + terb, data = nail, FUN = length)$bad
 prop$drug <- ifelse(prop$terb == 1, "terbinafine", "itraconazole")
 prop$se <- sqrt(prop$bad * (1 - prop$bad) / prop$n)
-ggplot(prop, aes(month, bad, colour = drug)) +
+# the two drugs a little apart at each visit, so that their intervals do not hide each other
+prop$x <- prop$month + ifelse(prop$terb == 1, 0.08, -0.08)
+ggplot(prop, aes(x, bad, colour = drug)) +
   geom_line(linewidth = 0.9) +
   geom_pointrange(aes(ymin = pmax(bad - 1.96 * se, 0), ymax = bad + 1.96 * se)) +
   scale_colour_manual(values = arm_colours, name = NULL) +
+  scale_x_continuous(breaks = c(0, 1, 2, 3, 6, 9, 12)) +
   scale_y_continuous(labels = function(v) paste0(100 * v, "%"), limits = c(0, NA)) +
   labs(
     title = "Share of patients with a badly affected nail",
-    x = "months since the start",
-    y = NULL
+    subtitle = "Points and 95% confidence intervals at the seven visits",
+    x = "Months since the start of treatment",
+    y = "Share of patients"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -98,7 +102,8 @@ wide <- reshape(
   timevar = "visit",
   direction = "wide"
 )
-R_obs <- cor(wide[, -1], use = "pairwise.complete.obs"); dimnames(R_obs) <- list(1:7, 1:7)
+R_obs <- cor(wide[, -1], use = "pairwise.complete.obs")
+dimnames(R_obs) <- list(1:7, 1:7)
 round(R_obs, 2)
 same <- mean(nail$bad[-1][diff(nail$id) == 0] == nail$bad[-nrow(nail)][diff(nail$id) == 0])
 same
@@ -243,7 +248,9 @@ The coefficients of the mixed model are **`r f1(sm["month", 1] / s["month", 1])`
 The random intercepts have an SD of `r f1(sd_u)` on the logit scale, which is enormous: some patients are almost surely bad, others almost surely fine. Average many steep S-curves that start at different places, and the average is a **flat** S-curve:
 
 ```{r curves_chart}
-m_grid <- seq(0, 14, by = 0.1); set.seed(121); u <- rnorm(40, 0, sd_u)
+m_grid <- seq(0, 14, by = 0.1)
+set.seed(121)
+u <- rnorm(40, 0, sd_u)
 single <- do.call(
   rbind,
   lapply(seq_along(u), function(k) {
@@ -254,24 +261,25 @@ many <- rnorm(20000, 0, sd_u)
 average <- data.frame(
   month = m_grid,
   p = sapply(m_grid, function(m) mean(plogis(sm[1, 1] + sm[3, 1] * m + many))),
-  what = "average of the patients (mixed model)"
+  what = "Average of the patients (mixed model)"
 )
 gee_line <- data.frame(month = m_grid, p = plogis(s[1, 1] + s[3, 1] * m_grid), what = "GEE")
 ggplot(single, aes(month, p)) +
   geom_line(aes(group = patient), colour = "grey75", linewidth = 0.3) +
-  geom_line(data = rbind(average, gee_line), aes(colour = what, linetype = what), linewidth = 1.1) +
+  geom_line(data = rbind(average, gee_line), aes(colour = what, linetype = what), linewidth = 1) +
   scale_colour_manual(values = c("#2a78d6", "#eb6834"), name = NULL) +
   scale_linetype_manual(values = c("solid", "dashed"), name = NULL) +
   scale_y_continuous(labels = function(v) paste0(100 * v, "%")) +
   labs(
-    title = "Forty patients of the mixed model (grey), and the population (itraconazole)",
-    x = "months",
-    y = "probability of a bad nail"
+    title = "Forty patients of the mixed model (gray) and the population",
+    subtitle = "Patients taking itraconazole",
+    x = "Months since the start of treatment",
+    y = "Probability of a bad nail"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
 shrink <- sqrt(1 + 0.346 * sd_u^2)
-c(approximate_factor = shrink, observed_factor = sm["month", 1] / s["month", 1])
+c(approximate_factor = unname(shrink), observed_factor = sm["month", 1] / s["month", 1])
 ```
 
 There is an approximate rule for the factor between the two, $\sqrt{1 + 0.346\,\sigma_u^2}$ (Zeger et al., 1988): here `r f1(shrink)`. With a normal outcome and an identity link the two coefficients are the same, and the question does not arise.

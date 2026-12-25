@@ -29,7 +29,6 @@ obs_colours <- c(SH = "#2a78d6", SS = "#eb6834", MHP = "#1baf7a")
 f0   <- function(x) formatC(x, format = "f", digits = 0, big.mark = ",")
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
@@ -69,10 +68,18 @@ Each row is one intensity: how many quanta reached the eye on average, how many 
 ggplot(light, aes(quanta, seen / N, colour = observer, shape = run)) +
   geom_point(size = 2.6) +
   scale_x_log10(breaks = c(25, 50, 100, 200, 400)) +
-  scale_y_continuous(labels = function(v) paste0(100 * v, "%")) +
+  scale_y_continuous(labels = scales::label_percent()) +
   scale_colour_manual(values = obs_colours) +
-  labs(title = "Share of flashes seen", x = "quanta at the eye (log scale)", y = NULL) +
-  theme_bw() + theme(legend.position = "bottom")
+  guides(colour = guide_legend(order = 1), shape = guide_legend(order = 2)) +
+  labs(
+    title = "Share of flashes seen at each intensity",
+    x = "Quanta at the eye (log scale)",
+    y = "Flashes seen",
+    colour = "Observer",
+    shape = "Run"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 Below about 40 quanta nearly nothing is seen, above 250 everything is. A straight line cannot follow this, and would predict probabilities below 0 and above 1. The observer SS sees less light than the others.
@@ -135,8 +142,9 @@ The outcome of a grouped binomial model is a pair of columns, the successes and 
 ```{r fit_sh}
 summary(fit_sh)
 b <- coef(fit_sh)
-mu_sh <- -b[[1]] / b[[2]]; sigma_sh <- 1 / b[[2]]
-c(threshold_quanta = 10^mu_sh, sigma_log10 = sigma_sh)
+mu_sh <- -b[[1]] / b[[2]]
+sigma_sh <- 1 / b[[2]]
+round(c(threshold_quanta = 10^mu_sh, sigma_log10 = sigma_sh), 3)
 ```
 
 - **`log_q`** = `r f2(b[[2]])`: one unit more of $\log_{10}$ quanta, ten times the light, raises the hidden excitation by `r f2(b[[2]])` standard deviations of its noise. Nobody thinks in these units. The sign and the test are what one reads directly.
@@ -229,7 +237,7 @@ The thresholds are `r f0(thresholds["SH", 1])`, `r f0(thresholds["SS", 1])` and 
 
 ```{r curves}
 grid <- expand.grid(log_q = seq(1.2, 2.75, by = 0.01), observer = levels(light$observer))
-pr   <- predict(m2, grid, se.fit = TRUE)                       # on the probit scale, then back
+pr <- predict(m2, grid, se.fit = TRUE) # on the probit scale, then back
 grid$p <- pnorm(pr$fit)
 grid$low <- pnorm(pr$fit - 1.96 * pr$se.fit)
 grid$high <- pnorm(pr$fit + 1.96 * pr$se.fit)
@@ -247,11 +255,14 @@ ggplot(grid, aes(10^log_q, p, colour = observer, fill = observer)) +
   scale_x_log10(breaks = c(25, 50, 100, 200, 400)) +
   scale_colour_manual(values = obs_colours) +
   scale_fill_manual(values = obs_colours) +
-  scale_y_continuous(labels = function(v) paste0(100 * v, "%")) +
+  scale_y_continuous(labels = scales::label_percent()) +
   labs(
     title = "Fitted probabilities of seeing, with 95% bands",
-    x = "quanta at the eye (log scale)",
-    y = NULL
+    subtitle = "One probit curve per observer; dashed line: 50%, the threshold",
+    x = "Quanta at the eye (log scale)",
+    y = "Probability of seeing",
+    colour = "Observer",
+    fill = "Observer"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -272,10 +283,19 @@ fit_table <- data.frame(
   df = c(df.residual(m0), df.residual(m1), df.residual(m2))
 )
 fit_table$p <- pchisq(fit_table$deviance, fit_table$df, lower.tail = FALSE)
-fit_table
+knitr::kable(
+  data.frame(
+    model = fit_table$model,
+    deviance = f1(fit_table$deviance),
+    df = fit_table$df,
+    p = ifelse(fit_table$p < .001, "< .001", nz(fit_table$p, 3))
+  ),
+  col.names = c("Model", "Deviance", "*df*", "*p*"),
+  align = "lrrr"
+)
 res <- residuals(m2, type = "deviance")
 small <- mean(fitted(m2) * light$N < 1 | (1 - fitted(m2)) * light$N < 1)
-c(largest_residual = max(abs(res)), rows_with_tiny_expected_counts = small)
+round(c(largest_residual = max(abs(res)), rows_with_tiny_expected_counts = small), 2)
 ```
 
 With own curves the deviance is `r f1(fit_table$deviance[3])` on `r fit_table$df[3]` degrees of freedom, *p* `r pval(fit_table$p[3])`: no sign of misfit. (The $\chi^2$ approximation is rough here, because `r pct(small)` of the rows expect less than one "yes" or less than one "no". A simulation of the deviance under the fitted model is the exact version:)
@@ -291,7 +311,7 @@ sim_dev <- replicate(1000, {
     data = z
   )))
 })
-c(mean_of_simulated_deviances = mean(sim_dev), p = mean(sim_dev >= deviance(m2)))
+round(c(mean_of_simulated_deviances = mean(sim_dev), p = mean(sim_dev >= deviance(m2))), 3)
 ```
 
 If the deviance were much larger than its degrees of freedom, the answers would vary **more** than binomial. In experiments this happens when the observer's attention drifts between blocks of trials. The remedy is `family = quasibinomial("probit")`, which widens the standard errors, or a random effect for the blocks.
@@ -310,19 +330,22 @@ fits <- lapply(links, function(l) {
 names(fits) <- links
 data.frame(
   link = links,
-  deviance = sapply(fits, deviance),
-  AIC = sapply(fits, AIC),
-  slope_SH = sapply(fits, function(m) coef(m)[["log_q"]]),
+  deviance = round(sapply(fits, deviance), 2),
+  AIC = round(sapply(fits, AIC), 2),
+  slope_SH = round(sapply(fits, function(m) coef(m)[["log_q"]]), 2),
   row.names = NULL
 )
 ratio <- coef(fits$logit)[["log_q"]] / coef(fits$probit)[["log_q"]]
 ratio
 
-# the light for SH to see 50% and 99%, by each link
+# the light for SH to see 1%, 50% and 99%, by each link
 at_p <- function(m, p, link) {
-  10^((switch(link, probit = qnorm(p), logit = qlogis(p), cloglog = log(-log(1 - p))) -
-    coef(m)[[1]]) /
-    coef(m)[["log_q"]])
+  z <- switch(link,
+    probit = qnorm(p),
+    logit = qlogis(p),
+    cloglog = log(-log(1 - p))
+  )
+  10^((z - coef(m)[[1]]) / coef(m)[["log_q"]])
 }
 extremes <- t(sapply(links, function(l) {
   sapply(c(0.01, 0.5, 0.99), function(p) at_p(fits[[l]], p, l))
@@ -348,19 +371,19 @@ $$\frac{\partial P}{\partial x} = \beta_1\, \phi(\beta_0 + \beta_1 x)$$
 It is largest at the threshold and goes to 0 at both ends. So one number needs a convention: at the mean, or **averaged** over the cases.
 
 ```{r marginal}
-eta    <- predict(m2, type = "link")
+eta <- predict(m2, type = "link")
 slopes <- coef(m2)[["log_q"]] +
   c(
     SH = 0,
     SS = coef(m2)[["log_q:observerSS"]],
     MHP = coef(m2)[["log_q:observerMHP"]]
   )[as.character(light$observer)]
-step   <- log10(1.1)                                                     # 10% more light
+step <- log10(1.1) # 10% more light
 ame <- sum(light$N * slopes * dnorm(eta)) / sum(light$N) # average marginal effect, over the flashes
-exact  <- sum(light$N * (pnorm(eta + slopes * step) - pnorm(eta))) / sum(light$N)
+exact <- sum(light$N * (pnorm(eta + slopes * step) - pnorm(eta))) / sum(light$N)
 max_effect <- tapply(slopes, light$observer, function(v) v[1]) * dnorm(0) * step
-c(average_effect_of_10pct_more_light = ame * step, exact = exact)
-max_effect
+round(c(average_effect_of_10pct_more_light = ame * step, exact = exact), 4)
+round(max_effect, 3)
 ```
 
 Averaged over the flashes of the experiment, 10% more light raises the probability of seeing by `r f1(100 * exact)` percentage points. At the threshold it raises it by `r f1(100 * max_effect[["SH"]])` points for SH and by `r f1(100 * max_effect[["SS"]])` for SS.
@@ -401,7 +424,7 @@ physics <- do.call(
     )
   })
 )
-physics
+print(physics, digits = 3)
 ```
 
 The best values of $k$ are `r paste(physics$k, collapse = ", ")`: **a handful of absorbed quanta** is enough to see. The authors themselves concluded 5 to 8. Because these few quanta fall on a region with hundreds of rods, hardly any rod gets two of them, so a **single quantum must be able to excite a rod**. They found this with a psychometric curve, long before anybody could measure it. (A modern experiment suggests that humans can do better than chance with single photons; Tinsley et al., 2016.) By the AIC the physical model is as good as the probit for SH and a little better for the other two, with one parameter for the light and one whole number.

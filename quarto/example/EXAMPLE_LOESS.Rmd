@@ -26,8 +26,6 @@ library(ggplot2)
 # number formats for the text
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
-f4   <- function(x) formatC(x, format = "f", digits = 4, big.mark = ",")
 ```
 
 ---
@@ -57,13 +55,16 @@ There are `r n` years, `r min(earth$year)` to `r max(earth$year)`. `temp` is an 
 
 ```{r look}
 ggplot(earth, aes(year, temp)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
   geom_line(colour = "grey80", linewidth = 0.4) +
   geom_point(size = 1.5, colour = "grey45") +
   geom_line(aes(y = nasa), colour = "#eb6834", linewidth = 1) +
   scale_x_continuous(breaks = seq(1880, 2020, 20)) +
-  labs(title = "Global temperature, and NASA's smooth line",
-       subtitle = "Difference from the average of 1951–1980", x = NULL, y = "°C") +
+  labs(
+    title = "Global temperature, and NASA's smooth line",
+    subtitle = "Difference from the average of 1951–1980",
+    x = "Year", y = "Temperature anomaly (°C)"
+  ) +
   theme_bw()
 ```
 
@@ -96,7 +97,7 @@ $$w(x) = \left(1 - \left|\frac{x - x_0}{h}\right|^3\right)^3 \quad\text{for } |x
 ```{r tricube}
 tricube <- function(u) ifelse(abs(u) < 1, (1 - abs(u)^3)^3, 0)
 earth$w <- tricube(distance / h)
-subset(earth, w > 0, select = c(year, temp, w))
+print(subset(earth, w > 0, select = c(year, temp, w)), digits = 3, row.names = FALSE)
 ```
 
 The year 1945 has weight 1, its neighbors less, and the years at distance `r h` or more have weight 0.
@@ -128,14 +129,19 @@ ggplot(near, aes(year, temp)) +
   ) +
   annotate("point", x = x0, y = coef(local)[[1]], size = 4, shape = 21, fill = "#eb6834") +
   scale_colour_manual(values = c(`TRUE` = "grey25", `FALSE` = "grey80"), guide = "none") +
-  scale_size(range = c(1.5, 6), name = "weight") +
+  scale_size(range = c(1.5, 6), name = "Weight") +
   labs(
     title = "One local line, for 1945",
-    subtitle = "The size of a point is its weight. The orange point is the height of the curve in 1945",
-    x = NULL,
-    y = "°C"
+    subtitle = paste(
+      "The size of a point is its weight.",
+      "The orange point is the height of the curve in 1945",
+      sep = "\n"
+    ),
+    x = "Year",
+    y = "Temperature anomaly (°C)"
   ) +
-  theme_bw()
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 ### Step 4: repeat for every year, and join the points
@@ -145,13 +151,13 @@ smooth_by_hand <- function(x, y, q, robust = rep(1, length(y))) {
   sapply(x, function(x0) {
     d <- abs(x - x0)
     w <- tricube(d / sort(d)[q]) * robust
-    sum(w * y) / sum(w) -> centre                     # fallback, if all the weight is on one point
+    center <- sum(w * y) / sum(w) # fallback, if all the weight is on one point
     fit <- lm.wfit(cbind(1, x - x0), y, w)
-    if (is.na(fit$coefficients[2])) centre else fit$coefficients[[1]]
+    if (is.na(fit$coefficients[2])) center else fit$coefficients[[1]]
   })
 }
 pass0 <- smooth_by_hand(earth$year, earth$temp, q)
-check <- lowess(earth$year, earth$temp, f = q / n, iter = 0)$y    # the function that comes with R
+check <- lowess(earth$year, earth$temp, f = q / n, iter = 0)$y # the function that comes with R
 max(abs(pass0 - check))
 ```
 
@@ -187,10 +193,10 @@ NASA calls the column `Lowess(5)`. If the 5 means five years on each side, the n
 ```{r reproduce}
 ours <- lowess(earth$year, earth$temp, f = 10 / n, iter = 3)$y
 difference <- ours - earth$nasa
-c(
+round(c(
   largest_difference = max(abs(difference)),
   same_at_two_decimals = mean(round(ours, 2) == earth$nasa)
-)
+), 5)
 ```
 
 The largest difference in `r n` years is `r formatC(max(abs(difference)), format = "f", digits = 5)` °C, smaller than the rounding of the published numbers (0.005). **We have made NASA's line.** Other settings do not:
@@ -204,7 +210,7 @@ settings$largest_difference <- mapply(
   settings$q,
   settings$iter
 )
-reshape(settings, idvar = "q", timevar = "iter", direction = "wide")
+print(reshape(settings, idvar = "q", timevar = "iter", direction = "wide"), digits = 3)
 ```
 
 Only $q = 10$ with the robustness rounds is inside the rounding error. The line is completely determined by two choices: how many neighbors, and how many rounds.
@@ -224,7 +230,7 @@ The span is the one choice that matters. Small: the line follows every jump (low
 | Predictions, standard errors | no | yes, `predict(fit, newdata, se = TRUE)` |
 | `geom_smooth(method = "loess")` | | this one, with its defaults |
 
-```{r spans}
+```{r spans, fig.height = 6}
 spans <- c(
   `0.07 (10 years)` = 10 / n,
   `0.21 (30 years)` = 30 / n,
@@ -246,9 +252,12 @@ span_lines$span <- factor(span_lines$span, levels = names(spans))
 ggplot(earth, aes(year, temp)) +
   geom_point(size = 1, colour = "grey60") +
   geom_line(data = span_lines, colour = "#2a78d6", linewidth = 0.9) +
-  facet_wrap(~ span) +
+  facet_wrap(~span) +
   scale_x_continuous(breaks = seq(1900, 2000, 50)) +
-  labs(title = "The same data, four spans (local straight lines)", x = NULL, y = "°C") +
+  labs(
+    title = "The same data, four spans (local straight lines)",
+    x = "Year", y = "Temperature anomaly (°C)"
+  ) +
   theme_bw()
 ```
 
@@ -259,15 +268,20 @@ Each fitted value is a weighted sum of the observations, $\hat y = L y$, with a 
 ```{r equivalent_parameters}
 hat_matrix <- function(x, q, degree = 1) {
   t(sapply(x, function(x0) {
-    d <- abs(x - x0); w <- tricube(d / (sort(d)[min(q, length(x))]))
+    d <- abs(x - x0)
+    w <- tricube(d / (sort(d)[min(q, length(x))]))
     X <- outer(x - x0, 0:degree, "^")
-    solve(crossprod(X, w * X), t(w * X))[1, ]          # the row that gives the fitted value at x0
+    solve(crossprod(X, w * X), t(w * X))[1, ] # the row that gives the fitted value at x0
   }))
 }
 L <- hat_matrix(earth$year, 30)
-c(trace = sum(diag(L)), largest_difference_from_loess =
-    max(abs(L %*% earth$temp - predict(loess(temp ~ year, earth, span = 30 / n, degree = 1,
-                                             control = loess.control(surface = "direct"))))))
+sum(diag(L))
+# the largest difference from the fitted values of loess()
+direct <- loess(temp ~ year, earth,
+  span = 30 / n, degree = 1,
+  control = loess.control(surface = "direct")
+)
+max(abs(L %*% earth$temp - predict(direct)))
 ```
 
 A span of 30 years is worth about `r f1(sum(diag(L)))` parameters. (We asked `loess()` to compute every value directly. By default it computes some and interpolates between them, which is faster and almost the same.)
@@ -319,15 +333,19 @@ long <- rbind(
 )
 
 ggplot(long, aes(q, rmse, colour = kind)) +
-  geom_line(linewidth = 0.8) + geom_point(size = 2) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2) +
   scale_colour_manual(values = c("#2a78d6", "#eb6834"), name = NULL) +
   scale_x_log10(breaks = c(6, 10, 15, 20, 30, 40, 60, 100)) +
-  labs(title = "Prediction error against the width of the neighbourhood",
-       x = "number of neighbours, q (log scale)", y = "error (°C)") +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Prediction error against the width of the neighborhood",
+    x = "Number of neighbors, q (log scale)", y = "Prediction error, RMSE (°C)"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
-GCV and leave-one-out choose `r best_q[["GCV"]]` neighbours, the fewest that we tried, and AICc `r best_q[["AICc"]]`. The block criterion, which cannot use the neighbouring year to guess a warm spell, chooses `r best_q[["block"]]`, and is nearly flat between 15 and 50. There is no single right answer, because there is no single question. NASA's 10 years show the variation from decade to decade. Thirty years are the usual definition of *climate*, and show the long-term change. Say which one you want, and why.
+GCV and leave-one-out choose `r best_q[["GCV"]]` neighbors, the fewest that we tried, and AICc `r best_q[["AICc"]]`. The block criterion, which cannot use the neighboring year to guess a warm spell, chooses `r best_q[["block"]]`, and is nearly flat between 15 and 50. There is no single right answer, because there is no single question. NASA's 10 years show the variation from decade to decade. Thirty years are the usual definition of *climate*, and show the long-term change. Say which one you want, and why.
 
 ---
 
@@ -336,18 +354,20 @@ GCV and leave-one-out choose `r best_q[["GCV"]]` neighbours, the fewest that we 
 `loess()` gives standard errors, as in a regression with $\text{tr}(L)$ parameters:
 
 ```{r band}
-fit30  <- loess(temp ~ year, data = earth, span = 30 / n, degree = 1)
-pred   <- predict(fit30, se = TRUE)
-band   <- data.frame(year = earth$year, fit = pred$fit,
-                     low  = pred$fit - qt(0.975, pred$df) * pred$se.fit,
-                     high = pred$fit + qt(0.975, pred$df) * pred$se.fit)
+fit30 <- loess(temp ~ year, data = earth, span = 30 / n, degree = 1)
+pred <- predict(fit30, se = TRUE)
+band <- data.frame(
+  year = earth$year, fit = pred$fit,
+  low = pred$fit - qt(0.975, pred$df) * pred$se.fit,
+  high = pred$fit + qt(0.975, pred$df) * pred$se.fit
+)
 fit30
-c(trace_of_L = sum(diag(L)), trace_of_LLt = sum(L^2))
+round(c(trace_of_L = sum(diag(L)), trace_of_LLt = sum(L^2)), 2)
 lag1 <- acf(resid(fit30), plot = FALSE)$acf[2]
-lag1
+round(lag1, 2)
 ```
 
-(The `Equivalent Number of Parameters` that `loess` prints, `r f1(fit30$enp)`, is a relative of ours: the trace of $LL^\top$ instead of the trace of $L$.)
+(The `Equivalent Number of Parameters` that `loess` prints, `r f2(fit30$enp)`, is a relative of ours: the trace of $LL^\top$ instead of the trace of $L$. By default `loess()` only approximates it; computed exactly, it is the `r f2(sum(L^2))` above.)
 
 ```{r band_chart}
 ggplot(earth, aes(year, temp)) +
@@ -361,7 +381,10 @@ ggplot(earth, aes(year, temp)) +
   geom_point(size = 1.2, colour = "grey45") +
   geom_line(data = band, aes(y = fit), colour = "#2a78d6", linewidth = 1) +
   scale_x_continuous(breaks = seq(1880, 2020, 20)) +
-  labs(title = "Local lines over 30 years, with a 95% band for the curve", x = NULL, y = "°C") +
+  labs(
+    title = "Local lines over 30 years, with a 95% band for the curve",
+    x = "Year", y = "Temperature anomaly (°C)"
+  ) +
   theme_bw()
 ```
 
@@ -376,22 +399,25 @@ Each local line has a slope, which we threw away. It is the answer to a good que
 
 ```{r slopes}
 local_slope <- function(x0, q) {
-  d   <- abs(earth$year - x0)
+  d <- abs(earth$year - x0)
   fit <- lm.wfit(cbind(1, earth$year - x0), earth$temp, tricube(d / sort(d)[q]))
-  10 * fit$coefficients[[2]]                                # °C per decade
+  10 * fit$coefficients[[2]] # °C per decade
 }
 warming <- data.frame(year = earth$year, rate = sapply(earth$year, local_slope, q = 30))
 rate_of <- function(y) warming$rate[warming$year == y]
-warming[warming$year %in% c(1900, 1930, 1960, 1990, 2010, max(earth$year)), ]
+shown_years <- warming[warming$year %in% c(1900, 1930, 1960, 1990, 2010, max(earth$year)), ]
+print(transform(shown_years, rate = round(rate, 3)), row.names = FALSE)
 ```
 
 ```{r slopes_chart}
 ggplot(warming, aes(year, rate)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
-  geom_line(colour = "#eb6834", linewidth = 1) +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
+  geom_line(colour = "#2a78d6", linewidth = 1) +
   scale_x_continuous(breaks = seq(1880, 2020, 20)) +
-  labs(title = "The local slope: warming per decade", subtitle = "Local lines over 30 years",
-       x = NULL, y = "°C per decade") +
+  labs(
+    title = "The local slope: warming per decade", subtitle = "Local lines over 30 years",
+    x = "Year", y = "Warming (°C per decade)"
+  ) +
   theme_bw()
 ```
 
@@ -404,18 +430,18 @@ Around 1960 the temperature was hardly changing (`r f2(rate_of(1960))` °C per d
 In the middle, a local line rests on years on both sides. At the last year there is only the past, so one or two warm years pull the end up. When the next years arrive, the end is recomputed. To see how much, we pretend to live in an earlier year, smooth the data known then, and compare the last value with what the line says about the same year today:
 
 ```{r revisions}
-today <- ours                                        # NASA's recipe, all years
-last_years <- 2000:(max(earth$year) - 5)             # 5 later years are enough for the final value
+today <- ours # NASA's recipe, all years
+last_years <- 2000:(max(earth$year) - 5) # 5 later years are enough for the final value
 revision <- t(sapply(last_years, function(end) {
   known <- subset(earth, year <= end)
-  then  <- tail(lowess(known$year, known$temp, f = 10 / nrow(known), iter = 3)$y, 1)
+  then <- tail(lowess(known$year, known$temp, f = 10 / nrow(known), iter = 3)$y, 1)
   c(end = end, then = then, today = today[earth$year == end])
 }))
 revision <- as.data.frame(revision)
 revision$change <- revision$today - revision$then
 middle_change <- mean(abs(revision$change))
-c(mean_absolute_revision = middle_change, largest = max(abs(revision$change)))
-revision[which.max(abs(revision$change)), ]
+round(c(mean_absolute_revision = middle_change, largest = max(abs(revision$change))), 3)
+print(revision[which.max(abs(revision$change)), ], digits = 3, row.names = FALSE)
 ```
 
 ```{r revisions_chart}
@@ -424,8 +450,12 @@ ggplot(revision, aes(end)) +
   geom_point(aes(y = then, colour = "as the last value, at the time"), size = 2.2) +
   geom_point(aes(y = today, colour = "today, with the years after it"), size = 2.2) +
   scale_colour_manual(values = c("#eb6834", "#2a78d6"), name = NULL) +
-  labs(title = "The smooth value of a year: when it was the last, and today", x = NULL, y = "°C") +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "The smooth value of a year: when it was the last, and today",
+    x = "Year", y = "Smoothed anomaly (°C)"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 The last value was revised by `r f2(middle_change)` °C on average, and by up to `r f2(max(abs(revision$change)))` °C (for `r revision$end[which.max(abs(revision$change))]`). At the recent rate, that is up to `r f1(max(abs(revision$change)) / (rate_of(2010) / 10))` years of warming. The end of any smooth line is provisional. News about the "latest trend" is usually news about the least certain point of the curve.
@@ -462,8 +492,8 @@ ggplot(
   scale_linetype_manual(values = c("solid", "solid", "dashed"), name = NULL) +
   labs(
     title = "One wrong value (2 °C in 1950), with and without robustness rounds",
-    x = NULL,
-    y = "°C"
+    x = "Year",
+    y = "Smoothed anomaly (°C)"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")

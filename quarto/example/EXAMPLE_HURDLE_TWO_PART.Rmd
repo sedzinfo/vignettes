@@ -33,7 +33,6 @@ library(survival)   # survreg(): the Tobit model, for comparison (comes with R)
 f0   <- function(x) formatC(x, format = "f", digits = 0, big.mark = ",")
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
@@ -85,21 +84,40 @@ Because the plans were assigned **at random**, the groups are comparable, and th
 ```{r look}
 pa <- ggplot(rand, aes(pmin(spending, 800))) +
   geom_histogram(binwidth = 20, boundary = 0, fill = "#2a78d6", colour = "white", linewidth = 0.1) +
-  labs(title = "Spending (800 = 800 or more)", x = "US dollars per year", y = "people") + theme_bw()
+  scale_y_continuous(labels = scales::label_comma()) +
+  labs(
+    title = "Spending",
+    subtitle = "The last bar: 800 dollars or more",
+    x = "US dollars per year",
+    y = "People"
+  ) +
+  theme_bw()
+# the bins are those of log(dollars), the labels in dollars
+dollar_breaks <- c(1, 10, 100, 1000, 10000)
 pb <- ggplot(subset(rand, any == 1), aes(log(spending))) +
   geom_histogram(binwidth = 0.3, fill = "#2a78d6", colour = "white", linewidth = 0.1) +
-  labs(title = "Log of the spending above zero", x = "log(dollars)", y = NULL) + theme_bw()
+  scale_x_continuous(breaks = log(dollar_breaks), labels = scales::label_comma()(dollar_breaks)) +
+  labs(
+    title = "Spending above zero",
+    subtitle = "On a log scale",
+    x = "US dollars per year (log scale)",
+    y = "People"
+  ) +
+  theme_bw()
 patchwork::wrap_plots(pa, pb)
 
-c(
-  share_zero = mean(rand$any == 0),
-  median = median(rand$spending),
-  mean = mean(rand$spending),
-  max = max(rand$spending)
+round(
+  c(
+    share_zero = mean(rand$any == 0),
+    median = median(rand$spending),
+    mean = mean(rand$spending),
+    max = max(rand$spending)
+  ),
+  2
 )
 top1 <- sum(sort(rand$spending, decreasing = TRUE)[seq_len(round(0.01 * nrow(rand)))]) /
   sum(rand$spending)
-top1
+round(top1, 3)
 ```
 
 `r pct(mean(rand$any == 0))` spent nothing. The median is `r f0(median(rand$spending))` dollars and the mean `r f0(mean(rand$spending))`; the top 1% of the people account for `r pct(top1)` of all the spending. On a log scale the positive part looks almost normal.
@@ -176,7 +194,7 @@ part1 <- glm(
   family = binomial,
   data = rand
 )
-round(coef(summary(part1)), 3)
+printCoefmat(coef(summary(part1)), digits = 3, signif.stars = FALSE, eps.Pvalue = 0.001)
 ```
 
 ```{r part2}
@@ -192,15 +210,19 @@ part2_log <- lm(
   data = users
 )
 smear <- mean(exp(resid(part2_log)))
-c(users = nrow(users), smearing_factor = smear, if_normal = exp(sigma(part2_log)^2 / 2))
-rows <- c(paste0("plan", levels(rand$plan)[-1]), "female", "disease", "fair_poor")
-round(
-  cbind(
-    gamma = coef(summary(part2_gamma))[rows, 1:2],
-    lognormal = coef(summary(part2_log))[rows, 1:2]
-  ),
-  3
+data.frame(
+  users = nrow(users),
+  smearing_factor = round(smear, 2),
+  if_normal = round(exp(sigma(part2_log)^2 / 2), 2)
 )
+rows <- c(paste0("plan", levels(rand$plan)[-1]), "female", "disease", "fair_poor")
+two_models <- cbind(
+  coef(summary(part2_gamma))[rows, 1:2],
+  coef(summary(part2_log))[rows, 1:2]
+)
+# cbind() keeps the column names of the matrices, so the models are named here
+colnames(two_models) <- c("gamma", "gamma_SE", "lognormal", "lognormal_SE")
+round(two_models, 3)
 ```
 
 Read the two parts side by side:
@@ -293,7 +315,7 @@ Paying 95% instead of nothing changes the spending of an average person by **`r 
 
 The split of step 6:
 
-```{r split_chart}
+```{r split_chart, fig.height = 3.5}
 split_data <- data.frame(
   part = factor(
     c("fewer users", "less per user", "total"),
@@ -304,7 +326,7 @@ split_data <- data.frame(
   high = ci[2, c("whether", "how_much", "total")]
 )
 ggplot(split_data, aes(est, part, colour = part)) +
-  geom_vline(xintercept = 0, colour = "grey60") +
+  geom_vline(xintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
   geom_pointrange(aes(xmin = low, xmax = high), linewidth = 1) +
   scale_colour_manual(
     values = c(total = "grey25", `less per user` = "#eb6834", `fewer users` = "#2a78d6"),
@@ -312,7 +334,8 @@ ggplot(split_data, aes(est, part, colour = part)) +
   ) +
   labs(
     title = "The effect of paying 95% instead of nothing, in two parts",
-    x = "dollars per person and year (95% bootstrap interval)",
+    subtitle = "Estimates with 95% bootstrap intervals",
+    x = "Change in spending (US dollars per person and year)",
     y = NULL
   ) +
   theme_bw()
@@ -327,8 +350,8 @@ ggplot(split_data, aes(est, part, colour = part)) +
 What if we model the spending in one piece?
 
 ```{r one_part}
-f_rhs  <- ~ plan + age + I(age^2) + female + child + income + disease + fair_poor + education
-ols    <- lm(update(f_rhs, spending ~ .), data = rand)
+f_rhs <- ~ plan + age + I(age^2) + female + child + income + disease + fair_poor + education
+ols <- lm(update(f_rhs, spending ~ .), data = rand)
 # log link, zeros allowed
 quasi <- glm(update(f_rhs, spending ~ .), family = quasipoisson, data = rand)
 tobit <- survreg(
@@ -347,8 +370,7 @@ tobit_mean <- function(d) {
 plan_mean <- function(pl, kind) {
   d <- rand
   d$plan <- factor(pl, levels = levels(rand$plan))
-  switch(
-    kind,
+  switch(kind,
     OLS = mean(predict(ols, d)),
     `one-part, log link` = mean(predict(quasi, d, type = "response")),
     Tobit = tobit_mean(d),
@@ -359,7 +381,7 @@ kinds <- c("OLS", "one-part, log link", "Tobit", "two-part")
 models <- sapply(kinds, function(k) sapply(c("free", "25%", "95%"), plan_mean, kind = k))
 round(cbind(models, observed = by_plan[c("free", "25%", "95%"), "mean_all"]), 0)
 negative <- mean(predict(ols) < 0)
-c(OLS_negative_predictions = negative)
+round(c(OLS_negative_predictions = negative), 3)
 ```
 
 - **OLS** gets the averages right, and predicts **negative** spending for `r pct(negative, 1)` of the people. Its coefficients are dollars, the same for everybody.
@@ -388,8 +410,8 @@ ggplot(cal_long, aes(tenth, dollars, colour = what, group = what)) +
   ) +
   labs(
     title = "Mean spending in tenths of the predicted spending",
-    x = "tenth of the people, by predicted spending",
-    y = "dollars"
+    x = "Tenth of the people, by predicted spending",
+    y = "Mean spending (US dollars per year)"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
@@ -416,18 +438,24 @@ nb <- glm.nb(
 )
 pois <- glm(formula(nb), family = poisson, data = rand)
 hs <- summary(hurdle_nb)$coefficients
-round(
-  cbind(
-    zero_part = hs$zero[c("plan95%", "female", "disease"), c(1, 2, 4)],
-    count_part = hs$count[c("plan95%", "female", "disease"), c(1, 2, 4)]
-  ),
-  3
+two_parts <- cbind(
+  hs$zero[c("plan95%", "female", "disease"), c(1, 2, 4)],
+  hs$count[c("plan95%", "female", "disease"), c(1, 2, 4)]
 )
+# cbind() keeps the column names of the matrices, so the parts are named here
+colnames(two_parts) <- c("zero_b", "zero_SE", "zero_p", "count_b", "count_SE", "count_p")
+parts_table <- as.data.frame(round(two_parts, 3))
+# p values below .001 as "<0.001" rather than 0
+parts_table$zero_p <- format.pval(two_parts[, "zero_p"], digits = 2, eps = 0.001)
+parts_table$count_p <- format.pval(two_parts[, "count_p"], digits = 2, eps = 0.001)
+parts_table
 counts_aic <- AIC(pois, nb, hurdle_nb)
 counts_aic
-zeros <- c(observed = sum(rand$visits == 0), poisson = sum(dpois(0, fitted(pois))),
-           negative_binomial = sum(dnbinom(0, mu = fitted(nb), size = nb$theta)),
-           hurdle = sum(predict(hurdle_nb, type = "prob")[, 1]))
+zeros <- c(
+  observed = sum(rand$visits == 0), poisson = sum(dpois(0, fitted(pois))),
+  negative_binomial = sum(dnbinom(0, mu = fitted(nb), size = nb$theta)),
+  hurdle = sum(predict(hurdle_nb, type = "prob")[, 1])
+)
 round(zeros)
 ```
 

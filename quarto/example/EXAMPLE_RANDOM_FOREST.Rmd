@@ -39,7 +39,6 @@ palette <- c(blue, orange, green, yellow, pink)
 # number formats for the text
 f0   <- function(x) formatC(x, format = "f", digits = 0)
 f1   <- function(x) formatC(x, format = "f", digits = 1)
-f2   <- function(x) formatC(x, format = "f", digits = 2)
 nz   <- function(x, d = 2) sub("^0", "", formatC(x, format = "f", digits = d))   # no leading zero
 pct  <- function(x, d = 0) paste0(formatC(100 * x, format = "f", digits = d), "%")
 num  <- function(x) trimws(format(x, big.mark = ","))
@@ -133,26 +132,38 @@ The median hour has `r f0(median(d$rentals))` rentals, the mean `r f0(mean(d$ren
 ```{r look_hour}
 by_hour <- aggregate(rentals ~ hour + workingday, tr, mean)
 by_hour$day <- factor(ifelse(by_hour$workingday == 1, "Working day", "Weekend or holiday"),
-                      levels = c("Working day", "Weekend or holiday"))
-peak_work <- by_hour[by_hour$workingday == 1, ][which.max(by_hour$rentals[by_hour$workingday == 1]), ]
-morning   <- by_hour[by_hour$workingday == 1 & by_hour$hour < 12, ][which.max(by_hour$rentals[by_hour$workingday == 1 & by_hour$hour < 12]), ]
-peak_off  <- by_hour[by_hour$workingday == 0, ][which.max(by_hour$rentals[by_hour$workingday == 0]), ]
+  levels = c("Working day", "Weekend or holiday")
+)
+work_hours <- by_hour[by_hour$workingday == 1, ]
+morning_hours <- work_hours[work_hours$hour < 12, ]
+off_hours <- by_hour[by_hour$workingday == 0, ]
+peak_work <- work_hours[which.max(work_hours$rentals), ]
+morning <- morning_hours[which.max(morning_hours$rentals), ]
+peak_off <- off_hours[which.max(off_hours$rentals), ]
 
 ggplot(by_hour, aes(hour, rentals, colour = day)) +
   geom_line(linewidth = 1) +
   scale_colour_manual(values = c(blue, orange)) +
   scale_x_continuous(breaks = seq(0, 23, 3)) +
-  labs(title = "Rentals by hour of the day", x = "hour", y = "mean rentals per hour", colour = NULL) +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Rentals by hour of the day", x = "Hour of the day", y = "Mean rentals per hour",
+    colour = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 On working days there are two peaks, the commute: the morning one at `r morning$hour`:00 (`r f0(morning$rentals)` rentals) and the higher evening one at `r peak_work$hour`:00 (`r f0(peak_work$rentals)`). At the weekend there is one broad hill with its top at `r peak_off$hour`:00 (`r f0(peak_off$rentals)` rentals). The same hour has a different effect on a working day and on a weekend day, so **hour and day type interact**.
 
 ```{r look_temp}
 ggplot(tr, aes(temp, rentals)) +
-  geom_point(alpha = 0.12, colour = blue, size = 0.8) +
-  geom_smooth(method = "gam", formula = y ~ s(x, bs = "cs"), colour = orange, se = FALSE) +
-  labs(title = "Rentals and temperature", x = "temperature (°C)", y = "rentals per hour") +
+  geom_point(alpha = 0.12, colour = "grey50", size = 0.8) +
+  geom_smooth(method = "gam", formula = y ~ s(x, bs = "cs"), colour = blue, se = FALSE) +
+  labs(
+    title = "Rentals and temperature",
+    subtitle = "Each point is one training hour; the line is a smoothed mean",
+    x = "Temperature (°C)", y = "Rentals per hour"
+  ) +
   theme_bw()
 cor_temp <- cor(d$temp, d$feels)
 ```
@@ -192,10 +203,13 @@ ggplot(variance, aes(B, var, colour = rho)) +
   geom_line(linewidth = 0.9) +
   scale_x_log10() +
   scale_colour_manual(values = palette) +
-  labs(title = "Variance of an average of B trees",
-       subtitle = "Each tree has variance 1; rho is the correlation between two trees",
-       x = "number of trees, B (log scale)", y = "variance of the average", colour = "rho") +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Variance of an average of B trees",
+    subtitle = "Each tree has variance 1; ρ is the correlation between two trees",
+    x = "Number of trees, B (log scale)", y = "Variance of the average", colour = "ρ"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 ### Step 4: random predictor subsets make the trees less alike
@@ -256,24 +270,28 @@ We use **5-fold cross-validation with whole days in the folds**: fit on four fif
 ```{r tuning}
 set.seed(3)
 train_days <- sort(unique(tr$date))
-fold_of    <- setNames(sample(rep(1:5, length.out = length(train_days))), train_days)
-fold       <- fold_of[as.character(tr$date)]   # the fold of every training hour
+fold_of <- setNames(sample(rep(1:5, length.out = length(train_days))), train_days)
+fold <- fold_of[as.character(tr$date)] # the fold of every training hour
 
 tune <- function(mtry, min.node.size, num.trees) {
   cv <- sapply(1:5, function(k) {
-    m <- ranger(formula_rf, tr[fold != k, ], num.trees = num.trees, mtry = mtry,
-                min.node.size = min.node.size, seed = 1)
+    m <- ranger(formula_rf, tr[fold != k, ],
+      num.trees = num.trees, mtry = mtry,
+      min.node.size = min.node.size, seed = 1
+    )
     rmse(tr$rentals[fold == k], predict(m, tr[fold == k, ])$predictions)
   })
-  oob <- ranger(formula_rf, tr, num.trees = num.trees, mtry = mtry,
-                min.node.size = min.node.size, seed = 1)$prediction.error
+  oob <- ranger(formula_rf, tr,
+    num.trees = num.trees, mtry = mtry,
+    min.node.size = min.node.size, seed = 1
+  )$prediction.error
   c(cv = mean(cv), oob = sqrt(oob))
 }
 
 grid <- expand.grid(mtry = c(2, 4, 8, 11), min.node.size = c(1, 5, 20))
 grid[c("cv", "oob")] <- t(mapply(tune, grid$mtry, grid$min.node.size, num.trees = 200))
 best <- grid[which.min(grid$cv), ]
-best
+print(best, digits = 4, row.names = FALSE)
 ```
 
 A small grid, 4 values of `mtry` by 3 minimum node sizes, with 200 trees per forest. The best cross-validated RMSE is `r f1(best$cv)`, at `mtry` = `r best$mtry` and a minimum node size of `r best$min.node.size`.
@@ -281,13 +299,17 @@ A small grid, 4 values of `mtry` by 3 minimum node sizes, with 200 trees per for
 ```{r tuning_chart}
 grid$node <- factor(grid$min.node.size)
 ggplot(grid, aes(mtry, cv, colour = node)) +
-  geom_line(linewidth = 0.9) + geom_point(size = 2) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2) +
   scale_colour_manual(values = palette) +
   scale_x_continuous(breaks = unique(grid$mtry)) +
-  labs(title = "Cross-validated error over the tuning grid",
-       x = "mtry: predictors tried at each split (11 = bagging)", y = "cross-validated RMSE",
-       colour = "minimum node size") +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Cross-validated error over the tuning grid",
+    x = "Predictors tried at each split, mtry (11 = bagging)",
+    y = "Cross-validated RMSE (rentals per hour)", colour = "Minimum node size"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 oob_best <- grid[which.min(grid$oob), ]
 ```
 
@@ -302,16 +324,22 @@ More trees never hurt (the variance only falls), but at some point they stop hel
 ```{r trees}
 trees <- data.frame(B = c(10, 50, 100, 200, 500, 1000))
 res <- sapply(trees$B, function(B) tune(best$mtry, best$min.node.size, B))
-trees <- rbind(data.frame(B = trees$B, RMSE = res["cv", ], error = "Cross-validated by day"),
-               data.frame(B = trees$B, RMSE = res["oob", ], error = "Out-of-bag"))
+trees <- rbind(
+  data.frame(B = trees$B, RMSE = res["cv", ], error = "Cross-validated by day"),
+  data.frame(B = trees$B, RMSE = res["oob", ], error = "Out-of-bag")
+)
 
 ggplot(trees, aes(B, RMSE, colour = error)) +
-  geom_line(linewidth = 0.9) + geom_point(size = 2) +
-  scale_x_log10(breaks = c(10, 50, 100, 200, 500, 1000)) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2) +
+  scale_x_log10(breaks = c(10, 50, 100, 200, 500, 1000), labels = scales::label_comma()) +
   scale_colour_manual(values = c(blue, orange)) +
-  labs(title = "Error against the number of trees", x = "number of trees, B (log scale)",
-       y = "RMSE", colour = NULL) +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Error against the number of trees", x = "Number of trees, B (log scale)",
+    y = "RMSE (rentals per hour)", colour = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 cv_trees <- trees[trees$error == "Cross-validated by day", ]
 ```
 
@@ -330,38 +358,53 @@ The final forest is fitted on the **whole training set** with the settings found
 
 ```{r final_fit}
 set.seed(4)
-forest <- ranger(formula_rf, data = tr, num.trees = 500, mtry = best$mtry, min.node.size = best$min.node.size,
-                 importance = "impurity", quantreg = TRUE, seed = 4)
+forest <- ranger(formula_rf,
+  data = tr, num.trees = 500, mtry = best$mtry,
+  min.node.size = best$min.node.size, importance = "impurity", quantreg = TRUE, seed = 4
+)
 
 linear <- lm(rentals ~ year + factor(month) + factor(hour) + factor(weekday) + holiday + workingday +
-               factor(weather) + temp + humidity + wind, data = tr)
+  factor(weather) + temp + humidity + wind, data = tr)
 
 set.seed(5)
 big_tree <- rpart(formula_rf, tr, control = rpart.control(cp = 0.0005, xval = 10))
-cp_best  <- big_tree$cptable[which.min(big_tree$cptable[, "xerror"]), "CP"]
-tree     <- prune(big_tree, cp = cp_best)
-leaves   <- sum(tree$frame$var == "<leaf>")
+cp_best <- big_tree$cptable[which.min(big_tree$cptable[, "xerror"]), "CP"]
+tree <- prune(big_tree, cp = cp_best)
+leaves <- sum(tree$frame$var == "<leaf>")
 
-pred <- data.frame(forest = predict(forest, te)$predictions,
-                   linear = predict(linear, te),
-                   tree   = predict(tree, te))
+pred <- data.frame(
+  forest = predict(forest, te)$predictions,
+  linear = predict(linear, te),
+  tree = predict(tree, te)
+)
 results <- t(sapply(pred, function(p) metrics(te$rentals, p)))
 results <- results[c("linear", "tree", "forest"), ]
-data.frame(Model = c("Linear regression", paste0("Single tree (", leaves, " leaves)"), "Random forest"),
-           round(results, 2), row.names = NULL)
+knitr::kable(
+  data.frame(
+    Model = c("Linear regression", paste0("Single tree (", leaves, " leaves)"), "Random forest"),
+    round(results, 2),
+    row.names = NULL
+  ),
+  col.names = c("Model", "RMSE", "MAE", "R²")
+)
 ```
 
 ```{r test_chart, fig.height = 4.2}
-long <- data.frame(model = factor(rep(c("Linear regression", "Single tree", "Random forest"), each = nrow(te)),
-                                  levels = c("Linear regression", "Single tree", "Random forest")),
-                   observed  = te$rentals,
-                   predicted = c(pred$linear, pred$tree, pred$forest))
+models <- c("Linear regression", "Single tree", "Random forest")
+long <- data.frame(
+  model = factor(rep(models, each = nrow(te)), levels = models),
+  observed = te$rentals,
+  predicted = c(pred$linear, pred$tree, pred$forest)
+)
 ggplot(long, aes(predicted, observed)) +
   geom_point(alpha = 0.2, size = 0.7, colour = blue) +
-  geom_abline(colour = orange, linewidth = 0.8) +
-  facet_wrap(~ model) +
-  labs(title = "Predicted and observed rentals in the test set",
-       subtitle = "The orange line is a perfect prediction", x = "predicted rentals per hour", y = "observed rentals per hour") +
+  geom_abline(colour = "grey20", linewidth = 0.6, linetype = "dashed") +
+  facet_wrap(~model) +
+  labs(
+    title = "Predicted and observed rentals in the test set",
+    subtitle = "The dashed line is a perfect prediction",
+    x = "Predicted rentals per hour", y = "Observed rentals per hour"
+  ) +
   theme_bw()
 ```
 
@@ -402,8 +445,10 @@ perm$predictor <- factor(perm$predictor, levels = perm$predictor[order(perm$incr
 
 ggplot(perm, aes(increase, predictor)) +
   geom_col(fill = blue, width = 0.7) +
-  labs(title = "Permutation importance in the test set",
-       x = "increase in RMSE when the predictor is shuffled", y = NULL) +
+  labs(
+    title = "Permutation importance in the test set",
+    x = "Increase in RMSE when the predictor is shuffled (rentals per hour)", y = NULL
+  ) +
   theme_bw()
 top <- names(sort(permutation, decreasing = TRUE))
 ```
@@ -421,30 +466,44 @@ Splits on a predictor with many distinct values have more possible cut-points to
 ```{r noise_demo}
 set.seed(7)
 tr_noise <- cbind(tr, noise = runif(nrow(tr)))
-noisy <- ranger(reformulate(c(predictors, "noise"), "rentals"), data = tr_noise, num.trees = 500,
-                mtry = best$mtry, min.node.size = best$min.node.size,
-                importance = "impurity", seed = 7)
-noisy_perm <- ranger(reformulate(c(predictors, "noise"), "rentals"), data = tr_noise, num.trees = 500,
-                     mtry = best$mtry, min.node.size = best$min.node.size,
-                     importance = "permutation", seed = 7)
-both <- data.frame(predictor = rep(names(noisy$variable.importance), 2),
-                   share = c(noisy$variable.importance / sum(noisy$variable.importance),
-                             pmax(noisy_perm$variable.importance, 0) / sum(pmax(noisy_perm$variable.importance, 0))),
-                   kind = rep(c("Impurity", "Permutation (out-of-bag)"), each = length(noisy$variable.importance)))
-order_by <- both$predictor[both$kind == "Permutation (out-of-bag)"][order(both$share[both$kind == "Permutation (out-of-bag)"])]
+noisy <- ranger(reformulate(c(predictors, "noise"), "rentals"),
+  data = tr_noise, num.trees = 500,
+  mtry = best$mtry, min.node.size = best$min.node.size,
+  importance = "impurity", seed = 7
+)
+noisy_perm <- ranger(reformulate(c(predictors, "noise"), "rentals"),
+  data = tr_noise, num.trees = 500,
+  mtry = best$mtry, min.node.size = best$min.node.size,
+  importance = "permutation", seed = 7
+)
+positive_perm <- pmax(noisy_perm$variable.importance, 0)
+both <- data.frame(
+  predictor = rep(names(noisy$variable.importance), 2),
+  share = c(
+    noisy$variable.importance / sum(noisy$variable.importance),
+    positive_perm / sum(positive_perm)
+  ),
+  kind = rep(c("Impurity", "Permutation (out-of-bag)"), each = length(noisy$variable.importance))
+)
+is_perm <- both$kind == "Permutation (out-of-bag)"
+order_by <- both$predictor[is_perm][order(both$share[is_perm])]
 both$predictor <- factor(both$predictor, levels = order_by)
-noise_imp  <- both$share[both$predictor == "noise" & both$kind == "Impurity"]
-noise_perm <- both$share[both$predictor == "noise" & both$kind == "Permutation (out-of-bag)"]
-beaten <- as.character(both$predictor[both$kind == "Impurity" & both$share < noise_imp & both$predictor != "noise"])
+noise_imp <- both$share[both$predictor == "noise" & both$kind == "Impurity"]
+noise_perm <- both$share[both$predictor == "noise" & is_perm]
+is_beaten <- both$kind == "Impurity" & both$share < noise_imp & both$predictor != "noise"
+beaten <- as.character(both$predictor[is_beaten])
 beaten_text <- paste0("`", beaten, "`", collapse = " and ")
 
 ggplot(both, aes(share, predictor, fill = kind)) +
   geom_col(position = position_dodge(width = 0.8), width = 0.75) +
   scale_fill_manual(values = c(blue, orange)) +
   scale_x_continuous(labels = scales::percent) +
-  labs(title = "Impurity and permutation importance, with a noise predictor",
-       x = "share of the total importance", y = NULL, fill = NULL) +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Impurity and permutation importance, with a noise predictor",
+    x = "Share of the total importance", y = NULL, fill = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 The noise predictor gets `r pct(noise_imp, 1)` of the impurity importance, more than the real predictors `r beaten_text`; its permutation importance is `r pct(noise_perm, 1)`. A predictor with no information should have none. The shares add up to 100%, so every predictor is shown against the others. For this reason, **prefer permutation importance**, ideally computed on data that the forest has not seen, as we did above.
@@ -492,17 +551,28 @@ partial <- function(values, change, data = sample_rows) {
 
 ```{r pd_hour}
 hours <- 0:23
-pd_hour <- do.call(rbind, lapply(c(1, 0), function(w)
-  data.frame(hour = hours, day = ifelse(w == 1, "Working day", "Weekend or holiday"),
-             rentals = partial(hours, function(x, v) { x$hour <- v; x$workingday <- w; x }))))
+pd_hour <- do.call(rbind, lapply(c(1, 0), function(w) {
+  data.frame(
+    hour = hours, day = ifelse(w == 1, "Working day", "Weekend or holiday"),
+    rentals = partial(hours, function(x, v) {
+      x$hour <- v
+      x$workingday <- w
+      x
+    })
+  )
+}))
 pd_hour$day <- factor(pd_hour$day, levels = c("Working day", "Weekend or holiday"))
 
 ggplot(pd_hour, aes(hour, rentals, colour = day)) +
   geom_line(linewidth = 1) +
   scale_colour_manual(values = c(blue, orange)) +
   scale_x_continuous(breaks = seq(0, 23, 3)) +
-  labs(title = "Partial dependence on the hour", x = "hour", y = "predicted rentals per hour", colour = NULL) +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Partial dependence on the hour", x = "Hour of the day",
+    y = "Predicted rentals per hour", colour = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 pk <- tapply(pd_hour$rentals, pd_hour$day, max)
 ```
 
@@ -514,27 +584,57 @@ For temperature there is a trap. If we set `temp` to 30 °C but leave `feels` as
 
 ```{r pd_weather, fig.height = 4}
 temp_grid <- seq(0, 35, by = 1)
-hum_grid  <- seq(20, 100, by = 4)
+hum_grid <- seq(20, 100, by = 4)
 wind_grid <- seq(0, 40, by = 2)
 
 pd_weather <- rbind(
-  data.frame(variable = "Temperature (°C)", x = temp_grid, version = "Naive: temp only",
-             y = partial(temp_grid, function(x, v) { x$temp <- v; x })),
-  data.frame(variable = "Temperature (°C)", x = temp_grid, version = "temp and feels together",
-             y = partial(temp_grid, function(x, v) { x$feels <- x$feels + (v - x$temp); x$temp <- v; x })),
-  data.frame(variable = "Humidity (%)", x = hum_grid, version = "temp and feels together",
-             y = partial(hum_grid, function(x, v) { x$humidity <- v; x })),
-  data.frame(variable = "Wind speed", x = wind_grid, version = "temp and feels together",
-             y = partial(wind_grid, function(x, v) { x$wind <- v; x })))
-pd_weather$version <- factor(pd_weather$version, levels = c("temp and feels together", "Naive: temp only"))
-pd_weather$variable <- factor(pd_weather$variable, levels = c("Temperature (°C)", "Humidity (%)", "Wind speed"))
+  data.frame(
+    variable = "Temperature (°C)", x = temp_grid, version = "Naive: temp only",
+    y = partial(temp_grid, function(x, v) {
+      x$temp <- v
+      x
+    })
+  ),
+  data.frame(
+    variable = "Temperature (°C)", x = temp_grid, version = "temp and feels together",
+    y = partial(temp_grid, function(x, v) {
+      x$feels <- x$feels + (v - x$temp)
+      x$temp <- v
+      x
+    })
+  ),
+  data.frame(
+    variable = "Humidity (%)", x = hum_grid, version = "temp and feels together",
+    y = partial(hum_grid, function(x, v) {
+      x$humidity <- v
+      x
+    })
+  ),
+  data.frame(
+    variable = "Wind speed", x = wind_grid, version = "temp and feels together",
+    y = partial(wind_grid, function(x, v) {
+      x$wind <- v
+      x
+    })
+  )
+)
+pd_weather$version <- factor(pd_weather$version,
+  levels = c("temp and feels together", "Naive: temp only")
+)
+pd_weather$variable <- factor(pd_weather$variable,
+  levels = c("Temperature (°C)", "Humidity (%)", "Wind speed")
+)
 
 ggplot(pd_weather, aes(x, y, colour = version)) +
   geom_line(linewidth = 1) +
-  facet_wrap(~ variable, scales = "free_x") +
+  facet_wrap(~variable, scales = "free_x") +
   scale_colour_manual(values = c(blue, orange)) +
-  labs(title = "Partial dependence on the weather", x = NULL, y = "predicted rentals per hour", colour = NULL) +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Partial dependence on the weather", x = NULL,
+    y = "Predicted rentals per hour", colour = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 tt <- subset(pd_weather, variable == "Temperature (°C)" & version == "temp and feels together")
 tn <- subset(pd_weather, variable == "Temperature (°C)" & version == "Naive: temp only")
 hh <- subset(pd_weather, variable == "Humidity (%)")
@@ -555,7 +655,7 @@ The average of the trees is a single number. A **quantile regression forest** (M
 ```{r quantile}
 q <- predict(forest, te, type = "quantiles", quantiles = c(0.05, 0.5, 0.95))$predictions
 covered <- te$rentals >= q[, 1] & te$rentals <= q[, 3]
-width   <- median(q[, 3] - q[, 1])
+width <- median(q[, 3] - q[, 1])
 
 # two test days, one working and one not, in 2012 and with clear weather
 pick <- function(w) {
@@ -565,8 +665,10 @@ pick <- function(w) {
 show_days <- c(pick(1), pick(0))
 shown <- do.call(rbind, lapply(show_days, function(day) {
   rows <- te$date == day
-  data.frame(day = format(as.Date(day), "%a %d %b %Y"), hour = te$hour[rows], observed = te$rentals[rows],
-             lower = q[rows, 1], middle = q[rows, 2], upper = q[rows, 3])
+  data.frame(
+    day = format(as.Date(day), "%a %d %b %Y"), hour = te$hour[rows],
+    observed = te$rentals[rows], lower = q[rows, 1], middle = q[rows, 2], upper = q[rows, 3]
+  )
 }))
 shown$day <- factor(shown$day, levels = unique(shown$day))
 
@@ -574,12 +676,18 @@ ggplot(shown, aes(hour)) +
   geom_ribbon(aes(ymin = lower, ymax = upper, fill = "90% interval"), alpha = 0.3) +
   geom_line(aes(y = middle, colour = "Median prediction"), linewidth = 0.9) +
   geom_point(aes(y = observed, colour = "Observed"), size = 1.8) +
-  facet_wrap(~ day) +
+  facet_wrap(~day) +
   scale_fill_manual(values = blue) +
-  scale_colour_manual(values = c("Median prediction" = blue, "Observed" = orange)) +
+  scale_colour_manual(values = c("Median prediction" = blue, "Observed" = "grey40")) +
+  # without an order, ggplot2 may swap the two legends from one run to the next
+  guides(colour = guide_legend(order = 1), fill = guide_legend(order = 2)) +
   scale_x_continuous(breaks = seq(0, 23, 6)) +
-  labs(title = "Prediction intervals for two test days", x = "hour", y = "rentals per hour", colour = NULL, fill = NULL) +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Prediction intervals for two test days", x = "Hour of the day",
+    y = "Rentals per hour", colour = NULL, fill = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 The interval is wide when the model is unsure, at the commuter peaks, and narrow at night. Over the `r num(nrow(te))` test hours, `r pct(mean(covered), 1)` of the observed values fall inside their 90% interval: close to the 90% that it should be. The median interval is `r f0(width)` rentals wide. The coverage was checked on days that the forest had not seen, which is what makes it trustworthy: the same check on the training hours would flatter the model.
@@ -596,31 +704,54 @@ To see it, we fit a forest and a linear regression only on the **cooler hours of
 limit <- 20
 cool <- tr[tr$temp <= limit, ]
 set.seed(10)
-forest_cool <- ranger(formula_rf, cool, num.trees = 500, mtry = best$mtry, min.node.size = best$min.node.size, seed = 10)
+forest_cool <- ranger(formula_rf, cool,
+  num.trees = 500, mtry = best$mtry,
+  min.node.size = best$min.node.size, seed = 10
+)
 # no month in the linear model here: July and August are all warmer than 20 degrees, and would have no coefficient
 linear_cool <- lm(rentals ~ year + factor(hour) + factor(weekday) + holiday + workingday +
-                    factor(weather) + temp + humidity + wind, data = cool)
+  factor(weather) + temp + humidity + wind, data = cool)
 
 grid_t <- seq(0, 36, by = 1)
-shift  <- function(x, v) { x$feels <- x$feels + (v - x$temp); x$temp <- v; x }
-pd_with <- function(predict_fun) sapply(grid_t, function(v) mean(predict_fun(shift(sample_rows, v))))
-extra <- data.frame(temp = rep(grid_t, 3),
-                    model = factor(rep(c("Forest, all hours", "Forest, cool hours only", "Linear regression, cool hours only"),
-                                       each = length(grid_t)),
-                                   levels = c("Forest, all hours", "Forest, cool hours only", "Linear regression, cool hours only")),
-                    rentals = c(pd_with(function(x) predict(forest, x)$predictions),
-                                pd_with(function(x) predict(forest_cool, x)$predictions),
-                                pd_with(function(x) predict(linear_cool, x))))
+shift <- function(x, v) {
+  x$feels <- x$feels + (v - x$temp)
+  x$temp <- v
+  x
+}
+pd_with <- function(predict_fun) {
+  sapply(grid_t, function(v) mean(predict_fun(shift(sample_rows, v))))
+}
+extra_models <- c(
+  "Forest, all hours", "Forest, cool hours only", "Linear regression, cool hours only"
+)
+extra <- data.frame(
+  temp = rep(grid_t, 3),
+  model = factor(rep(extra_models, each = length(grid_t)), levels = extra_models),
+  rentals = c(
+    pd_with(function(x) predict(forest, x)$predictions),
+    pd_with(function(x) predict(forest_cool, x)$predictions),
+    pd_with(function(x) predict(linear_cool, x))
+  )
+)
 
 ggplot(extra, aes(temp, rentals, colour = model)) +
-  geom_vline(xintercept = limit, linetype = "dashed", colour = "grey40") +
+  geom_vline(xintercept = limit, linetype = "dashed", colour = "grey50") +
   geom_line(linewidth = 1) +
-  scale_colour_manual(values = c("Forest, all hours" = "grey60", "Forest, cool hours only" = blue,
-                                 "Linear regression, cool hours only" = orange)) +
-  annotate("text", x = limit - 0.5, y = max(extra$rentals), label = "training data end", hjust = 1, size = 3.2, colour = "grey30") +
-  labs(title = "Partial dependence on temperature, fitted on cool hours",
-       x = "temperature (°C)", y = "predicted rentals per hour", colour = NULL) +
-  theme_bw() + theme(legend.position = "bottom") + guides(colour = guide_legend(nrow = 2))
+  scale_colour_manual(values = c(
+    "Forest, all hours" = "grey60", "Forest, cool hours only" = blue,
+    "Linear regression, cool hours only" = orange
+  )) +
+  annotate("text",
+    x = limit - 0.5, y = max(extra$rentals), label = "training data end", hjust = 1,
+    size = 3.2, colour = "grey30"
+  ) +
+  labs(
+    title = "Partial dependence on temperature, fitted on cool hours",
+    x = "Temperature (°C)", y = "Predicted rentals per hour", colour = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom") +
+  guides(colour = guide_legend(nrow = 2))
 at <- function(m, t) extra$rentals[extra$model == m & extra$temp == t]
 ```
 
@@ -641,11 +772,11 @@ r2_f    <- results["forest", "R2"]
 
 **Method** (data analysis):
 
-> We predicted the number of bicycle rentals per hour from the hour, day type, season, year and weather, using the `r num(n_all)` hourly records of the Capital Bikeshare system in Washington, DC, for 2011 and 2012 (Fanaee-T & Gama, 2014). Because the hours of a day are strongly dependent, `r length(test_days)` randomly chosen days (`r pct(length(test_days) / length(all_days))`; *n* = `r num(nrow(te))` hours) were held out as a test set, and all tuning used 5-fold cross-validation with whole days in the folds. We fitted a random forest (Breiman, 2001) of `r forest$num.trees` trees with the *ranger* package (Wright & Ziegler, 2017). The number of predictors tried at each split (`mtry` = `r best$mtry`) and the minimum node size (`r best$min.node.size`) were chosen from a grid by cross-validated root mean squared error (RMSE). The forest was compared on the test set with a linear regression and a single regression tree pruned by cross-validation (*rpart*; Therneau & Atkinson, 2023). Variable importance was the increase in test RMSE after permuting each predictor, and the relation to the main predictors was described with partial dependence. Analyses were conducted in R (Version `r paste(R.version$major, R.version$minor, sep = ".")`; R Core Team, `r R.version$year`).
+> We predicted the number of bicycle rentals per hour from the hour, day type, month, year and weather, using the `r num(n_all)` hourly records of the Capital Bikeshare system in Washington, DC, for 2011 and 2012 (Fanaee-T & Gama, 2014). Because the hours of a day are strongly dependent, `r length(test_days)` randomly chosen days (`r pct(length(test_days) / length(all_days))`; *n* = `r num(nrow(te))` hours) were held out as a test set, and all tuning used 5-fold cross-validation with whole days in the folds. We fitted a random forest (Breiman, 2001) of `r forest$num.trees` trees with the *ranger* package (Wright & Ziegler, 2017). The number of predictors tried at each split (`mtry` = `r best$mtry`) and the minimum node size (`r best$min.node.size`) were chosen from a grid by cross-validated root mean squared error (RMSE). The forest was compared on the test set with a linear regression and a single regression tree pruned by cross-validation (*rpart*; Therneau & Atkinson, 2023). Variable importance was the increase in test RMSE after permuting each predictor, and the relation to the main predictors was described with partial dependence. Analyses were conducted in R (Version `r paste(R.version$major, R.version$minor, sep = ".")`; R Core Team, `r R.version$year`).
 
 **Results:**
 
-> On the held-out days the random forest predicted hourly rentals with an RMSE of `r f1(results["forest", "RMSE"])` and a mean absolute error of `r f1(results["forest", "MAE"])`, *R*² = `r nz(r2_f)`. A linear regression with the same predictors was clearly less accurate (RMSE = `r f1(results["linear", "RMSE"])`, *R*² = `r nz(results["linear", "R2"])`), as was a single pruned tree (RMSE = `r f1(results["tree", "RMSE"])`, *R*² = `r nz(results["tree", "R2"])`; Table 1). The hour of the day was by far the most important predictor, followed by `r top[2]`, `r top[3]` and `r top[4]` (Table 2). Partial dependence showed separate peaks in the morning and the afternoon on working days, and a single afternoon peak at other days. The 90% quantile-forest prediction intervals contained `r pct(mean(covered))` of the observed test values.
+> On the held-out days the random forest predicted hourly rentals with an RMSE of `r f1(results["forest", "RMSE"])` and a mean absolute error of `r f1(results["forest", "MAE"])`, *R*² = `r nz(r2_f)`. A linear regression with the same predictors was clearly less accurate (RMSE = `r f1(results["linear", "RMSE"])`, *R*² = `r nz(results["linear", "R2"])`), as was a single pruned tree (RMSE = `r f1(results["tree", "RMSE"])`, *R*² = `r nz(results["tree", "R2"])`; Table 1). The hour of the day was by far the most important predictor, followed by `r top[2]`, `r top[3]` and `r top[4]` (Table 2). Partial dependence showed separate peaks in the morning and the afternoon on working days, and a single afternoon peak on other days. The 90% quantile-forest prediction intervals contained `r pct(mean(covered))` of the observed test values.
 
 **Table 1**
 

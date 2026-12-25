@@ -47,13 +47,18 @@ The data are the daily deaths in Chicago (accidents excluded) and the weather an
 
 ```{r download}
 path <- tempfile(fileext = ".rda")
-download.file("https://raw.githubusercontent.com/gasparrini/dlnm/master/data/chicagoNMMAPS.rda",
-              path, mode = "wb", quiet = TRUE)
+download.file(
+  "https://raw.githubusercontent.com/gasparrini/dlnm/master/data/chicagoNMMAPS.rda",
+  path,
+  mode = "wb", quiet = TRUE
+)
 load(path)
 chicago <- chicagoNMMAPS[, c("date", "time", "dow", "death", "temp")]
 nrow(chicago)
 summary(chicago[, c("death", "temp")])
-chicago[order(-chicago$death), ][1:5, ]
+# the five days with the most deaths
+worst <- chicago[order(-chicago$death), ][1:5, ]
+print(transform(worst, temp = round(temp, 1)), row.names = FALSE)
 ```
 
 There are `r num(nrow(chicago))` days. `death` is the number of deaths, `temp` the mean temperature of the day in °C, `dow` the day of the week and `time` counts the days. An average day has `r f1(mean(chicago$death))` deaths. The worst days are in **July 1995**: a heat wave, with `r max(chicago$death)` deaths on one day.
@@ -74,16 +79,17 @@ nrow(chicago)
 
 ```{r look, fig.height = 6.5}
 pa <- ggplot(chicago, aes(date, death)) +
-  geom_point(size = 0.5, alpha = 0.4, colour = "grey30") +
-  labs(title = "Deaths per day", x = NULL, y = "deaths") + theme_bw()
+  geom_point(size = 0.5, alpha = 0.4, colour = "grey40") +
+  labs(title = "Deaths per day", x = "Date", y = "Deaths") +
+  theme_bw()
 pb <- ggplot(chicago, aes(temp, death)) +
-  geom_point(size = 0.5, alpha = 0.3, colour = "grey30") +
+  geom_point(size = 0.5, alpha = 0.3, colour = "grey40") +
   coord_cartesian(ylim = c(60, 240)) +
   labs(
     title = "Deaths against the temperature of the day",
     subtitle = "Two days with more than 240 deaths are outside the chart",
-    x = "temperature (°C)",
-    y = "deaths"
+    x = "Temperature of the day (°C)",
+    y = "Deaths"
   ) +
   theme_bw()
 patchwork::wrap_plots(pa, pb, ncol = 1)
@@ -108,21 +114,27 @@ $$s(x) = \sum_{j=1}^{K} \beta_j\, B_j(x)$$
 So once the knots are fixed, a spline is a linear model: each $B_j(x)$ is a column, and least squares finds the $\beta$'s. The basis of B-splines has functions that are zero except over a few pieces:
 
 ```{r basis}
-grid  <- seq(min(chicago$temp), max(chicago$temp), length.out = 300)
-knots <- seq(-27, 34, length.out = 9)                                  # 8 pieces, for the drawing
-B     <- splineDesign(c(rep(knots[1], 3), knots, rep(knots[9], 3)), grid, outer.ok = TRUE)
+grid <- seq(min(chicago$temp), max(chicago$temp), length.out = 300)
+knots <- seq(-27, 34, length.out = 9) # 8 pieces, for the drawing
+B <- splineDesign(c(rep(knots[1], 3), knots, rep(knots[9], 3)), grid, outer.ok = TRUE)
 basis <- data.frame(
   temp = grid,
   value = as.vector(B),
   j = factor(rep(seq_len(ncol(B)), each = length(grid)))
 )
 
+# the five colors of the site in turn, so that neighboring functions differ
+site_colors <- c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4")
+
 ggplot(basis, aes(temp, value, group = j)) +
   geom_line(aes(colour = j), linewidth = 0.8) +
   geom_vline(xintercept = knots, linetype = "dotted", colour = "grey60") +
-  guides(colour = "none") +
-  labs(title = paste(ncol(B), "B-spline basis functions (the dotted lines are the knots)"),
-       x = "temperature (°C)", y = "value of the column") +
+  scale_colour_manual(values = rep(site_colors, length.out = ncol(B)), guide = "none") +
+  labs(
+    title = paste(ncol(B), "B-spline basis functions"),
+    subtitle = "The dotted lines are the knots",
+    x = "Temperature (°C)", y = "Value of the basis function"
+  ) +
   theme_bw()
 ```
 
@@ -139,26 +151,27 @@ $$\hat\beta = (B^\top B + \lambda S)^{-1} B^\top y$$
 For B-splines with equally spaced knots, a simple and good $S$ makes **neighboring coefficients** differ smoothly. It is built from their second differences (P-splines; Eilers & Marx, 1996):
 
 ```{r by_hand}
-x <- chicago$temp; y <- chicago$death
+x <- chicago$temp
+y <- chicago$death
 n_basis <- 20
-step  <- (max(x) - min(x)) / (n_basis - 3)
+step <- (max(x) - min(x)) / (n_basis - 3)
 # equally spaced knots, beyond the ends too
 ts <- seq(min(x) - 3 * step, max(x) + 3 * step, by = step)
-B_    <- splineDesign(ts, x, outer.ok = TRUE)
+B_ <- splineDesign(ts, x, outer.ok = TRUE)
 D <- diff(diag(ncol(B_)), differences = 2) # second differences of the coefficients
-S     <- crossprod(D)
+S <- crossprod(D)
 fit_by_hand <- function(lambda) {
-  A    <- solve(crossprod(B_) + lambda * S)
+  A <- solve(crossprod(B_) + lambda * S)
   beta <- A %*% crossprod(B_, y)
-  edf  <- sum(diag(A %*% crossprod(B_)))                             # effective degrees of freedom
-  rss  <- sum((y - B_ %*% beta)^2)
+  edf <- sum(diag(A %*% crossprod(B_))) # effective degrees of freedom
+  rss <- sum((y - B_ %*% beta)^2)
   list(beta = beta, edf = edf, GCV = length(y) * rss / (length(y) - edf)^2)
 }
 lambdas <- 10^seq(-2, 7, by = 0.25)
-trials  <- lapply(lambdas, fit_by_hand)
-gcv     <- sapply(trials, `[[`, "GCV")
-best    <- which.min(gcv)
-c(best_lambda = lambdas[best], edf = trials[[best]]$edf)
+trials <- lapply(lambdas, fit_by_hand)
+gcv <- sapply(trials, `[[`, "GCV")
+best <- which.min(gcv)
+round(c(best_lambda = lambdas[best], edf = trials[[best]]$edf), 2)
 ```
 
 ### Step 4: effective degrees of freedom
@@ -191,18 +204,18 @@ curves$label <- factor(curves$label, levels = unique(curves$label))
 ggplot(chicago, aes(temp, death)) +
   geom_point(size = 0.4, alpha = 0.15, colour = "grey40") +
   geom_line(data = curves, aes(colour = label), linewidth = 1) +
-  scale_colour_manual(values = c("#eda100", "#2a78d6", "#eb6834"), name = NULL) +
+  scale_colour_manual(values = c("#1baf7a", "#2a78d6", "#eb6834"), name = NULL) +
   coord_cartesian(ylim = c(80, 200)) +
   labs(
     title = "Too little penalty, the GCV choice, and too much",
-    x = "temperature (°C)",
-    y = "deaths"
+    x = "Temperature of the day (°C)",
+    y = "Deaths"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
 
 same <- gam(death ~ s(temp, bs = "ps", k = n_basis), data = chicago, method = "GCV.Cp")
-c(edf_by_hand = trials[[best]]$edf, edf_mgcv = sum(same$edf))
+round(c(edf_by_hand = trials[[best]]$edf, edf_mgcv = sum(same$edf)), 2)
 ```
 
 The same P-spline in `mgcv` has `r f1(sum(same$edf))` edf: our grid of $\lambda$ was only a little coarser than its search.
@@ -240,8 +253,8 @@ model_b <- gam(
   data = chicago,
   method = "REML"
 )
-summary(model_b)$s.table
-c(deviance_explained = summary(model_b)$dev.expl)
+round(summary(model_b)$s.table, 2)
+round(c(deviance_explained = summary(model_b)$dev.expl), 3)
 ```
 
 ### Model C: add the week before
@@ -253,8 +266,8 @@ model_c <- gam(
   data = chicago,
   method = "REML"
 )
-summary(model_c)$s.table
-c(deviance_explained = summary(model_c)$dev.expl)
+round(summary(model_c)$s.table, 2)
+round(c(deviance_explained = summary(model_c)$dev.expl), 3)
 AIC(model_a, model_b, model_c)
 ```
 
@@ -287,12 +300,14 @@ three <- rbind(cbind(curve_of(model_a, "s(temp)", at), model = "A: temperature a
 
 ```{r temperature_curves}
 ggplot(three, aes(temp, fit)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
   geom_ribbon(aes(ymin = low, ymax = high), fill = "#2a78d6", alpha = 0.2) +
   geom_line(colour = "#2a78d6", linewidth = 1) +
-  facet_wrap(~ model) +
-  labs(title = "Temperature of the day and deaths: s(temp) in the three models",
-       x = "temperature of the day (°C)", y = "deaths, % above or below the average") +
+  facet_wrap(~model) +
+  labs(
+    title = "Temperature of the day and deaths: s(temp) in the three models",
+    x = "Temperature of the day (°C)", y = "Deaths (% above or below the average)"
+  ) +
   theme_bw()
 
 low_point <- sapply(split(three, three$model), function(d) d$temp[which.min(d$fit)])
@@ -307,13 +322,13 @@ at_week <- data.frame(week = seq(-17, 28, by = 0.5), temp = 10, time = 2500, dow
 week <- curve_of(model_c, "s(week)", at_week)
 
 ggplot(week, aes(week, fit)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
   geom_ribbon(aes(ymin = low, ymax = high), fill = "#1baf7a", alpha = 0.2) +
   geom_line(colour = "#1baf7a", linewidth = 1) +
   labs(
     title = "The week before and deaths: s(week) in model C",
-    x = "mean temperature of the seven days before (°C)",
-    y = "deaths, % above or below the average"
+    x = "Mean temperature of the seven days before (°C)",
+    y = "Deaths (% above or below the average)"
   ) +
   theme_bw()
 ```
@@ -358,18 +373,20 @@ lasting <- function(model, from = -20, to = 31) {
 answer <- lasting(model_c)
 rr <- function(t) answer$curve[answer$curve$temp == t, ]
 c(minimum = answer$minimum, answer$interval)
-round(rbind(rr(-15), rr(-10), rr(0), rr(10), rr(28), rr(30)), 3)
+print(round(rbind(rr(-15), rr(-10), rr(0), rr(10), rr(28), rr(30)), 3), row.names = FALSE)
 ```
 
 ```{r combined_chart}
 ggplot(answer$curve, aes(temp, rr)) +
-  geom_hline(yintercept = 1, colour = "grey60") +
+  geom_hline(yintercept = 1, colour = "grey50", linetype = "dotted", linewidth = 0.4) +
   geom_ribbon(aes(ymin = low, ymax = high), fill = "#2a78d6", alpha = 0.2) +
   geom_line(colour = "#2a78d6", linewidth = 1) +
   geom_vline(xintercept = answer$minimum, linetype = "dashed", colour = "#eb6834") +
-  labs(title = "Relative risk of death when a temperature lasts a week and a day",
-       subtitle = "Compared with the temperature with the fewest deaths (dashed line)",
-       x = "temperature (°C)", y = "relative risk") +
+  labs(
+    title = "Relative risk of death when a temperature lasts a week and a day",
+    subtitle = "Compared with the temperature with the fewest deaths (dashed line)",
+    x = "Temperature of the day and of the week before (°C)", y = "Relative risk of death"
+  ) +
   theme_bw()
 ```
 
@@ -399,14 +416,14 @@ model_k <- gam(
   method = "REML"
 )
 answer_k <- lasting(model_k)
-rbind(
+round(rbind(
   k10 = c(edf = summary(model_c)$s.table[1:2, "edf"], minimum = answer$minimum, AIC = AIC(model_c)),
   k20 = c(
     edf = summary(model_k)$s.table[1:2, "edf"],
     minimum = answer_k$minimum,
     AIC = AIC(model_k)
   )
-)
+), 2)
 ```
 
 The minimum moves from `r answer$minimum` to `r answer_k$minimum` °C, and the AIC changes by `r f1(AIC(model_k) - AIC(model_c))`. So the simulated interval of section 5 was too narrow: it takes the basis as given. The smooth of `time` fails the test of `k.check` (its *p* value is small), which brings us to the next point.
@@ -417,7 +434,7 @@ The minimum moves from `r answer$minimum` to `r answer_k$minimum` °C, and the A
 lag1 <- sapply(list(A = model_a, B = model_b, C = model_c), function(m) {
   acf(resid(m, type = "pearson"), plot = FALSE)$acf[2]
 })
-lag1
+round(lag1, 2)
 ```
 
 The residuals of neighboring days correlate at `r f2(lag1[["A"]])` in model A and `r f2(lag1[["C"]])` in model C. What is left is small, but it makes the bands a little too narrow. If `time` were given many more degrees of freedom, it would take it all, and with it part of the effect of temperature. How smooth the season should be is a **judgment** in this kind of study, and the honest thing is to vary it:
@@ -463,7 +480,7 @@ Each column says how much of the smooth could be explained by the one in the row
 One week may decide the hot side of the curve. Without the week of 13 to 19 July 1995:
 
 ```{r heat_wave}
-no_wave  <- subset(chicago, date < as.Date("1995-07-13") | date > as.Date("1995-07-19"))
+no_wave <- subset(chicago, date < as.Date("1995-07-13") | date > as.Date("1995-07-19"))
 model_w <- gam(
   death ~ s(temp) + s(week) + s(time, k = 150) + dow,
   family = nb,
@@ -472,7 +489,7 @@ model_w <- gam(
 )
 answer_w <- lasting(model_w)
 rr_w <- function(t) answer_w$curve[answer_w$curve$temp == t, ]
-rbind(with_the_week = rr(30), without_it = rr_w(30))
+round(rbind(with_the_week = rr(30), without_it = rr_w(30)), 3)
 c(minimum_without_it = answer_w$minimum)
 ```
 

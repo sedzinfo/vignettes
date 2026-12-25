@@ -29,7 +29,6 @@ library(mgcv)        # bam(): a GAM, to compare with
 # number formats for the text
 f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
 f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 num  <- function(x) trimws(format(x, big.mark = ","))
 pct  <- function(x, d = 0) paste0(formatC(100 * x, format = "f", digits = d), "%")
 rmse <- function(a, b) sqrt(mean((a - b)^2))
@@ -64,23 +63,34 @@ Two details of this file will matter later. The file has been **shuffled**, and 
 ## 2. Look at the data
 
 ```{r scatter, fig.height = 5}
-set.seed(201); some <- plant[sample(nrow(plant), 2000), ]
+# the predictors with their units, in the order of the panels
+predictor_labels <- c(
+  temperature = "Temperature (°C)",
+  vacuum = "Vacuum (cm Hg)",
+  pressure = "Pressure (mbar)",
+  humidity = "Humidity (%)"
+)
+set.seed(201)
+some <- plant[sample(nrow(plant), 2000), ]
 long <- do.call(
   rbind,
   lapply(c("temperature", "vacuum", "pressure", "humidity"), function(v) {
     data.frame(predictor = v, x = some[[v]], power = some$power)
   })
 )
+long$predictor <- factor(long$predictor, levels = names(predictor_labels))
 ggplot(long, aes(x, power)) +
   geom_point(alpha = 0.2, size = 0.7, colour = "#2a78d6") +
-  facet_wrap(~predictor, scales = "free_x") +
+  facet_wrap(~predictor, scales = "free_x", labeller = as_labeller(predictor_labels)) +
+  scale_x_continuous(labels = scales::label_comma()) +
   labs(
     title = "Power against each predictor",
     subtitle = "2,000 of the hours",
     x = NULL,
-    y = "power (MW)"
+    y = "Power (MW)"
   ) +
-  theme_bw()
+  theme_bw() +
+  theme(panel.spacing = unit(1, "lines"))
 round(cor(plant), 2)
 ```
 
@@ -121,14 +131,19 @@ x1 <- seq(-3, 3, length.out = 200)
 parts <- data.frame(
   x = rep(x1, 3),
   h = c(1.6 * plogis(-4 + 6 * x1), -2.2 * plogis(1 + 3 * x1), 1.5 * plogis(5 + 4 * x1)),
-  neuron = rep(paste("neuron", 1:3), each = 200)
+  neuron = rep(paste("Neuron", 1:3), each = 200)
 )
 ggplot(parts, aes(x, h)) +
   geom_line(aes(colour = neuron), linewidth = 0.8, linetype = "dashed") +
   geom_line(data = data.frame(x = x1, h = tapply(parts$h, rep(1:200, 3), sum)), linewidth = 1.2) +
   scale_colour_manual(values = c("#2a78d6", "#eb6834", "#1baf7a"), name = NULL) +
-  labs(title = "Three neurons (dashed) and their sum (black)", x = "x", y = NULL) +
-  theme_bw()
+  labs(
+    title = "Three neurons (dashed) and their sum (black)",
+    x = "Predictor (x)",
+    y = "Output"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 With enough neurons such a sum can come as close as you like to any continuous function (Hornik et al., 1989). That is a statement about what is **possible**. It does not say how many neurons or how much data you need, nor that the search will find it.
@@ -189,14 +204,15 @@ by_hand <- optim(
   control = list(maxit = 1000, abstol = 1e-4, reltol = 1e-8)
 )
 package <- nnet(X, y, size = 2, decay = 0.1, linout = TRUE, Wts = w0, maxit = 1000, trace = FALSE)
-cbind(
-  value = c(
+round(
+  c(
     loss_at_the_start = loss(w0, X, y, 2, 0.1),
     loss_by_hand = by_hand$value,
-    loss_nnet = package$value,
-    largest_difference_in_the_weights = max(abs(by_hand$par - package$wts))
-  )
+    loss_nnet = package$value
+  ),
+  2
 )
+c(largest_difference_in_the_weights = signif(max(abs(by_hand$par - package$wts)), 2))
 ```
 
 The two arrive at the same place.
@@ -206,16 +222,18 @@ The two arrive at the same place.
 ```{r mistakes}
 set.seed(203)
 forgot_scaling <- nnet(power ~ ., plant, size = 10, linout = TRUE, trace = FALSE, maxit = 400)
-forgot_linout  <- nnet(power ~ ., z, size = 10, trace = FALSE, maxit = 400)
-c(
+forgot_linout <- nnet(power ~ ., z, size = 10, trace = FALSE, maxit = 400)
+round(c(
   SD_of_power = sd(plant$power),
   RMSE_without_scaling = rmse(predict(forgot_scaling, plant), plant$power),
   RMSE_without_linout = sd(plant$power) * rmse(predict(forgot_linout, z), z$power)
-)
-rbind(
+), 2)
+ranges <- cbind(
   predictions_without_linout = range(predict(forgot_linout, z)),
-  outcome_standardised = range(z$power)
+  outcome_standardized = range(z$power)
 )
+rownames(ranges) <- c("lowest", "highest")
+round(ranges, 2)
 ```
 
 Without standardizing, the weighted sums are in the thousands, every neuron is stuck on its flat part, and the network predicts the mean (RMSE `r f1(rmse(predict(forgot_scaling, plant), plant$power))` MW, the SD of power). Without `linout = TRUE` the output itself goes through the S-function and cannot leave the interval from 0 to 1`r if (diff(range(predict(forgot_linout, z))) < 1e-3) paste0("; here every prediction is ", round(mean(predict(forgot_linout, z)), 2)) else ""`. No error message in either case.
@@ -251,12 +269,13 @@ curves <- do.call(
           power = drop(predict(m, grid)),
           start = s,
           train_rmse = rmse(predict(m, forty), forty$power),
-          setting = ifelse(dc == 0, "no decay", "decay 0.1")
+          setting = ifelse(dc == 0, "No decay", "Decay 0.1")
         )
       })
     )
   })
 )
+curves$setting <- factor(curves$setting, levels = c("No decay", "Decay 0.1"))
 back <- function(v, name) v * sd(plant[[name]]) + mean(plant[[name]])
 ggplot(
   curves,
@@ -267,18 +286,29 @@ ggplot(
     data = forty,
     aes(back(temperature, "temperature"), back(power, "power")),
     inherit.aes = FALSE,
+    colour = "grey40",
     size = 1.4
   ) +
   facet_wrap(~setting) +
   coord_cartesian(ylim = c(415, 505)) +
+  scale_colour_manual(values = c("#2a78d6", "#eb6834", "#1baf7a", "#eda100")) +
   guides(colour = "none") +
   labs(
     title = "15 neurons on 40 hours, four random starts each",
-    x = "temperature (°C)",
-    y = "power (MW)"
+    x = "Temperature (°C)",
+    y = "Power (MW)"
   ) +
   theme_bw()
-aggregate(train_rmse ~ setting, curves, function(v) round(range(v) * sd(plant$power), 2))
+# training RMSE (MW) of the four starts: the lowest and the highest
+train_fit <- aggregate(train_rmse ~ setting, curves, function(v) range(v) * sd(plant$power))
+print(
+  data.frame(
+    setting = train_fit$setting,
+    lowest_train_rmse = round(train_fit$train_rmse[, 1], 2),
+    highest_train_rmse = round(train_fit$train_rmse[, 2], 2)
+  ),
+  row.names = FALSE
+)
 ```
 
 With 46 weights and 40 points the network without decay runs through the gaps as it likes: four starts, four curves, and the differences are largest where there are few data. A little decay makes the four curves the same. Now with all rows and all predictors:
@@ -291,7 +321,7 @@ fits <- lapply(1:6, function(s) {
 loss_values <- sapply(fits, function(m) m$value)
 preds <- sapply(fits, function(m) back(drop(predict(m, z)), "power"))
 round(loss_values, 1)
-cbind(
+round(cbind(
   value = c(
     largest_difference_in_a_weight = max(apply(sapply(fits, function(m) m$wts), 1, function(v) {
       diff(range(v))
@@ -299,7 +329,7 @@ cbind(
     typical_SD_between_the_predictions = mean(apply(preds, 1, sd)),
     RMSE_of_the_first = rmse(preds[, 1], plant$power)
   )
-)
+), 2)
 ```
 
 Six starts end at different places (loss between `r f1(min(loss_values))` and `r f1(max(loss_values))`), with quite different weights. But the predictions differ by only `r f2(mean(apply(preds, 1, sd)))` MW on average. So **single weights mean nothing**, and nobody should interpret them. The predictions are what one can use. Averaging the predictions of several networks (an *ensemble*) makes them more stable; section 6 shows by how much.
@@ -364,25 +394,30 @@ cv_long <- data.frame(
   size = rep(grid$size, 2),
   decay = factor(rep(grid$decay, 2)),
   rmse = as.vector(cv),
-  folds = rep(colnames(cv), each = nrow(grid))
+  folds = factor(rep(colnames(cv), each = nrow(grid)), levels = colnames(cv))
 )
 ggplot(cv_long, aes(size, rmse, colour = decay)) +
   geom_line() +
   geom_point() +
-  facet_wrap(~folds) +
+  facet_wrap(
+    ~folds,
+    labeller = as_labeller(c(random = "Random folds", `new conditions` = "New conditions"))
+  ) +
   scale_x_log10(breaks = c(2, 5, 10, 20)) +
-  scale_colour_manual(values = c("#2a78d6", "#eb6834", "#1baf7a")) +
+  scale_colour_manual(values = c("#2a78d6", "#eb6834", "#1baf7a"), name = "Decay") +
   labs(
     title = "Error of the network against its size, for two kinds of folds",
-    x = "neurons",
+    x = "Neurons (log scale)",
     y = "RMSE (MW)"
   ) +
-  theme_bw()
-best_r <- grid[which.min(cv[, "random"]), ]; best_g <- grid[which.min(cv[, "new conditions"]), ]
-rbind(
+  theme_bw() +
+  theme(legend.position = "bottom")
+best_r <- grid[which.min(cv[, "random"]), ]
+best_g <- grid[which.min(cv[, "new conditions"]), ]
+round(rbind(
   random = cbind(best_r, rmse = min(cv[, "random"])),
   `new conditions` = cbind(best_g, rmse = min(cv[, "new conditions"]))
-)
+), 3)
 ```
 
 With random folds the larger networks keep getting better, and the best has `r best_r$size` neurons and a decay of `r best_r$decay`. With new conditions they get **worse**, unless a strong decay holds them back, and the best has `r best_g$size` neurons. All settings lie between `r f2(min(cv[, "new conditions"]))` and `r f2(max(cv[, "new conditions"]))` MW. What the larger networks gained with random folds was mostly **memory** of the vacuum values in the data.
@@ -409,7 +444,7 @@ methods <- function(train, test) {
       bam(power ~ s(temperature) + s(vacuum) + s(pressure) + s(humidity), data = train),
       test
     )),
-    `nearest neighbours` = FNN::knn.reg(zt[, 1:4], zn[, 1:4], train$power, k = 5)$pred,
+    `nearest neighbors` = FNN::knn.reg(zt[, 1:4], zn[, 1:4], train$power, k = 5)$pred,
     `random forest` = predict(
       ranger::ranger(power ~ ., train, num.trees = 300, seed = 1),
       test
@@ -438,7 +473,8 @@ results <- do.call(
     )
   })
 )
-total <- aggregate(mse ~ method + folds, results, sum); total$rmse <- sqrt(total$mse / nrow(plant))
+total <- aggregate(mse ~ method + folds, results, sum)
+total$rmse <- sqrt(total$mse / nrow(plant))
 wide <- reshape(
   total[, c("method", "folds", "rmse")],
   idvar = "method",
@@ -459,23 +495,31 @@ print(
 
 ```{r compare_chart, fig.height = 4.5}
 results$method <- factor(results$method, levels = rev(wide$method[order(wide$random)]))
+results$folds <- factor(results$folds, levels = names(folds5))
 ggplot(results, aes(rmse, method)) +
-  geom_point(colour = "#2a78d6", alpha = 0.35, size = 1.8) +
+  geom_point(colour = "grey50", alpha = 0.5, size = 1.8) +
   geom_point(
-    data = transform(total, method = factor(method, levels = levels(results$method))),
-    colour = "#eb6834",
+    data = transform(
+      total,
+      method = factor(method, levels = levels(results$method)),
+      folds = factor(folds, levels = names(folds5))
+    ),
+    colour = "#2a78d6",
     size = 3
   ) +
-  facet_wrap(~folds) +
+  facet_wrap(
+    ~folds,
+    labeller = as_labeller(c(`random folds` = "Random folds", `new conditions` = "New conditions"))
+  ) +
   labs(
     title = "Error of seven methods, two kinds of folds",
-    subtitle = "Orange: all rows. Blue: single folds",
+    subtitle = "Blue: all rows. Gray: single folds",
     x = "RMSE (MW)",
     y = NULL
   ) +
   theme_bw() +
   theme(plot.title.position = "plot")
-w  <- function(m, v) wide[[v]][wide$method == m]
+w <- function(m, v) wide[[v]][wide$method == m]
 by_fold <- function(m) subset(results, folds == "new conditions" & method == m)$rmse
 cbind(
   value = c(
@@ -490,7 +534,7 @@ cbind(
 ```
 
 - With **random folds** the random forest wins by far: `r f2(w("random forest", "random"))` MW, against `r f2(w("3 large networks, averaged", "random"))` for the averaged large networks, `r f2(w("GAM", "random"))` for the GAM and `r f2(w("straight line", "random"))` for the straight line. (In the paper that introduced the data, bagged trees came first among many methods, with an RMSE of 3.79 MW and folds of shuffled rows; Tüfekci, 2014.)
-- With **new conditions** the order is another one. The averaged large networks (`r f2(w("3 large networks, averaged", "new"))`), the small network (`r f2(w("small network", "new"))`) and the GAM (`r f2(w("GAM", "new"))`) are practically tied; the forest has `r f2(w("random forest", "new"))`, the straight line `r f2(w("straight line", "new"))`. The small network beats the forest in `r sum(by_fold("small network") < by_fold("random forest"))` of the 5 folds. The nearest neighbors, which were well ahead of the straight line before, are the last with `r f2(w("nearest neighbours", "new"))`.
+- With **new conditions** the order is another one. The averaged large networks (`r f2(w("3 large networks, averaged", "new"))`), the small network (`r f2(w("small network", "new"))`) and the GAM (`r f2(w("GAM", "new"))`) are practically tied; the forest has `r f2(w("random forest", "new"))`, the straight line `r f2(w("straight line", "new"))`. The small network beats the forest in `r sum(by_fold("small network") < by_fold("random forest"))` of the 5 folds. The nearest neighbors, which were well ahead of the straight line before, are the last with `r f2(w("nearest neighbors", "new"))`.
 - The **stiff** methods (straight line, GAM, small network) have nearly the same error in both tests, for example `r f2(w("GAM", "random"))` and `r f2(w("GAM", "new"))` for the GAM. They cannot remember single periods. The flexible ones lose a lot: the forest goes from `r f2(w("random forest", "random"))` to `r f2(w("random forest", "new"))`, the large network from `r f2(w("large network", "random"))` to `r f2(w("large network", "new"))`.
 - **Averaging** three large networks changed the error from `r f2(w("large network", "new"))` to `r f2(w("3 large networks, averaged", "new"))` (new conditions) and from `r f2(w("large network", "random"))` to `r f2(w("3 large networks, averaged", "random"))` (random folds): it helped, at three times the cost.
 
@@ -505,7 +549,8 @@ The gain from all that flexibility is modest here. From the straight line to the
 The **partial dependence** of a predictor: set it to a value in every row, predict, and average. For three large networks, the small one and the GAM:
 
 ```{r partial, fig.height = 5}
-set.seed(207); bg <- plant[sample(nrow(plant), 400), ]; zbg <- standardise(plant, bg)
+set.seed(207)
+bg <- plant[sample(nrow(plant), 400), ]
 one_net <- function(size, decay, s) {
   set.seed(s)
   nnet(power ~ ., z, size = size, decay = decay, linout = TRUE, trace = FALSE, maxit = 400)
@@ -546,15 +591,20 @@ pd$kind <- factor(
   ),
   levels = c("three large networks", "small network", "GAM")
 )
+pd$predictor <- factor(pd$predictor, levels = names(predictor_labels))
 ggplot(pd, aes(x, power, group = model, colour = kind, linewidth = kind)) +
   geom_line() +
-  facet_wrap(~predictor, scales = "free_x") +
+  facet_wrap(~predictor, scales = "free_x", labeller = as_labeller(predictor_labels)) +
+  scale_x_continuous(labels = scales::label_comma()) +
   scale_colour_manual(values = c("grey60", "#2a78d6", "#eb6834"), name = NULL) +
   scale_linewidth_manual(values = c(0.5, 1, 1), guide = "none") +
-  labs(title = "Partial dependence of power on each predictor", x = NULL, y = "power (MW)") +
+  labs(title = "Partial dependence of power on each predictor", x = NULL, y = "Power (MW)") +
   theme_bw() +
-  theme(legend.position = "bottom")
-span <- function(v, m) { p <- subset(pd, predictor == v & model == m); diff(range(p$power)) }
+  theme(legend.position = "bottom", panel.spacing = unit(1, "lines"))
+span <- function(v, m) {
+  p <- subset(pd, predictor == v & model == m)
+  return(diff(range(p$power)))
+}
 spans <- sapply(c("temperature", "vacuum", "humidity", "pressure"), function(v) {
   sapply(c("small", "GAM", "large 1"), function(m) span(v, m))
 })

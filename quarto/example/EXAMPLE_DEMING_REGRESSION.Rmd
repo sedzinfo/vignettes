@@ -24,21 +24,24 @@ This page asks the question of every comparison of two instruments:
 The natural idea is a regression of the machine on the stethoscope, and a test of whether the slope is 1 and the intercept 0. It gives a **wrong answer**. Ordinary regression assumes that $x$ is measured without error, and here both instruments err. **Deming regression** is the regression for two variables that are both measured with error.
 
 ```{r packages}
-library(foreign)   # read.xport(): the SAS transport files of the CDC (comes with R)
+library(foreign) # read.xport(): the SAS transport files of the CDC (comes with R)
 library(ggplot2)
-library(deming)    # deming(): the packaged version
+library(deming) # deming(): the packaged version
 
-line_colours <- c("equal readings" = "grey40", "OLS: machine on stethoscope" = "#eb6834",
-                  "OLS: stethoscope on machine" = "#eda100", "Deming" = "#2a78d6")
+line_colours <- c(
+  "OLS: machine on stethoscope" = "#eb6834",
+  "OLS: stethoscope on machine" = "#eda100",
+  "Deming" = "#2a78d6"
+)
 
 # number formats for the text
-f1   <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
-f2   <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
-f3   <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
+f1 <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
+f2 <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
+f3 <- function(x) formatC(x, format = "f", digits = 3, big.mark = ",")
 # no leading zero
 nz <- function(x, d = 2) sub("^(-?)0", "\\1", formatC(x, format = "f", digits = d))
 pval <- function(p) if (p < .001) "< .001" else paste("=", nz(p, 3))
-num  <- function(x) trimws(format(x, big.mark = ","))
+num <- function(x) trimws(format(x, big.mark = ","))
 ```
 
 ---
@@ -83,44 +86,51 @@ x <- bp$steth
 y <- bp$machine
 n <- length(x)
 
-ols     <- lm(y ~ x)               # machine predicted from stethoscope
-reverse <- lm(x ~ y)               # stethoscope predicted from machine
-slopes  <- c(machine_on_steth = coef(ols)[["x"]], steth_on_machine = coef(reverse)[["y"]])
-slopes
+ols <- lm(y ~ x) # machine predicted from stethoscope
+reverse <- lm(x ~ y) # stethoscope predicted from machine
+slopes <- c(machine_on_steth = coef(ols)[["x"]], steth_on_machine = coef(reverse)[["y"]])
+round(slopes, 3)
 # the second line, drawn in the same axes (machine as a function of stethoscope)
 rev_line <- c(intercept = -coef(reverse)[[1]] / coef(reverse)[[2]], slope = 1 / coef(reverse)[[2]])
-rev_line
+round(rev_line, 3)
 ```
 
 ```{r look, fig.height = 6.5}
-dem_slope <- function(x, y, lambda) {        # the formula is explained in section 3
-  sxx <- var(x); syy <- var(y); sxy <- cov(x, y)
+dem_slope <- function(x, y, lambda) { # the formula is explained in section 3
+  sxx <- var(x)
+  syy <- var(y)
+  sxy <- cov(x, y)
   b1 <- (syy - lambda * sxx + sqrt((syy - lambda * sxx)^2 + 4 * lambda * sxy^2)) / (2 * sxy)
   c(b0 = mean(y) - b1 * mean(x), b1 = b1)
 }
 
 lines_ols <- data.frame(
-  line = factor(c("equal readings", "OLS: machine on stethoscope", "OLS: stethoscope on machine"),
-                levels = names(line_colours)),
-  intercept = c(0, coef(ols)[[1]], rev_line[["intercept"]]),
-  slope     = c(1, coef(ols)[[2]], rev_line[["slope"]]))
+  line = factor(c("OLS: machine on stethoscope", "OLS: stethoscope on machine"),
+    levels = names(line_colours)
+  ),
+  intercept = c(coef(ols)[[1]], rev_line[["intercept"]]),
+  slope = c(coef(ols)[[2]], rev_line[["slope"]])
+)
 
 ggplot(bp, aes(steth, machine)) +
-  geom_point(alpha = 0.12, size = 1, colour = "grey30") +
+  geom_point(alpha = 0.12, size = 1, colour = "grey40") +
   geom_abline(
     data = lines_ols,
     aes(intercept = intercept, slope = slope, colour = line),
     linewidth = 1
   ) +
+  # equal readings: the line the points would follow if the two instruments agreed
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed", colour = "grey50", linewidth = 0.6) +
   scale_colour_manual(values = line_colours, name = NULL) +
   coord_fixed(xlim = c(75, 225), ylim = c(75, 225)) +
   labs(
     title = "Systolic blood pressure, two ways",
-    x = "stethoscope (mmHg)",
-    y = "machine (mmHg)"
+    subtitle = "Dashed line: equal readings",
+    x = "Stethoscope (mmHg)",
+    y = "Machine (mmHg)"
   ) +
   theme_bw() +
-  theme(legend.position = "bottom", legend.direction = "vertical")
+  theme(legend.position = "bottom")
 ```
 
 - **Regress the machine on the stethoscope:** the slope is `r f2(slopes[[1]])`. A person at 180 mmHg would get only `r f1(coef(ols)[[1]] + coef(ols)[[2]] * 180)` from the machine. Conclusion: the machine **underestimates** high blood pressure.
@@ -173,16 +183,18 @@ Three special cases show what $\lambda$ does:
 | $\lambda \to 0$ | no error in $y$ | OLS of $x$ on $y$, turned around |
 
 ```{r special_cases}
-rbind(`lambda = 10000`  = dem_slope(x, y, 10000),
-      `lambda = 1`      = dem_slope(x, y, 1),
-      `lambda = 0.0001` = dem_slope(x, y, 0.0001))
+round(rbind(
+  `lambda = 10000` = dem_slope(x, y, 10000),
+  `lambda = 1` = dem_slope(x, y, 1),
+  `lambda = 0.0001` = dem_slope(x, y, 0.0001)
+), 3)
 ```
 
 So the two contradicting answers of section 2 are the two extremes, and the truth lies **between** them. Where, depends on $\lambda$.
 
 ### Step 5: $\lambda$ must come from somewhere else
 
-The cloud of points alone cannot say which instrument is noisier: a wide cloud can come from either. We need outside information. The best source are **repeated readings** with each instrument: they differ only by error. For person $i$ with readings $x_{i1}, x_{i2}, x_{i3}$, the variance of the three around their own mean estimates the error variance, and we average it over the people:
+The cloud of points alone cannot say which instrument is noisier: a wide cloud can come from either. We need outside information. The best source is **repeated readings** with each instrument: they differ only by error. For person $i$ with readings $x_{i1}, x_{i2}, x_{i3}$, the variance of the three around their own mean estimates the error variance, and we average it over the people:
 
 $$\hat\sigma_\delta^2 = \frac{1}{n}\sum_i \text{var}(x_{i1}, x_{i2}, x_{i3})$$
 
@@ -201,10 +213,10 @@ There is no simple formula that is exact, so we use the **jackknife**: leave out
 ```{r error_variances}
 X <- as.matrix(bp[, steth_names])
 Y <- as.matrix(bp[, machine_names])
-var_steth   <- mean(apply(X, 1, var))      # error variance of one reading
+var_steth <- mean(apply(X, 1, var)) # error variance of one reading
 var_machine <- mean(apply(Y, 1, var))
 lambda <- var_machine / var_steth
-c(sd_steth = sqrt(var_steth), sd_machine = sqrt(var_machine), lambda = lambda)
+round(c(sd_steth = sqrt(var_steth), sd_machine = sqrt(var_machine), lambda = lambda), 3)
 ```
 
 One reading of the stethoscope has an error of about $\pm$ `r f1(sqrt(var_steth))` mmHg (one SD), one reading of the machine $\pm$ `r f1(sqrt(var_machine))`. So the machine is a little noisier, and $\lambda$ = `r f2(lambda)`. The variables $x$ and $y$ are means of three readings, so both error variances are divided by 3, and the ratio stays the same. If $x$ were the mean of three readings and $y$ a single one, we would have to multiply.
@@ -213,14 +225,14 @@ One reading of the stethoscope has an error of about $\pm$ `r f1(sqrt(var_steth)
 
 ```{r deming_by_hand}
 b <- dem_slope(x, y, lambda)
-b
+round(b, 4)
 
 # jackknife: the slope and the intercept without person i, for every i
 leave_out <- t(sapply(seq_len(n), function(i) dem_slope(x[-i], y[-i], lambda)))
-pseudo    <- sweep(-(n - 1) * leave_out, 2, n * b, "+")
-se        <- apply(pseudo, 2, sd) / sqrt(n)
-ci        <- cbind(lower = b - qt(0.975, n - 2) * se, upper = b + qt(0.975, n - 2) * se)
-cbind(estimate = b, SE = se, ci)
+pseudo <- sweep(-(n - 1) * leave_out, 2, n * b, "+")
+se <- apply(pseudo, 2, sd) / sqrt(n)
+ci <- cbind(lower = b - qt(0.975, n - 2) * se, upper = b + qt(0.975, n - 2) * se)
+round(cbind(estimate = b, SE = se, ci), 4)
 ```
 
 ### The line with the package
@@ -237,9 +249,7 @@ fit
 
 ```{r tests}
 z_slope     <- (b[["b1"]] - 1) / se[["b1"]]
-z_intercept <- b[["b0"]] / se[["b0"]]
 p_slope     <- 2 * pnorm(-abs(z_slope))
-p_intercept <- 2 * pnorm(-abs(z_intercept))
 at_mean     <- mean(y) - mean(x)
 ```
 
@@ -252,21 +262,23 @@ at_mean     <- mean(y) - mean(x)
 lines_all <- rbind(lines_ols, data.frame(line = "Deming", intercept = b[["b0"]], slope = b[["b1"]]))
 
 ggplot(bp, aes(steth, machine)) +
-  geom_point(alpha = 0.1, size = 1, colour = "grey30") +
+  geom_point(alpha = 0.1, size = 1, colour = "grey40") +
   geom_abline(
     data = lines_all,
     aes(intercept = intercept, slope = slope, colour = line),
     linewidth = 1
   ) +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed", colour = "grey50", linewidth = 0.6) +
   scale_colour_manual(values = line_colours, name = NULL) +
   coord_fixed(xlim = c(75, 225), ylim = c(75, 225)) +
   labs(
     title = "The Deming line lies between the two OLS lines",
-    x = "stethoscope (mmHg)",
-    y = "machine (mmHg)"
+    subtitle = "Dashed line: equal readings",
+    x = "Stethoscope (mmHg)",
+    y = "Machine (mmHg)"
   ) +
   theme_bw() +
-  theme(legend.position = "bottom", legend.direction = "vertical")
+  theme(legend.position = "bottom")
 ```
 
 ---
@@ -309,7 +321,7 @@ sim <- t(replicate(2000, {
   )
 }))
 reliability <- var(x) / (var(x) + 49)
-c(colMeans(sim), expected_OLS = reliability)
+round(c(colMeans(sim), expected_OLS = reliability), 3)
 ```
 
 ```{r simulation_chart}
@@ -323,12 +335,17 @@ sim_long <- data.frame(
 
 ggplot(sim_long, aes(slope, colour = method, fill = method)) +
   geom_density(alpha = 0.25, linewidth = 0.8) +
-  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey40") +
+  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey50") +
   scale_colour_manual(values = line_colours, name = NULL) +
   scale_fill_manual(values = line_colours, name = NULL) +
-  labs(title = "2,000 simulated studies of two instruments that agree perfectly",
-       subtitle = "Dashed line: the true slope", x = "estimated slope", y = "density") +
-  theme_bw() + theme(legend.position = "bottom", legend.direction = "vertical")
+  labs(
+    title = "2,000 simulated studies of two instruments that agree perfectly",
+    subtitle = "Dashed line: the true slope",
+    x = "Estimated slope",
+    y = "Density"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 OLS averages `r f2(mean(sim[, "OLS"]))`, which is the reliability, as step 2 promised. Deming averages `r f2(mean(sim[, "Deming"]))`. The narrowness of the OLS curve is worth a thought: it is a **precise** estimate of the wrong number.
@@ -341,9 +358,13 @@ Everything depends on $\lambda$, and the `Scale` of `r f1(fit$sigma)` warned us.
 
 ```{r difference_variance}
 difference <- y - x
-expected   <- var_steth / 3 + var_machine / 3       # both are means of three readings
-c(observed_variance = var(difference), expected_from_repeated_readings = expected,
-  ratio = var(difference) / expected)
+expected <- var_steth / 3 + var_machine / 3 # both are means of three readings
+round(data.frame(
+  observed_variance = var(difference),
+  expected_from_repeated_readings = expected,
+  ratio = var(difference) / expected,
+  row.names = ""
+), 2)
 ```
 
 The differences vary `r f1(var(difference) / expected)` times as much as the repeated readings say. The three readings of an instrument were taken **in a row, by the same examiner, with the same cuff**. They share everything that changes from one occasion to the next: the mood, the position, the cuff, how the physician hears. These errors are in each instrument's mean, and the repeats cannot show them. So the repeated readings underestimate the errors, and we cannot know whether they underestimate both **in the same proportion**. What we can do is to ask how much it matters:
@@ -355,25 +376,38 @@ data.frame(lambda = round(ratios, 2), intercept = round(sens[, 1], 2), slope = r
 ```
 
 ```{r sensitivity_chart}
-grid <- exp(seq(log(1/20), log(20), length.out = 200))
+grid <- exp(seq(log(1 / 20), log(20), length.out = 200))
 path <- data.frame(lambda = grid, slope = sapply(grid, function(l) dem_slope(x, y, l)[["b1"]]))
 
 ggplot(path, aes(lambda, slope)) +
   annotate("rect", xmin = 0.5, xmax = 2, ymin = -Inf, ymax = Inf, fill = "grey85", alpha = 0.6) +
-  geom_hline(yintercept = 1, linetype = "dashed", colour = "grey40") +
+  geom_hline(yintercept = 1, linetype = "dashed", colour = "grey50") +
   geom_hline(
     yintercept = c(slopes[[1]], rev_line[["slope"]]),
     colour = c("#eb6834", "#eda100"),
     linewidth = 0.8
   ) +
+  # the two OLS lines, labeled where the Deming curve is far from them
+  annotate("text",
+    x = 1 / 20, y = slopes[[1]], label = "OLS: machine on stethoscope",
+    hjust = 0, vjust = -0.6, size = 3.2
+  ) +
+  annotate("text",
+    x = 20, y = rev_line[["slope"]], label = "OLS: stethoscope on machine",
+    hjust = 1, vjust = 1.6, size = 3.2
+  ) +
   geom_line(colour = "#2a78d6", linewidth = 1) +
   geom_point(data = data.frame(lambda = lambda, slope = b[["b1"]]), size = 3, colour = "#2a78d6") +
-  scale_x_log10(breaks = c(0.1, 0.5, 1, 2, 10)) +
+  scale_x_log10(breaks = c(0.1, 0.5, 1, 2, 10), labels = c("0.1", "0.5", "1", "2", "10")) +
   labs(
     title = "The Deming slope for every possible λ",
-    subtitle = "Horizontal lines: the two OLS slopes. Grey band: one error variance up to twice the other",
+    subtitle = paste(
+      "Point: λ from the repeated readings",
+      "Gray band: one error variance up to twice the other",
+      sep = "\n"
+    ),
     x = "λ = error variance of the machine / error variance of the stethoscope (log scale)",
-    y = "slope"
+    y = "Deming slope"
   ) +
   theme_bw()
 ```
@@ -391,22 +425,26 @@ Deming regression compares the instruments **on average**. It says nothing about
 ```{r bland_altman}
 middle <- (x + y) / 2
 limits <- mean(difference) + c(-1.96, 1.96) * sd(difference)
-trend  <- lm(difference ~ middle)
-c(bias = mean(difference), lower = limits[1], upper = limits[2])
+trend <- lm(difference ~ middle)
+round(c(bias = mean(difference), lower = limits[1], upper = limits[2]), 2)
 round(coef(summary(trend)), 3)
 ```
 
 ```{r bland_altman_chart}
 ggplot(data.frame(middle, difference), aes(middle, difference)) +
-  geom_point(alpha = 0.12, size = 1, colour = "grey30") +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_point(alpha = 0.12, size = 1, colour = "grey40") +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dotted", linewidth = 0.6) +
   geom_hline(yintercept = mean(difference), colour = "#2a78d6", linewidth = 1) +
   geom_hline(yintercept = limits, colour = "#eb6834", linetype = "dashed", linewidth = 0.8) +
   labs(
     title = "Machine minus stethoscope, against the mean of the two",
-    subtitle = "Blue: mean difference. Orange: limits of agreement, which hold 95% of the differences",
-    x = "mean of the two (mmHg)",
-    y = "difference (mmHg)"
+    subtitle = paste(
+      "Blue: mean difference",
+      "Orange: limits of agreement, which hold 95% of the differences",
+      sep = "\n"
+    ),
+    x = "Mean of the two (mmHg)",
+    y = "Difference (mmHg)"
   ) +
   theme_bw()
 
@@ -428,16 +466,18 @@ So for averages of thousands of people the machine can replace the stethoscope, 
 
 ```{r weighted}
 level_bands <- cut(middle, quantile(middle, 0:4 / 4), include.lowest = TRUE)
-spread_by_level <- data.frame(stethoscope = tapply(apply(X, 1, var), level_bands, mean),
-                              machine     = tapply(apply(Y, 1, var), level_bands, mean))
-round(sqrt(spread_by_level), 1)           # error SD of one reading, by quarter of blood pressure
+spread_by_level <- data.frame(
+  stethoscope = tapply(apply(X, 1, var), level_bands, mean),
+  machine = tapply(apply(Y, 1, var), level_bands, mean)
+)
+round(sqrt(spread_by_level), 1) # error SD of one reading, by quarter of blood pressure
 
 weighted_fit <- deming(
   machine ~ steth,
   data = bp,
   stdpat = c(0, sqrt(var_steth / 3) / mean(x), 0, sqrt(var_machine / 3) / mean(y))
 )
-coef(weighted_fit)
+round(coef(weighted_fit), 4)
 ```
 
 - The weighted slope is `r f3(coef(weighted_fit)[[2]])`, against `r f3(b[["b1"]])`. The change, `r f3(abs(coef(weighted_fit)[[2]] - b[["b1"]]))`, is about `r f1(abs(coef(weighted_fit)[[2]] - b[["b1"]]) / se[["b1"]])` times the standard error: the choice of the error model is part of the uncertainty, and the confidence interval does not contain it.

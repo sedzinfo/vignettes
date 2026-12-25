@@ -69,7 +69,7 @@ nrow(sat)
 summary(sat[, c("n", "read", "write")])
 ```
 
-That leaves `r num(nrow(sat))` schools, after dropping `r n_hidden` with hidden results. The smallest school in the file has `r min(sat$n)` test takers, the largest `r num(max(sat$n))`, and half of the schools have fewer than `r median(sat$n)`. In all, the schools stand for `r num(sum(sat$n))` students. Each row is a **mean**, and the means rest on very different numbers of students.
+That leaves `r num(nrow(sat))` schools, after dropping `r n_hidden` with hidden results. The smallest school in the file has `r min(sat$n)` test takers, the largest `r num(max(sat$n))`, and the median `r median(sat$n)`. In all, the schools stand for `r num(sum(sat$n))` students. Each row is a **mean**, and the means rest on very different numbers of students.
 
 ---
 
@@ -79,38 +79,47 @@ That leaves `r num(nrow(sat))` schools, after dropping `r n_hidden` with hidden 
 ols <- lm(write ~ read, data = sat)
 
 ggplot(sat, aes(read, write)) +
-  geom_point(aes(size = n), alpha = 0.45, colour = "#2a78d6") +
-  geom_smooth(method = "lm", se = FALSE, colour = "#eb6834", linewidth = 0.9) +
-  scale_size_area(max_size = 6, breaks = c(50, 250, 1000), name = "test takers") +
-  labs(title = "Writing against reading: school averages",
-       x = "average reading score", y = "average writing score") +
-  theme_bw()
+  geom_point(aes(size = n), alpha = 0.45, colour = "grey50") +
+  geom_smooth(method = "lm", se = FALSE, colour = model_colours[["OLS"]], linewidth = 0.9) +
+  scale_size_area(
+    max_size = 6, breaks = c(50, 250, 1000), labels = scales::label_comma(), name = "Test takers"
+  ) +
+  labs(
+    title = "Writing against reading: school averages",
+    x = "Average reading score (points)", y = "Average writing score (points)"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 The schools lie close to a straight line. The size of each point is the number of students. The big points hug the line, and the small ones scatter more around it. The residuals show it more clearly:
 
 ```{r look_residuals}
 sat$fitted <- fitted(ols)
-sat$resid  <- resid(ols)
+sat$resid <- resid(ols)
 
 ggplot(sat, aes(n, resid)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed") +
   geom_point(alpha = 0.45, colour = "#2a78d6") +
-  scale_x_log10(breaks = c(10, 30, 100, 300, 1000)) +
-  labs(title = "OLS residuals fan out in the small schools",
-       x = "test takers (log scale)", y = "residual (points)") +
+  scale_x_log10(breaks = c(10, 30, 100, 300, 1000), labels = scales::label_comma()) +
+  labs(
+    title = "OLS residuals fan out in the small schools",
+    x = "Test takers (log scale)", y = "Residual (points)"
+  ) +
   theme_bw()
 ```
 
 A **funnel**: wide on the left, where the schools are small, and narrow on the right. The usual first check is a plot of the residuals against the fitted values, and it is worth doing. But here the fitted values do not drive the spread: the number of students does, so the plot against `n` shows it best. In general, plot the residuals against the fitted values, against each predictor and against anything that could change the precision of a row.
 
 ```{r look_bands}
+# cut() closes each band on the right, (0, 25], (25, 50] and so on, hence the labels
 bands <- cut(sat$n, c(0, 25, 50, 100, 200, Inf),
-             labels = c("under 25", "25–50", "51–100", "101–200", "over 200"))
+  labels = c("25 or fewer", "26–50", "51–100", "101–200", "over 200")
+)
 spread <- tapply(sat$resid, bands, sd)
 ```
 
-The standard deviation of the residuals falls from `r f1(spread[[1]])` points in the schools with fewer than 25 test takers to `r f1(spread[[5]])` points in the schools with more than 200.
+The standard deviation of the residuals falls from `r f1(spread[[1]])` points in the schools with 25 test takers or fewer to `r f1(spread[[5]])` points in the schools with more than 200.
 
 ---
 
@@ -233,31 +242,38 @@ We follow the four steps of section 3. We regress the squared OLS residuals on $
 $$e_i^2 = \tau^2 + \sigma^2 \,\frac{1}{n_i} + \text{error}$$
 
 ```{r variance_model}
-variance_model <- lm(resid^2 ~ I(1/n), data = sat)
-tau2   <- coef(variance_model)[[1]]
+variance_model <- lm(resid^2 ~ I(1 / n), data = sat)
+tau2 <- coef(variance_model)[[1]]
 sigma2 <- coef(variance_model)[[2]]
-c(tau2 = tau2, sigma2 = sigma2)
+round(c(tau2 = tau2, sigma2 = sigma2), 1)
 ```
 
 The intercept is $\hat\tau^2$ = `r f1(tau2)`, a standard deviation of `r f1(sqrt(tau2))` points that every school has **whatever its size**. The slope is $\hat\sigma^2$ = `r num(round(sigma2))`, a standard deviation of `r f1(sqrt(sigma2))` points for one student. So a school of 10 students has a standard error of about `r f1(sqrt(tau2 + sigma2 / 10))` points, and a school of 1,000, `r f1(sqrt(tau2 + sigma2 / 1000))`: the floor $\tau$ dominates for the big ones. This picture shows it, with the pure $\sigma^2/n$ curve of known weights for comparison:
 
 ```{r variance_plot}
-sigma2_only <- sum(sat$resid^2 / sat$n) / sum(1 / sat$n^2)   # least squares for e^2 = sigma^2 / n, no floor
+# least squares for e^2 = sigma^2 / n, no floor
+sigma2_only <- sum(sat$resid^2 / sat$n) / sum(1 / sat$n^2)
 grid <- data.frame(n = exp(seq(log(min(sat$n)), log(max(sat$n)), length.out = 200)))
 curves <- rbind(
-  data.frame(n = grid$n, sd = sqrt(tau2 + sigma2 / grid$n),  model = "floor + σ²/n"),
-  data.frame(n = grid$n, sd = sqrt(sigma2_only / grid$n),    model = "σ²/n only (weights = n)"))
+  data.frame(n = grid$n, sd = sqrt(tau2 + sigma2 / grid$n), model = "floor + σ²/n"),
+  data.frame(n = grid$n, sd = sqrt(sigma2_only / grid$n), model = "σ²/n only (weights = n)")
+)
 
 ggplot(sat, aes(n)) +
   geom_point(aes(y = abs(resid)), alpha = 0.35, colour = "grey45") +
   geom_line(data = curves, aes(y = sd, colour = model), linewidth = 1) +
-  scale_colour_manual(values = c("floor + σ²/n" = "#1baf7a", "σ²/n only (weights = n)" = "#eb6834"), name = NULL) +
-  scale_x_log10(breaks = c(10, 30, 100, 300, 1000)) +
+  scale_colour_manual(
+    values = c("floor + σ²/n" = "#1baf7a", "σ²/n only (weights = n)" = "#eb6834"), name = NULL
+  ) +
+  scale_x_log10(breaks = c(10, 30, 100, 300, 1000), labels = scales::label_comma()) +
   coord_cartesian(ylim = c(0, 70)) +
-  labs(title = "How the typical error shrinks with school size",
-       subtitle = "Points: absolute OLS residuals. Lines: the standard deviation each model expects",
-       x = "test takers (log scale)", y = "points") +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "How the typical error shrinks with school size",
+    subtitle = "Points: absolute OLS residuals. Lines: the standard deviation each model expects",
+    x = "Test takers (log scale)", y = "Size of the error (points)"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 The pure $\sigma^2/n$ curve keeps falling, and goes under the points for the biggest schools. The curve with a floor flattens, as the data do. Now we turn the fitted variances into weights and refit:
@@ -272,8 +288,8 @@ The fitted variances are all positive here (`r f1(min(fitted(variance_model)))` 
 
 ```{r wls_log}
 log_model <- lm(log(resid^2) ~ log(n), data = sat)
-wls_log   <- lm(write ~ read, data = sat, weights = 1 / exp(fitted(log_model)))
-c(log_n_slope = unname(coef(log_model)[2]))
+wls_log <- lm(write ~ read, data = sat, weights = 1 / exp(fitted(log_model)))
+round(c(log_n_slope = unname(coef(log_model)[2])), 3)
 ```
 
 The variance goes with $n^{`r f2(coef(log_model)[[2]])`}$: a pure $\sigma^2/n$ would give $-1$, and no dependence on the number of students would give 0. The data lie in between, as the floor suggested. The log version gives a slope of `r f3(coef(wls_log)[["read"]])`, almost the same as `r f3(coef(wls_est)[["read"]])` from the first one. The two ways of modeling the variance agree. (One could also repeat the cycle, fitting again to the new residuals until nothing changes. One round is usually enough.)
@@ -283,18 +299,24 @@ The variance goes with $n^{`r f2(coef(log_model)[[2]])`}$: a pure $\sigma^2/n$ w
 ```{r lines}
 line_data <- data.frame(read = seq(min(sat$read), max(sat$read), length.out = 100))
 lines_all <- rbind(
-  data.frame(read = line_data$read, write = predict(ols,     line_data), model = "OLS"),
-  data.frame(read = line_data$read, write = predict(wls_n,   line_data), model = "WLS, weights = n"),
-  data.frame(read = line_data$read, write = predict(wls_est, line_data), model = "WLS, estimated weights"))
+  data.frame(read = line_data$read, write = predict(ols, line_data), model = "OLS"),
+  data.frame(read = line_data$read, write = predict(wls_n, line_data), model = "WLS, weights = n"),
+  data.frame(
+    read = line_data$read, write = predict(wls_est, line_data), model = "WLS, estimated weights"
+  )
+)
 lines_all$model <- factor(lines_all$model, levels = names(model_colours))
 
 ggplot(sat, aes(read, write)) +
-  geom_point(colour = "grey70", alpha = 0.6) +
+  geom_point(colour = "grey60", alpha = 0.5) +
   geom_line(data = lines_all, aes(colour = model), linewidth = 0.9) +
   scale_colour_manual(values = model_colours, name = NULL) +
-  labs(title = "Three fitted lines through the same schools",
-       x = "average reading score", y = "average writing score") +
-  theme_bw() + theme(legend.position = "bottom")
+  labs(
+    title = "Three fitted lines through the same schools",
+    x = "Average reading score (points)", y = "Average writing score (points)"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 The lines are close in the middle and part ways at the ends.
@@ -324,7 +346,9 @@ compare
 
 ```{r comparison_numbers}
 get <- function(m, term, col) compare[compare$model == m & compare$term == term, col]
-ratio_ols <- get("OLS", "read", "se_hc3") / get("OLS", "read", "se_usual")
+# the ratio from the unrounded standard errors, not from the rounded table
+se_hc3_ols <- sqrt(vcovHC(ols, type = "HC3")["read", "read"])
+ratio_ols <- se_hc3_ols / coef(summary(ols))["read", "Std. Error"]
 ```
 
 What the table says:
@@ -340,24 +364,26 @@ To see the claims of step 2 at work, we generate 2,000 new data sets that follow
 
 ```{r simulation}
 set.seed(2025)
-reps   <- 2000
+reps <- 2000
 true_b <- c(0, 1)
-X      <- cbind(1, sat$read)
-sd_i   <- sqrt(tau2 + sigma2 / sat$n)              # the standard deviation of each school
-wt     <- 1 / sd_i^2                               # the ideal weights: 1 / variance
-XtX_inv   <- solve(crossprod(X))
-XtWX_inv  <- solve(crossprod(X, X * wt))
+X <- cbind(1, sat$read)
+sd_i <- sqrt(tau2 + sigma2 / sat$n) # the standard deviation of each school
+wt <- 1 / sd_i^2 # the ideal weights: 1 / variance
+XtX_inv <- solve(crossprod(X))
+XtWX_inv <- solve(crossprod(X, X * wt))
 
 sim <- t(replicate(reps, {
-  y   <- drop(X %*% true_b) + rnorm(nrow(X), 0, sd_i)
+  y <- drop(X %*% true_b) + rnorm(nrow(X), 0, sd_i)
   b_o <- XtX_inv %*% crossprod(X, y)
   e_o <- y - X %*% b_o
   b_w <- XtWX_inv %*% crossprod(X, wt * y)
-  c(ols = b_o[2], wls = b_w[2],
-    se_ols_usual = sqrt(sum(e_o^2) / (nrow(X) - 2) * XtX_inv[2, 2]))
+  c(
+    ols = b_o[2], wls = b_w[2],
+    se_ols_usual = sqrt(sum(e_o^2) / (nrow(X) - 2) * XtX_inv[2, 2])
+  )
 }))
-colMeans(sim)
-apply(sim, 2, sd)
+round(colMeans(sim), 4)
+round(apply(sim, 2, sd), 4)
 ```
 
 The true slope is 1.
@@ -367,18 +393,24 @@ The true slope is 1.
 - **Wrong standard errors:** the OLS standard error that `lm()` prints averages `r f3(mean(sim[, "se_ols_usual"]))`, while the true spread is `r f3(sd(sim[, "ols"]))`.
 
 ```{r simulation_plot}
-sim_long <- data.frame(slope = c(sim[, "ols"], sim[, "wls"]),
-                       model = rep(c("OLS", "WLS"), each = reps))
+sim_long <- data.frame(
+  slope = c(sim[, "ols"], sim[, "wls"]),
+  model = rep(c("OLS", "WLS"), each = reps)
+)
 
 ggplot(sim_long, aes(slope, colour = model, fill = model)) +
   geom_density(alpha = 0.25, linewidth = 0.8) +
-  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey40") +
-  scale_colour_manual(values = c("OLS" = "#2a78d6", "WLS" = "#eb6834"), name = NULL) +
-  scale_fill_manual(values = c("OLS" = "#2a78d6", "WLS" = "#eb6834"), name = NULL) +
-  labs(title = "2,000 simulated slopes, OLS and WLS",
-       subtitle = "Both centre on the true slope (dashed line); WLS is narrower",
-       x = "estimated slope", y = "density") +
-  theme_bw() + theme(legend.position = "bottom")
+  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey50") +
+  # WLS in the green of the estimated weights: it weights by the same variance model
+  scale_colour_manual(values = c("OLS" = "#2a78d6", "WLS" = "#1baf7a"), name = NULL) +
+  scale_fill_manual(values = c("OLS" = "#2a78d6", "WLS" = "#1baf7a"), name = NULL) +
+  labs(
+    title = "2,000 simulated slopes, OLS and WLS",
+    subtitle = "Both center on the true slope (dashed line); WLS is narrower",
+    x = "Estimated slope (writing points per reading point)", y = "Density"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 ---
@@ -389,23 +421,28 @@ After weighting, what should be flat is not the raw residual but the **weighted*
 
 ```{r diagnostics}
 check <- rbind(
-  data.frame(n = sat$n, fitted = fitted(ols),     r = rstandard(ols),     model = "OLS"),
-  data.frame(n = sat$n, fitted = fitted(wls_n),   r = rstandard(wls_n),   model = "WLS, weights = n"),
-  data.frame(n = sat$n, fitted = fitted(wls_est), r = rstandard(wls_est), model = "WLS, estimated weights"))
+  data.frame(n = sat$n, fitted = fitted(ols), r = rstandard(ols), model = "OLS"),
+  data.frame(n = sat$n, fitted = fitted(wls_n), r = rstandard(wls_n), model = "WLS, weights = n"),
+  data.frame(
+    n = sat$n, fitted = fitted(wls_est), r = rstandard(wls_est), model = "WLS, estimated weights"
+  )
+)
 check$model <- factor(check$model, levels = names(model_colours))
 
 ggplot(check, aes(n, r, colour = model)) +
-  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_hline(yintercept = 0, colour = "grey50", linetype = "dashed") +
   geom_point(alpha = 0.4) +
-  facet_wrap(~ model) +
+  facet_wrap(~model) +
   scale_colour_manual(values = model_colours, guide = "none") +
-  scale_x_log10(breaks = c(10, 100, 1000)) +
-  labs(title = "Standardised residuals against school size",
-       x = "test takers (log scale)", y = "standardised residual") +
+  scale_x_log10(breaks = c(10, 100, 1000), labels = scales::label_comma()) +
+  labs(
+    title = "Standardized residuals against school size",
+    x = "Test takers (log scale)", y = "Standardized residual"
+  ) +
   theme_bw()
 ```
 
-Left, OLS still has the funnel. In the middle, the weights $n$ turn it round: now the big schools scatter more than the small ones, an overcorrection, which is what the floor $\tau^2$ explained. Right, the estimated weights give a much more even band. A table shows the same by size of school:
+Left, OLS still has the funnel. In the middle, the weights $n$ turn it around: now the big schools scatter more than the small ones, an overcorrection, which is what the floor $\tau^2$ explained. Right, the estimated weights give a much more even band. A table shows the same by size of school:
 
 ```{r diagnostics_table}
 sd_by_band <- sapply(list("OLS" = ols, "WLS, weights = n" = wls_n, "WLS, estimated weights" = wls_est),
@@ -433,7 +470,7 @@ bp_after <- rbind("OLS" = bp_by_hand(ols), "WLS, weights = n" = bp_by_hand(wls_n
 round(bp_after, 3)
 ```
 
-Against $1/n$, the statistic is `r f1(bp_after[1, 1])` for OLS (*p* `r pval(bp_after[1, 2])`), `r f1(bp_after[2, 1])` with weights $n$ (*p* `r pval(bp_after[2, 2])`) and `r f1(bp_after[3, 1])` with the estimated weights (*p* `r pval(bp_after[3, 2])`). The by-hand version for OLS matches `bptest()`'s `r f1(bp_n$statistic)`, as it should.
+Against $1/n$, the statistic is `r f1(bp_after[1, 1])` for OLS (*p* `r pval(bp_after[1, 2])`), `r f1(bp_after[2, 1])` with weights $n$ (*p* `r pval(bp_after[2, 2])`) and `r f1(bp_after[3, 1])` with the estimated weights (*p* `r pval(bp_after[3, 2])`). The by-hand version for OLS is close to `bptest()`'s `r f1(bp_n$statistic)`; it is not the same, because `bptest()` uses the raw residuals and the by-hand version the standardized ones, which also correct for leverage.
 
 ---
 
@@ -486,7 +523,6 @@ A report (APA 7th edition) needs the data and the unit of analysis, the test tha
 
 ```{r apa_numbers}
 ci_est  <- confint(wls_est)
-rob_est <- coeftest(wls_est, vcov = vcovHC(wls_est, type = "HC3"))
 ci_rob  <- coefci(wls_est, vcov. = vcovHC(wls_est, type = "HC3"))
 r2_est  <- summary(wls_est)$r.squared
 
@@ -505,7 +541,7 @@ apa_table <- data.frame(
 
 **Results:**
 
-> The residuals of the OLS model were more spread out in schools with fewer test takers, Breusch–Pagan χ²(`r bp_n$parameter`) = `r f1(bp_n$statistic)`, *p* `r pval(bp_n$p.value)` (for the reciprocal of the number of test takers); the standard deviation of the residuals was `r f1(spread[[1]])` points in schools with fewer than 25 test takers and `r f1(spread[[5]])` points in schools with more than 200. In the model with estimated weights, each point of reading score went with `r f2(coef(wls_est)[["read"]])` points of writing score, *b* = `r f3(coef(wls_est)[["read"]])`, 95% CI [`r f3(ci_est["read", 1])`, `r f3(ci_est["read", 2])`], *SE* = `r f3(get("WLS, estimated weights", "read", "se_usual"))`, *R*² = `r nz(r2_est, 3)`. With HC3 standard errors, the 95% CI was [`r f3(ci_rob["read", 1])`, `r f3(ci_rob["read", 2])`]. The OLS slope was `r f3(get("OLS", "read", "estimate"))` with a model-based standard error of `r f3(get("OLS", "read", "se_usual"))`, which rose to `r f3(get("OLS", "read", "se_hc3"))` with HC3 standard errors (Table 1). Weights equal to the number of test takers over-corrected: the standardized residuals then grew with school size, from *SD* = `r f2(sd_by_band[1, "WLS, weights = n"])` to `r f2(sd_by_band[5, "WLS, weights = n"])`, because schools also differ by a variance that does not shrink with size, estimated here as *SD* = `r f1(sqrt(tau2))` points.
+> The residuals of the OLS model were more spread out in schools with fewer test takers, Breusch–Pagan χ²(`r bp_n$parameter`) = `r f1(bp_n$statistic)`, *p* `r pval(bp_n$p.value)` (for the reciprocal of the number of test takers); the standard deviation of the residuals was `r f1(spread[[1]])` points in schools with 25 test takers or fewer and `r f1(spread[[5]])` points in schools with more than 200. In the model with estimated weights, each point of reading score went with `r f2(coef(wls_est)[["read"]])` points of writing score, *b* = `r f3(coef(wls_est)[["read"]])`, 95% CI [`r f3(ci_est["read", 1])`, `r f3(ci_est["read", 2])`], *SE* = `r f3(get("WLS, estimated weights", "read", "se_usual"))`, *R*² = `r nz(r2_est, 3)`. With HC3 standard errors, the 95% CI was [`r f3(ci_rob["read", 1])`, `r f3(ci_rob["read", 2])`]. The OLS slope was `r f3(get("OLS", "read", "estimate"))` with a model-based standard error of `r f3(get("OLS", "read", "se_usual"))`, which rose to `r f3(get("OLS", "read", "se_hc3"))` with HC3 standard errors (Table 1). Weights equal to the number of test takers over-corrected: the standardized residuals then grew with school size, from *SD* = `r f2(sd_by_band[1, "WLS, weights = n"])` to `r f2(sd_by_band[5, "WLS, weights = n"])`, because schools also differ by a variance that does not shrink with size, estimated here as *SD* = `r f1(sqrt(tau2))` points.
 
 **Table 1**
 

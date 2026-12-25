@@ -33,7 +33,6 @@ The **operational validity** is the one for practical decisions: the test is use
 
 ```{r packages}
 library(ggplot2)
-library(patchwork)  # put plots side by side
 library(mvtnorm)    # pmvnorm(): areas of the bivariate normal distribution (section 6)
 ```
 
@@ -51,27 +50,34 @@ The true values, for the whole applicant pool:
 From these the true operational validity is $\rho \sqrt{r_{xx}} = 0.60 \times \sqrt{0.85} = `r sprintf("%.3f", 0.60 * sqrt(0.85))`$: measurement error in the test lowers the correlation by the square root of its reliability.
 
 ```{r simulate}
-rho <- 0.60; rxx <- 0.85; ryy <- 0.52
+rho <- 0.60
+rxx <- 0.85
+ryy <- 0.52
 truth <- c(construct = rho, operational = rho * sqrt(rxx))
 
 simulate_pool <- function(n) {
-  ability     <- rnorm(n)                                        # true reasoning ability
-  performance <- rho * ability + sqrt(1 - rho^2) * rnorm(n)      # true job performance
-  test_error  <- rnorm(n, sd = sqrt(1 / rxx - 1))                # so that reliability = rxx
-  e1 <- rnorm(n, sd = sqrt(1 / ryy - 1))                         # supervisor 1's personal view
-  e2 <- rnorm(n, sd = sqrt(1 / ryy - 1))                         # supervisor 2's personal view
-  data.frame(ability, performance, test_error, e1,
-             test    = 50 + 10 * sqrt(rxx) * (ability + test_error),     # test score: mean 50, SD 10
-             rating1 = 50 + 10 * sqrt(ryy) * (performance + e1),         # rating by supervisor 1
-             rating2 = 50 + 10 * sqrt(ryy) * (performance + e2))         # rating by supervisor 2
+  ability <- rnorm(n) # true reasoning ability
+  performance <- rho * ability + sqrt(1 - rho^2) * rnorm(n) # true job performance
+  test_error <- rnorm(n, sd = sqrt(1 / rxx - 1)) # so that reliability = rxx
+  e1 <- rnorm(n, sd = sqrt(1 / ryy - 1)) # supervisor 1's personal view
+  e2 <- rnorm(n, sd = sqrt(1 / ryy - 1)) # supervisor 2's personal view
+  data.frame(
+    ability, performance, test_error, e1,
+    test = 50 + 10 * sqrt(rxx) * (ability + test_error), # test score: mean 50, SD 10
+    rating1 = 50 + 10 * sqrt(ryy) * (performance + e1), # rating by supervisor 1
+    rating2 = 50 + 10 * sqrt(ryy) * (performance + e2) # rating by supervisor 2
+  )
 }
 
 set.seed(65)
-pool <- simulate_pool(5000)                     # five years of applicants
-cut_score <- quantile(pool$test, 0.70)          # the top 30% are hired
+pool <- simulate_pool(5000) # five years of applicants
+cut_score <- quantile(pool$test, 0.70) # the top 30% are hired
 pool$hired <- pool$test >= cut_score
 hires <- pool[pool$hired, ]
-c(applicants = nrow(pool), hired = nrow(hires), cut_score = unname(round(cut_score, 1)))
+pool_size <- data.frame(
+  applicants = nrow(pool), hired = nrow(hires), cut_score = unname(round(cut_score, 1))
+)
+print(pool_size, row.names = FALSE)
 ```
 
 Every applicant has a test score, but in real life only the `r format(nrow(hires), big.mark = ",")` hires get performance ratings. Each hire is rated by two supervisors (in practice, often only a subsample is), which tells us how reliable the ratings are. The ratings of the rejected applicants exist only because this is a simulation.
@@ -81,19 +87,27 @@ Every applicant has a test score, but in real life only the `r format(nrow(hires
 ## 2. What the employer sees
 
 ```{r look, fig.height = 5}
-r_pool  <- cor(pool$test, pool$rating1)
+r_pool <- cor(pool$test, pool$rating1)
 r_hires <- cor(hires$test, hires$rating1)
 ggplot(pool, aes(test, rating1)) +
   geom_point(data = subset(pool, !hired), colour = "#95A5A6", alpha = 0.35, size = 1) +
-  geom_point(data = hires, colour = "#0082c8", alpha = 0.5, size = 1) +
-  geom_vline(xintercept = cut_score, linetype = "dashed") +
-  geom_smooth(data = hires, method = "lm", formula = y ~ x, se = FALSE, colour = "#E74C3C") +
-  annotate("text", x = cut_score + 1, y = 18, hjust = 0, size = 3.5,
-           label = sprintf("hired (blue): r = %.2f", r_hires)) +
-  annotate("text", x = cut_score - 1, y = 18, hjust = 1, size = 3.5,
-           label = sprintf("all applicants: r = %.2f", r_pool)) +
-  labs(title = "Ratings exist only for the hires (blue).\nThe grey ratings are never seen in real life",
-       x = "test score", y = "performance rating (supervisor 1)")
+  geom_point(data = hires, colour = "#2a78d6", alpha = 0.5, size = 1) +
+  geom_vline(xintercept = cut_score, linetype = "dashed", colour = "grey50") +
+  geom_smooth(data = hires, method = "lm", formula = y ~ x, se = FALSE, colour = "#eb6834") +
+  annotate("text",
+    x = cut_score + 1, y = 18, hjust = 0, size = 3.5,
+    label = sprintf("hired (blue): r = %.2f", r_hires)
+  ) +
+  annotate("text",
+    x = cut_score - 1, y = 18, hjust = 1, size = 3.5,
+    label = sprintf("all applicants: r = %.2f", r_pool)
+  ) +
+  labs(
+    title = "Ratings exist only for the hires (blue)",
+    subtitle = "The gray ratings are never seen in real life",
+    x = "Test score", y = "Performance rating (supervisor 1)"
+  ) +
+  theme_bw()
 ```
 
 ```{r restricted_numbers}
@@ -133,7 +147,7 @@ We correct for the unreliability of the **ratings only**. The unreliability of t
 ```{r correct_criterion}
 r_obs <- r_hires
 r_crit <- r_obs / sqrt(ryy_hires)
-c(observed = r_obs, corrected_for_ratings = r_crit)
+round(c(observed = r_obs, corrected_for_ratings = r_crit), 3)
 ```
 
 $$r_c = \frac{`r sprintf("%.3f", r_obs)`}{\sqrt{`r sprintf("%.3f", ryy_hires)`}} = `r sprintf("%.3f", r_crit)`$$
@@ -153,13 +167,13 @@ $$u = \frac{s}{S}, \qquad R = \frac{r\,U}{\sqrt{1 + r^2\,(U^2 - 1)}}$$
 where $r$ is the restricted correlation and $R$ the corrected one. $S$ is easy to get: every applicant took the test, so their scores are on file even if they were not hired.
 
 ```{r case_ii}
-case_ii <- function(r, u) {                    # Thorndike's Case II: direct selection on the test
+case_ii <- function(r, u) { # Thorndike's Case II: direct selection on the test
   U <- 1 / u
   r * U / sqrt(1 + r^2 * (U^2 - 1))
 }
 u <- sd(hires$test) / sd(pool$test)
 r_op <- case_ii(r_crit, u)
-c(u = u, operational_validity = r_op, truth = unname(truth["operational"]))
+round(c(u = u, operational_validity = r_op, truth = unname(truth["operational"])), 3)
 ```
 
 $$u = \frac{`r sprintf("%.2f", sd(hires$test))`}{`r sprintf("%.2f", sd(pool$test))`} = `r sprintf("%.3f", u)`, \qquad R = \frac{`r sprintf("%.3f", r_crit)` \times `r sprintf("%.3f", 1 / u)`}{\sqrt{1 + `r sprintf("%.3f", r_crit)`^2 (`r sprintf("%.3f", 1 / u)`^2 - 1)}} = `r sprintf("%.3f", r_op)`$$
@@ -192,7 +206,7 @@ $$\rho = \frac{R}{\sqrt{r_{xx}}}$$
 
 ```{r construct}
 r_con <- r_op / sqrt(rxx)
-c(construct_level = r_con, truth = unname(truth["construct"]))
+round(c(construct_level = r_con, truth = unname(truth["construct"])), 3)
 ```
 
 In the simulation we know every applicant's true scores and errors, so we can check this directly. The rwf package's `compute_disattenuation()` takes the true scores and errors of two variables, computes the observed correlation and both reliabilities, and corrects for both:
@@ -208,19 +222,27 @@ It gives `r sprintf("%.3f", rwf_construct)`, close to both our estimate (`r spri
 ### All the steps at once
 
 ```{r steps_plot, fig.height = 4}
+step_names <- c(
+  "observed\n(hires)", "+ ratings\ncorrected", "+ range\nrestriction", "+ test\nreliability"
+)
 steps <- data.frame(
-  step = factor(c("observed\n(hires)", "+ ratings\ncorrected", "+ range\nrestriction", "+ test\nreliability"),
-                levels = c("observed\n(hires)", "+ ratings\ncorrected", "+ range\nrestriction", "+ test\nreliability")),
-  value = c(r_obs, r_crit, r_op, r_con))
+  step = factor(step_names, levels = step_names),
+  value = c(r_obs, r_crit, r_op, r_con)
+)
 ggplot(steps, aes(step, value)) +
-  geom_col(fill = "#0082c8", width = 0.55) +
-  geom_hline(yintercept = truth, linetype = "dashed", colour = c("#8E44AD", "#E74C3C")) +
-  annotate("text", x = 0.55, y = truth + 0.025, hjust = 0, size = 3.2, colour = c("#8E44AD", "#E74C3C"),
-           label = c("true construct-level validity", "true operational validity")) +
+  geom_col(fill = "#2a78d6", width = 0.55) +
+  geom_hline(yintercept = truth, linetype = "dashed", colour = "grey50") +
+  annotate("text",
+    x = 0.55, y = truth + 0.025, hjust = 0, size = 3.2,
+    label = c("true construct-level validity", "true operational validity")
+  ) +
   geom_text(aes(y = 0.03, label = sprintf("%.3f", value)), size = 3.5, colour = "white") +
   scale_y_continuous(limits = c(0, 0.7)) +
-  labs(title = "From the observed to the operational and construct-level validity",
-       x = NULL, y = "validity coefficient")
+  labs(
+    title = "From the observed to the operational and construct-level validity",
+    x = NULL, y = "Validity coefficient"
+  ) +
+  theme_bw()
 ```
 
 ### Indirect range restriction
@@ -280,15 +302,24 @@ mean(studies$p_value > 0.05)    # share of studies that find no significant vali
 ```
 
 ```{r sampling_plot, fig.height = 4}
-long <- rbind(data.frame(validity = "observed (hires)", value = studies$observed),
-              data.frame(validity = "corrected (operational)", value = studies$operational))
+long <- rbind(
+  data.frame(validity = "observed (hires)", value = studies$observed),
+  data.frame(validity = "corrected (operational)", value = studies$operational)
+)
 long$validity <- factor(long$validity, levels = c("observed (hires)", "corrected (operational)"))
 ggplot(long, aes(value, fill = validity)) +
   geom_density(alpha = 0.45, colour = NA) +
-  geom_vline(xintercept = truth["operational"], linetype = "dashed") +
-  annotate("text", x = truth["operational"] + 0.01, y = 4.5, hjust = 0, size = 3.3, label = "true operational\nvalidity") +
-  scale_fill_manual(values = c("#95A5A6", "#0082c8")) +
-  labs(title = "2,000 validation studies with 200 hires each", x = "validity coefficient", y = "density", fill = NULL) +
+  geom_vline(xintercept = truth["operational"], linetype = "dashed", colour = "grey50") +
+  annotate("text",
+    x = truth["operational"] + 0.01, y = 4.5, hjust = 0, size = 3.3,
+    label = "true operational\nvalidity"
+  ) +
+  scale_fill_manual(values = c("#95A5A6", "#2a78d6")) +
+  labs(
+    title = "2,000 validation studies with 200 hires each", x = "Validity coefficient",
+    y = "Density", fill = NULL
+  ) +
+  theme_bw() +
   theme(legend.position = "bottom")
 ```
 
@@ -309,30 +340,47 @@ Split the applicants into five equal bands by test score, and show the chance of
 $$P(\text{good} \mid \text{band}) = \frac{P(x_{low} < X < x_{high},\; Y > y_c)}{P(x_{low} < X < x_{high})}$$
 
 ```{r expectancy, fig.height = 4.2}
-upper_tail <- function(a, b, r) {               # P(X > a, Y > b) for a standard bivariate normal
-  if (a == -Inf) return(pnorm(b, lower.tail = FALSE))   # no lower limit on X
-  if (a == Inf) return(0)                                 # nobody is above +infinity
+upper_tail <- function(a, b, r) { # P(X > a, Y > b) for a standard bivariate normal
+  if (a == -Inf) {
+    return(pnorm(b, lower.tail = FALSE)) # no lower limit on X
+  }
+  if (a == Inf) {
+    return(0) # nobody is above +infinity
+  }
   as.numeric(pmvnorm(upper = c(-a, -b), corr = matrix(c(1, r, r, 1), 2), algorithm = TVPACK()))
 }
-edges <- qnorm(seq(0, 1, by = 0.2))             # five bands of 20% of applicants each
-model <- sapply(1:5, function(k) (upper_tail(edges[k], 0, r_op) - upper_tail(edges[k + 1], 0, r_op)) / 0.2)
+edges <- qnorm(seq(0, 1, by = 0.2)) # five bands of 20% of applicants each
+model <- sapply(1:5, function(k) {
+  (upper_tail(edges[k], 0, r_op) - upper_tail(edges[k + 1], 0, r_op)) / 0.2
+})
 
-pool$band <- cut(pool$test, quantile(pool$test, seq(0, 1, by = 0.2)), include.lowest = TRUE,
-                 labels = c("lowest 20%", "20-40%", "40-60%", "60-80%", "top 20%"))
+pool$band <- cut(pool$test, quantile(pool$test, seq(0, 1, by = 0.2)),
+  include.lowest = TRUE,
+  labels = c("lowest 20%", "20-40%", "40-60%", "60-80%", "top 20%")
+)
 pool$good <- pool$performance > median(pool$performance)
-chart <- data.frame(band = levels(pool$band), simulated = as.numeric(tapply(pool$good, pool$band, mean)), model = model)
+chart <- data.frame(
+  band = levels(pool$band), simulated = as.numeric(tapply(pool$good, pool$band, mean)),
+  model = model
+)
 chart$band <- factor(chart$band, levels = chart$band)
-round(chart[, -1], 3)
+data.frame(band = chart$band, round(chart[, -1], 3))
 
 ggplot(chart, aes(band, simulated)) +
-  geom_col(fill = "#0082c8", width = 0.6) +
-  geom_point(aes(y = model), colour = "#E74C3C", size = 3) +
-  geom_text(aes(y = 0.04, label = scales::percent(simulated, accuracy = 1)), size = 3.5, colour = "white") +
-  geom_hline(yintercept = 0.5, linetype = "dashed") +
+  geom_col(fill = "#2a78d6", width = 0.6) +
+  geom_point(aes(y = model), colour = "#eb6834", size = 3) +
+  geom_text(
+    aes(y = 0.04, label = scales::percent(simulated, accuracy = 1)),
+    size = 3.5, colour = "white"
+  ) +
+  geom_hline(yintercept = 0.5, linetype = "dashed", colour = "grey50") +
   scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
-  labs(title = "Chance of being a good performer, by test-score band",
-       subtitle = "bars: simulated applicants; red points: predicted from the corrected validity",
-       x = "test-score band among applicants", y = "good performers")
+  labs(
+    title = "Chance of being a good performer, by test-score band",
+    subtitle = "Bars: simulated applicants; orange points: predicted from the corrected validity",
+    x = "Test-score band among applicants", y = "Good performers"
+  ) +
+  theme_bw()
 ```
 
 Applicants in the top fifth of test scores are good performers `r sprintf("%.0f", 100 * chart$simulated[5])`% of the time, those in the bottom fifth `r sprintf("%.0f", 100 * chart$simulated[1])`%. Without the test, it would be 50% everywhere.
@@ -356,17 +404,24 @@ Read a row as one test, a column as one hiring situation. With no validity (firs
 
 ```{r taylor_russell_plot, fig.height = 4}
 grid_sr <- seq(0.05, 1, by = 0.01)
-curves <- do.call(rbind, lapply(c(0.2, 0.4, round(r_op, 2)), function(r)
-  data.frame(sr = grid_sr, success = sapply(grid_sr, function(s) success_ratio(r, s, 0.5)),
-             validity = sprintf("validity %.2f", r))))
+curves <- do.call(rbind, lapply(c(0.2, 0.4, round(r_op, 2)), function(r) {
+  data.frame(
+    sr = grid_sr, success = sapply(grid_sr, function(s) success_ratio(r, s, 0.5)),
+    validity = sprintf("validity %.2f", r)
+  )
+}))
 ggplot(curves, aes(sr, success, colour = validity)) +
-  geom_hline(yintercept = 0.5, linetype = "dashed") +
-  geom_line(linewidth = 1.1) +
-  scale_colour_manual(values = c("#95A5A6", "#f39c12", "#0082c8")) +
+  geom_hline(yintercept = 0.5, linetype = "dashed", colour = "grey50") +
+  geom_line(linewidth = 0.9) +
+  scale_colour_manual(values = c("#95A5A6", "#eb6834", "#2a78d6")) +
   scale_x_continuous(labels = scales::percent) +
   scale_y_continuous(labels = scales::percent, limits = c(0.45, 1)) +
-  labs(title = "Share of hires who succeed (base rate 50%)",
-       x = "selection ratio (share of applicants hired)", y = "success ratio", colour = NULL)
+  labs(
+    title = "Share of hires who succeed (base rate 50%)",
+    x = "Selection ratio (share of applicants hired)", y = "Success ratio", colour = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 ### Utility: what the test is worth in money
@@ -384,26 +439,38 @@ $$\Delta U = N_s \cdot T \cdot r_{xy} \cdot SD_y \cdot \bar z_x \; - \; N \cdot 
 
 ```{r utility}
 utility <- function(r, sr, n_hired = 100, years = 3, sd_y = 12000, cost = 40) {
-  z_bar <- dnorm(qnorm(1 - sr)) / sr                  # average standard score of those hired
+  z_bar <- dnorm(qnorm(1 - sr)) / sr # average standard score of those hired
   n_hired * years * r * sd_y * z_bar - (n_hired / sr) * cost
 }
 z_bar_30 <- dnorm(qnorm(0.7)) / 0.3
-c(z_bar = z_bar_30, utility_corrected = utility(r_op, 0.3), utility_observed = utility(r_obs, 0.3))
+gains <- data.frame(
+  z_bar = round(z_bar_30, 2), utility_corrected = round(utility(r_op, 0.3)),
+  utility_observed = round(utility(r_obs, 0.3))
+)
+print(gains, row.names = FALSE)
 ```
 
 With 100 hires a year who stay 3 years, an $SD_y$ of €12,000 (40% of a €30,000 salary), €40 per test and a selection ratio of 30% ($\bar z_x$ = `r sprintf("%.2f", z_bar_30)`), the test is worth about **€`r format(round(utility(r_op, 0.3), -3), big.mark = ",")`** for each year's intake, or about €`r format(round(utility(r_op, 0.3) / 300, -1), big.mark = ",")` per hire per year. With the uncorrected validity the same test would look worth only €`r format(round(utility(r_obs, 0.3), -3), big.mark = ",")`, `r round(100 * (1 - utility(r_obs, 0.3) / utility(r_op, 0.3)))`% less: using observed validities makes good tests look much less useful than they are.
 
 ```{r utility_plot, fig.height = 4}
-u_curves <- do.call(rbind, lapply(c(r_obs, r_op), function(r)
-  data.frame(sr = grid_sr[grid_sr < 1], gain = sapply(grid_sr[grid_sr < 1], function(s) utility(r, s)) / 1e6,
-             validity = sprintf("%s validity %.2f", ifelse(r == r_op, "operational", "observed"), r))))
+u_curves <- do.call(rbind, lapply(c(r_obs, r_op), function(r) {
+  data.frame(
+    sr = grid_sr[grid_sr < 1],
+    gain = sapply(grid_sr[grid_sr < 1], function(s) utility(r, s)) / 1e6,
+    validity = sprintf("%s validity %.2f", ifelse(r == r_op, "operational", "observed"), r)
+  )
+}))
 ggplot(u_curves, aes(sr, gain, colour = validity)) +
-  geom_line(linewidth = 1.1) +
-  geom_vline(xintercept = 0.3, linetype = "dashed") +
-  scale_colour_manual(values = c("#95A5A6", "#0082c8")) +
+  geom_line(linewidth = 0.9) +
+  geom_vline(xintercept = 0.3, linetype = "dashed", colour = "grey50") +
+  scale_colour_manual(values = c("#95A5A6", "#2a78d6")) +
   scale_x_continuous(labels = scales::percent) +
-  labs(title = "Gain from 100 hires a year, over 3 years",
-       x = "selection ratio", y = "gain (million euros)", colour = NULL) +
+  labs(
+    title = "Gain from 100 hires a year, over 3 years",
+    subtitle = "Dashed line: the employer's selection ratio of 30%",
+    x = "Selection ratio (share of applicants hired)", y = "Gain (million euros)", colour = NULL
+  ) +
+  theme_bw() +
   theme(legend.position = "bottom")
 ```
 
@@ -421,17 +488,22 @@ Suppose 30% of the applicants belong to group B, whose mean on the test is half 
 
 ```{r impact}
 set.seed(3)
-n_a <- 3500; n_b <- 1500
-applicants <- data.frame(group = rep(c("A", "B"), c(n_a, n_b)),
-                         test = c(rnorm(n_a, 50, 10), rnorm(n_b, 45, 10)))   # group B: 0.5 SD lower
+n_a <- 3500
+n_b <- 1500
+applicants <- data.frame(
+  group = rep(c("A", "B"), c(n_a, n_b)),
+  test = c(rnorm(n_a, 50, 10), rnorm(n_b, 45, 10)) # group B: 0.5 SD lower
+)
 cut_ab <- quantile(applicants$test, 0.70)
 applicants$hired <- applicants$test >= cut_ab
-rates <- aggregate(hired ~ group, applicants, function(h) c(applicants = length(h), hired = sum(h), rate = mean(h)))
+rates <- aggregate(hired ~ group, applicants, function(h) {
+  c(applicants = length(h), hired = sum(h), rate = mean(h))
+})
 rates <- data.frame(group = rates$group, rates$hired)
-rates
+print(rates, digits = 3)
 impact_ratio <- rates$rate[rates$group == "B"] / rates$rate[rates$group == "A"]
-impact_ratio
-prop.test(rates$hired, rates$applicants)$p.value          # are the two selection rates different?
+round(impact_ratio, 3)
+prop.test(rates$hired, rates$applicants)$p.value # are the two selection rates different?
 ```
 
 Group A is hired at `r sprintf("%.0f", 100 * rates$rate[1])`%, group B at `r sprintf("%.0f", 100 * rates$rate[2])`%: an impact ratio of `r sprintf("%.2f", impact_ratio)`, well below 0.80. The difference is also statistically significant; with small numbers of applicants, the four-fifths rule and a significance test can disagree, and both are usually reported.
@@ -441,23 +513,34 @@ How the impact depends on the cut score and the size of the group difference, co
 ```{r impact_plot, fig.height = 4}
 impact_curve <- function(d, sr, share_b = 0.3) {
   overall <- function(cut) (1 - share_b) * (1 - pnorm(cut)) + share_b * (1 - pnorm(cut + d)) - sr
-  cut <- uniroot(overall, c(-6, 6))$root               # the cut that hires sr of all applicants
+  cut <- uniroot(overall, c(-6, 6))$root # the cut that hires sr of all applicants
   (1 - pnorm(cut + d)) / (1 - pnorm(cut))
 }
-ic <- do.call(rbind, lapply(c(0.2, 0.5, 0.8), function(d)
-  data.frame(sr = grid_sr[grid_sr < 1], ratio = sapply(grid_sr[grid_sr < 1], function(s) impact_curve(d, s)),
-             difference = sprintf("d = %.1f", d))))
+ic <- do.call(rbind, lapply(c(0.2, 0.5, 0.8), function(d) {
+  data.frame(
+    sr = grid_sr[grid_sr < 1],
+    ratio = sapply(grid_sr[grid_sr < 1], function(s) impact_curve(d, s)),
+    difference = sprintf("d = %.1f", d)
+  )
+}))
 ggplot(ic, aes(sr, ratio, colour = difference)) +
-  geom_hline(yintercept = 0.8, linetype = "dashed") +
-  geom_line(linewidth = 1.1) +
+  geom_hline(yintercept = 0.8, linetype = "dashed", colour = "grey50") +
+  geom_line(linewidth = 0.9) +
   annotate("text", x = 0.07, y = 0.83, hjust = 0, size = 3.3, label = "four-fifths line") +
-  scale_colour_manual(values = c("#95A5A6", "#f39c12", "#E74C3C")) +
+  scale_colour_manual(values = c("#2a78d6", "#eb6834", "#1baf7a")) +
   scale_x_continuous(labels = scales::percent) +
   scale_y_continuous(limits = c(0, 1)) +
-  labs(title = "Impact ratio by selection ratio and group difference",
-       x = "selection ratio (share of all applicants hired)", y = "impact ratio (B / A)", colour = NULL)
+  labs(
+    title = "Impact ratio by selection ratio and group difference",
+    x = "Selection ratio (share of all applicants hired)", y = "Impact ratio (B / A)",
+    colour = "Group difference"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
 # the selection ratio below which each difference fails the four-fifths rule
-crossing <- sapply(c(0.2, 0.5), function(d) uniroot(function(s) impact_curve(d, s) - 0.8, c(0.05, 0.99))$root)
+crossing <- sapply(c(0.2, 0.5), function(d) {
+  uniroot(function(s) impact_curve(d, s) - 0.8, c(0.05, 0.99))$root
+})
 round(crossing, 2)
 ```
 
