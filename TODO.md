@@ -13,3 +13,5 @@
   `highcharts-12.6.2` and `highchart-binding-12.6.0`, as before the old libraries were deleted.
   Until it is fixed, make thumbnails one page at a time:
   `Rscript quarto/_shared/thumbnails.R illustration ILLUSTRATION_COLOR_CHART`.
+- `site_pages()` in `render.R` does not start with a verb, as the naming rule of AGENTS.md wants
+  (found 25/12/2026). Rename it to `list_site_pages()`? Your decision.
