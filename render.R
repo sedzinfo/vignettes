@@ -63,16 +63,22 @@ find_root <- function() {
 # FIND QUARTO
 ##########################################################################################
 #' @title Find Quarto
-#' @description Returns the path of Quarto: QUARTO_PATH, the PATH, the copy of RStudio or
-#'   Positron, or the usual install folders.
+#' @description Returns the path of Quarto: QUARTO_PATH when it is set, otherwise the newest copy
+#'   on the PATH, in RStudio, in Positron or in the usual install folders.
+#' @details GitHub renders the sites with the newest release of Quarto, so the newest copy here
+#'   comes closest to it. RStudio and Positron each bring a copy of their own, of different
+#'   versions. Copies of the same version are taken in the order of the list.
 #' @return path of Quarto
 #' @noRd
 #' @examples
 #' quarto <- find_quarto()
 find_quarto <- function() {
+  quarto_path <- Sys.getenv("QUARTO_PATH")
+  if (nzchar(quarto_path) && file.exists(quarto_path)) {
+    return(normalizePath(quarto_path))
+  }
   rstudio_pandoc <- Sys.getenv("RSTUDIO_PANDOC")
   candidates <- c(
-    Sys.getenv("QUARTO_PATH"),
     Sys.which("quarto"),
     if (nzchar(rstudio_pandoc)) file.path(dirname(rstudio_pandoc), c("quarto.exe", "quarto")),
     "C:/Program Files/Quarto/bin/quarto.exe",
@@ -82,11 +88,20 @@ find_quarto <- function() {
     "/usr/local/bin/quarto",
     "/opt/quarto/bin/quarto"
   )
-  found <- candidates[nzchar(candidates) & file.exists(candidates)]
+  # normalizePath() makes one path of the short and long forms that Windows gives a file
+  found <- unique(normalizePath(candidates[nzchar(candidates) & file.exists(candidates)]))
   if (!length(found)) {
     stop("Quarto not found. Install it from https://quarto.org or set QUARTO_PATH.")
   }
-  quarto <- normalizePath(found[1])
+  # the version of each copy, such as "1.11.9"; NA for a copy that does not tell it
+  versions <- vapply(found, function(path) {
+    version <- suppressWarnings(tryCatch(
+      system2(path, "--version", stdout = TRUE, stderr = FALSE),
+      error = function(e) character(0)
+    ))
+    return(if (length(version)) version[1] else NA_character_)
+  }, character(1))
+  quarto <- found[order(numeric_version(versions, strict = FALSE), decreasing = TRUE)][1]
   return(quarto)
 }
 ##########################################################################################
@@ -163,8 +178,8 @@ run_python <- function(script, root, python, env = character(0), ...) {
 #' @return paths of the pages
 #' @noRd
 #' @examples
-#' pages <- site_pages(site_dir = file.path(root, "quarto", "illustration"))
-site_pages <- function(site_dir) {
+#' pages <- list_site_pages(site_dir = file.path(root, "quarto", "illustration"))
+list_site_pages <- function(site_dir) {
   pages <- list.files(site_dir, pattern = "\\.(rmd|qmd)$", ignore.case = TRUE, full.names = TRUE)
   return(pages)
 }
@@ -270,7 +285,7 @@ build_site <- function(site_dir, quarto, to) {
   site <- basename(site_dir)
   cat("==== Rendering", site, "====\n")
   # the dates of the pages before rendering, to find the pages saved while the site renders
-  pages <- site_pages(site_dir = site_dir)
+  pages <- list_site_pages(site_dir = site_dir)
   saved <- file.mtime(pages)
   status <- render_site(site_dir = site_dir, quarto = quarto)
   # On Windows a virus scanner or indexer can still have a page open that Quarto has just
