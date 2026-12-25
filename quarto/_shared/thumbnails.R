@@ -93,12 +93,37 @@ dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 ##########################################################################################
 # BROWSER
 ##########################################################################################
+# waits up to 60 s, not 10, for Chrome to answer: a busy page answers late, and so does the page
+# after it, which waits for the busy one to let go
+options(chromote.timeout = 60)
 # 1200 px wide: the text column, and so every chart, has its desktop width (about 800 px);
 # 1100 px high: a chart up to that height fits in the window and is cut out whole
 b <- ChromoteSession$new(width = 1200, height = 1100)
 # no cookie banner or footer from sedzinfo.github.io, no analytics
-b$Network$enable()
-b$Network$setBlockedURLs(urls = list("*sedzinfo.github.io/*", "*googletagmanager.com/*"))
+invisible(b$Network$enable())
+invisible(b$Network$setBlockedURLs(
+  urls = list("*sedzinfo.github.io/*", "*googletagmanager.com/*")
+))
+
+# turns off the animations of Highcharts as soon as a page loads it, before highcharter saves
+# the defaults it restores for every chart. The animated spider plot of
+# ILLUSTRATION_CLIMATE_HIGHCHARTER updates one of its 147 series every 0.11 s; with animation
+# an update keeps the page busy for 0.19 s (0.10 s without), so the updates fall behind and the
+# page answers commands up to half a minute late
+invisible(b$Page$addScriptToEvaluateOnNewDocument(source = "(() => {
+  let highcharts;
+  Object.defineProperty(window, 'Highcharts', {
+    configurable: true,
+    get: () => highcharts,
+    set: value => {
+      highcharts = value;
+      value.setOptions({
+        chart: { animation: false },
+        plotOptions: { series: { animation: false } }
+      });
+    }
+  });
+})()"))
 
 # removes the fixed navbar and the room kept above the page for it (Quarto takes that room away
 # only at the next scroll, which could move a chart up after its box was measured), hides the
@@ -122,36 +147,54 @@ mark_charts <- "(() => {
 ##########################################################################################
 # SCREENSHOTS
 ##########################################################################################
+# the pages that get no thumbnail
+failed <- character(0)
 for (page in pages) {
-  b$go_to(paste0("file://", file.path(pages_dir, paste0(page, ".html"))))
-  Sys.sleep(3)                                   # htmlwidgets draw after the page has loaded
-  n <- b$Runtime$evaluate(mark_charts)$result$value
-  if (n == 0) {
-    message(page, ": no chart found")
-    next
+  # a page that fails gets a message, and the pages after it go on
+  done <- try(
+    {
+      b$go_to(paste0("file://", file.path(pages_dir, paste0(page, ".html"))))
+      Sys.sleep(3)                               # htmlwidgets draw after the page has loaded
+      n <- b$Runtime$evaluate(mark_charts)$result$value
+      if (n == 0) {
+        message(page, ": no chart found")
+        next
+      }
+      chosen <- unname(charts[[site]][page])
+      if (length(chosen) == 0 || is.na(chosen)) chosen <- 1
+      if (!candidates && chosen > n) {
+        stop("`charts` sets chart ", chosen, ", but the page has only ", n)
+      }
+      which_charts <- if (candidates) seq_len(min(n, 4)) else chosen
+      for (k in which_charts) {
+        # bring the chart to the top of the window, wait for charts that animate when they come
+        # into view, then cut out its box (in page coordinates, at twice the screen resolution)
+        chart <- sprintf("document.querySelector(\"[data-thumb='%d']\")", k)
+        b$Runtime$evaluate(paste0(chart, ".scrollIntoView({block: 'start'})"))
+        Sys.sleep(1.5)
+        box <- b$Runtime$evaluate(paste0(
+          "(() => { const r = ", chart, ".getBoundingClientRect();",
+          " return JSON.stringify({x: r.left + scrollX, y: r.top + scrollY,",
+          " width: r.width, height: Math.min(r.height, innerHeight)}); })()"
+        ))$result$value
+        clip <- c(jsonlite::fromJSON(box), scale = 2)
+        shot <- b$Page$captureScreenshot(format = "png", clip = clip)
+        file <- if (candidates) sprintf("%s_%d.webp", page, k) else paste0(page, ".webp")
+        image_read(jsonlite::base64_dec(shot$data)) |>
+          image_resize("800x") |>
+          image_write(file.path(out_dir, file), format = "webp", quality = 80)
+      }
+      cat(page, ": ", n, " charts, saved ", paste(which_charts, collapse = ", "), "\n", sep = "")
+    },
+    silent = TRUE
+  )
+  if (inherits(done, "try-error")) {
+    message(page, ": failed, ", conditionMessage(attr(done, "condition")))
+    failed <- c(failed, page)
   }
-  chosen <- unname(charts[[site]][page])
-  if (length(chosen) == 0 || is.na(chosen)) chosen <- 1
-  which_charts <- if (candidates) seq_len(min(n, 4)) else chosen
-  for (k in which_charts) {
-    # bring the chart to the top of the window, wait for charts that animate when they come
-    # into view, then cut out its box (in page coordinates, at twice the screen resolution)
-    chart <- sprintf("document.querySelector(\"[data-thumb='%d']\")", k)
-    b$Runtime$evaluate(paste0(chart, ".scrollIntoView({block: 'start'})"))
-    Sys.sleep(1.5)
-    box <- b$Runtime$evaluate(paste0(
-      "(() => { const r = ", chart, ".getBoundingClientRect();",
-      " return JSON.stringify({x: r.left + scrollX, y: r.top + scrollY,",
-      " width: r.width, height: Math.min(r.height, innerHeight)}); })()"
-    ))$result$value
-    clip <- c(jsonlite::fromJSON(box), scale = 2)
-    shot <- b$Page$captureScreenshot(format = "png", clip = clip)
-    file <- if (candidates) sprintf("%s_%d.webp", page, k) else paste0(page, ".webp")
-    image_read(jsonlite::base64_dec(shot$data)) |>
-      image_resize("800x") |>
-      image_write(file.path(out_dir, file), format = "webp", quality = 80)
-  }
-  cat(page, ": ", n, " charts, saved ", paste(which_charts, collapse = ", "), "\n", sep = "")
 }
-b$close()
+invisible(b$close())
+if (length(failed)) {
+  stop("Pages without a thumbnail: ", paste(failed, collapse = " "))
+}
 cat("Done:", out_dir, "\n")
