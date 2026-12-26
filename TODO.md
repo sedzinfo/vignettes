@@ -98,8 +98,8 @@ Delete only after the user's OK.
 
 ### Site-wide choices
 
-- Axis titles: most pages write them in lowercase ("father's height (inches)"), some reviewed
-  pages now in sentence case. Pick one.
+- Legend titles are capitalized on most pages (30, such as "Native language" and "Fat (%)"),
+  next to lowercase axis titles; before the review most of them were lowercase.
 - Inline negatives from `formatC()` have a hyphen-minus, typed ones the true minus (−), and
   `f1()`/`f2()` round an exact half to even (8.25 becomes 8.2).
 - EXAMPLE_TIRT_SCORING keeps its own theme (`theme_minimal()`, base_size 13) and trait colors
@@ -113,3 +113,20 @@ Delete only after the user's OK.
 - EXAMPLE_MSTR runs `mst.ex2` and `mst.ex3` but shows neither, though the text says that
   simulation 2 checks the upper path (modules 1 → 3 → 6): show them or drop them. Its two
   `ggplot()` charts need `library(ggplot2)`.
+- EXAMPLE_MNIST, EXAMPLE_MSTR and EXAMPLE_SIMULATION_catR still capitalize their axis titles
+  ("Predicted", "True theta", "Questions asked"): make them lowercase when the pages run again.
+
+## Validation and illustration sites
+
+- Axis titles are capitalized on most validation pages (DASS, HEXACO, IPIPNEO120, RIASEC, RSE,
+  VIQT, and some on CARELESS_RESPONDING and LATENT_PROFILES) and on six illustration pages
+  (BRAIN_SECTIONS, EU_SALARY, GAPMINDER, GREEK_HOUSING, GREEK_WAGES_PRICES, SEA_ICE), but
+  lowercase on the example and cat_irt_eap sites. Decide whether they should follow. Their pages
+  would run again, so do it together with the Noto Sans fonts (see Fonts above).
+- British spellings that readers see: "Standardised" in figures of VALIDATION_DASS,
+  VALIDATION_IPIPNEO120, VALIDATION_RIASEC and VALIDATION_RSE (and in a table caption of DASS and
+  a figure title of RIASEC), "organised" in VALIDATION_LATENT_PROFILES, and "coloured", "centre"
+  and "labelled" in the alt texts and prose of ten illustration pages (AEGEAN_WARMING,
+  ATHENS_HEAT, ATHENS_WATER, BRAIN, BRAIN_NETWORKS, BRAIN_SECTIONS, CHAOS, GREEK_WILDFIRES,
+  SEA_LEVEL, WORLD_VOLCANOES). The us-spelling agent finds them; text inside a figure needs its
+  page to run again.
