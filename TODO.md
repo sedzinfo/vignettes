@@ -129,6 +129,27 @@ The 19 pages that use `data/df_escs.rda`.
   of openpsychometrics.org and VALIDATION_IPIPNEO300 with Johnson's. Neither source states a license
   for its data.
 
+## Analyses missing on the validation pages
+
+From a review of all 30 pages on 2026-12-30. The numbers come from test runs, not from the pages.
+
+- The 19 IPIP pages compare women and men without a test of measurement invariance. Of their 364
+  scales, 319 have equal loadings for women and men, but only 89 equal intercepts (change in CFI of
+  .01 at most). When the items that fail are freed, the difference moves by more than .10 standard
+  deviations in 88 scales. All 187 differences above .20 keep their direction, but some change in
+  size: Sensitivity on VALIDATION_16PF goes from 1.11 to .47, with 5 of its 10 items freed. Add the
+  test to `R/code_ipip.R` and report it under "Women, Men and Age".
+- The same pages don't test whether each scale measures one thing, which omega assumes. With one
+  factor, 205 of the 364 scales have a CFI below .90, but only 33 an SRMR above .08. Add the fit of
+  one factor to the reliability table.
+- VALIDATION_RIASEC compares men and women without the test too: 5 of its 6 scales fail it. The
+  difference in Enterprising goes from .02 to .22, men higher. VALIDATION_RSE and VALIDATION_DASS
+  pass it, but don't show it.
+- VALIDATION_BFI44 and VALIDATION_OCEAN show no reliability, no check of the scoring key and no
+  confirmatory model. BFI-44: alpha .73 to .84, 43 of 44 items on their own factor. IPIP-50: alpha
+  .80 to .89, all 50 items; its alpha and omega are only on VALIDATION_DESCRIPTIVES_OCEAN.
+- VALIDATION_NEO_DOMAINS100 has no factor analysis: all 100 items load on their own factor.
+
 ## Validation and illustration sites
 
 - Axis titles are capitalized on most validation pages (DASS, HEXACO, IPIPNEO120, RIASEC, RSE,
@@ -138,7 +159,8 @@ The 19 pages that use `data/df_escs.rda`.
   would run again, so do it together with the Noto Sans fonts (see Fonts above).
 - British spellings that readers see: "Standardised" in figures of VALIDATION_DASS,
   VALIDATION_IPIPNEO120, VALIDATION_RIASEC and VALIDATION_RSE (and in a table caption of DASS and
-  a figure title of RIASEC), "organised" in VALIDATION_LATENT_PROFILES, and "coloured", "centre"
+  a figure title of RIASEC), "organised" in VALIDATION_LATENT_PROFILES, "neighbouring" in the
+  summary of VALIDATION_RIASEC, and "coloured", "centre"
   and "labelled" in the alt texts and prose of ten illustration pages (AEGEAN_WARMING,
   ATHENS_HEAT, ATHENS_WATER, BRAIN, BRAIN_NETWORKS, BRAIN_SECTIONS, CHAOS, GREEK_WILDFIRES,
   SEA_LEVEL, WORLD_VOLCANOES). The us-spelling agent finds them; text inside a figure needs its
