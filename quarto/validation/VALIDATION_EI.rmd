@@ -1,0 +1,233 @@
+---
+title: "Emotional Intelligence Validation: One Trait or Several?"
+description: "Seven IPIP scales of self-reported emotional intelligence in the Eugene-Springfield Community Sample: reliability, one factor or seven, and the Big Five behind them."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+**Emotional intelligence** can be tested with tasks, or people can be asked how they deal with feelings. The seven scales of Barchard (2001) do the second. *Positive Expressivity* and *Negative Expressivity* ask whether people show their joy and affection, and their anger, fear and sadness. *Attending to Emotions* is about noticing one's own feelings and thinking about them, and *Emotion-Based Decision-Making* about following them. *Responsive Joy* and *Responsive Distress* are about sharing the feelings of others, and *Empathic Concern* is about caring for people in need.
+
+The [International Personality Item Pool](https://ipip.ori.org/newEmotionalIntelligenceKey.htm) (Goldberg et al., 2006) has the key, and it passes on [a warning of the author](https://ipip.ori.org/newFinding_Labeling_IPIP_Scales.htm): self-reports like these don't correlate with intelligence tests, so they should be read as personality and not as an ability. **Do the seven scales measure one trait, so that they can be added up, or several?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "ei")
+```
+
+{{< include _escs.md >}}
+
+Two things are different on this page. The seven scales don't stand for an older inventory, so there is no original to compare them with. And they were hardly changed in this sample: they had ten items each, and [two of the 70 were dropped](https://ipip.ori.org/newEmotionalIntelligenceTable.htm).
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=3.4}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+Three of the five are about staying calm. They ask how a person copes, while most other items of Responsive Distress ask about feeling with others.
+
+## Reliability
+
+The IPIP site has the published alphas of this sample for women and for men, so here they are computed in the same way.
+
+```{r reliability}
+reliability <- compute_reliability(inventory = inventory)
+columns <- split(seq_len(nrow(inventory$key)), factor(inventory$key$label, levels = inventory$scales$label))
+alpha_by_sex <- sapply(c("Women", "Men"), function(sex) {
+  people <- inventory$people$sex == sex
+  return(sapply(columns, function(x) compute_alpha(items = inventory$items[people, x])))
+})
+published <- cbind(
+  Women = c(0.81, 0.75, 0.81, 0.73, 0.73, 0.59, 0.64),
+  Men = c(0.79, 0.74, 0.83, 0.67, 0.70, 0.63, 0.80)
+)
+generate_number_table(
+  values = data.frame(
+    reliability[, c("label", "items", "alpha", "omega")],
+    alpha_by_sex[, "Women"], published[, "Women"], alpha_by_sex[, "Men"], published[, "Men"]
+  ),
+  headers = c(
+    "Scale", "Items", "Alpha", "Omega", "Alpha, women", "Published, women", "Alpha, men", "Published, men"
+  )
+)
+```
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+spread <- tapply(inventory$scores$`Empathic Concern`, inventory$people$sex, sd)
+```
+
+*Alpha* and *omega* are explained under [Formulas](#formulas). The published values are based on more people (432 women and 317 men), and they come back within `r format_decimal(max(abs(alpha_by_sex - published)))`. Two scales stand out:
+
+- Responsive Distress is more reliable for everybody together (`r format_decimal(alpha["Responsive Distress"])`) than for women (`r format_decimal(alpha_by_sex["Responsive Distress", "Women"])`) or men (`r format_decimal(alpha_by_sex["Responsive Distress", "Men"])`) alone. The scale separates women from men well, and people of the same sex less well.
+- Empathic Concern works better for men (`r format_decimal(alpha_by_sex["Empathic Concern", "Men"])`) than for women (`r format_decimal(alpha_by_sex["Empathic Concern", "Women"])`). The scores of women are closer together (standard deviation `r format_decimal(spread["Women"])`, men `r format_decimal(spread["Men"])`), so there is less for the items to pick up.
+
+## One Trait or Several?
+
+### How the scales correlate
+
+```{r correlations, fig.height=4.8}
+plot_correlations(scores = inventory$scores, title = "Correlations between the seven scales")
+```
+
+```{r correlation-values, include=FALSE}
+r <- cor(inventory$scores)
+true_r <- r / sqrt(outer(alpha, alpha))
+below <- lower.tri(r)
+```
+
+All correlations are positive, from `r format_range(r[below])`. Without their unreliability they are `r format_range(true_r[below])`. The scales have something in common, but most of them are far from being the same thing. The closest pair is showing joy and sharing the joy of others.
+
+### Two answers from one analysis
+
+```{r nfactors, fig.height=3.2}
+answers <- as.data.frame(na.omit(inventory$items))
+set.seed(1)
+from_scales <- compute_dimensions(scores = inventory$scores, maximum = 3)
+from_items <- compute_dimensions(scores = answers, maximum = 8)
+plot_dimensions(dimensions = from_items, title = "Eigenvalues of the 68 items and parallel analysis")
+```
+
+```{r efa}
+factors <- compute_factors(scores = answers, factors = 7, groups = inventory$key$label)
+table(scale = inventory$key$label, `own factor` = ifelse(factors$own, "yes", "no"))
+```
+
+The number of factors depends on where one looks. In the `r ncol(answers)` items, parallel analysis (Horn, 1965) finds `r from_items$parallel` factors, and the minimum average partial test also stops at `r from_items$map`. They are close to the seven scales: `r sum(factors$own)` of the `r ncol(answers)` items have their largest loading on the factor of their own scale. In the seven scale scores, the same method finds only `r from_scales$parallel` factor, which describes them roughly at best (TLI `r format_decimal(from_scales$fits$tli[1])`, RMSEA `r format_decimal(from_scales$fits$rmsea[1])`). So there are seven traits, and they share a common core.
+
+### How large is the common core?
+
+```{r omega}
+omega <- psych::omega(answers, nfactors = 7, fm = "ml", plot = FALSE)
+round(c(total = omega$omega.tot, hierarchical = omega$omega_h), digits = 2)
+```
+
+Suppose that all items are added up into one score of emotional intelligence. *Omega total* says how reliable this score is: `r format_decimal(omega$omega.tot)`. *Omega hierarchical* says how much of its variance comes from the one thing that all the items have in common (Zinbarg et al., 2005): `r format_decimal(omega$omega_h)`. The total is a reliable number, but `r format_decimal(omega$omega.tot - omega$omega_h)` of its variance depends on which of the seven traits a person is high in.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=3.6}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+```{r total, include=FALSE}
+total <- inventory
+total$scores <- data.frame(Total = rowMeans(scale(inventory$scores)))
+total$scales <- data.frame(label = "Total", domain = "Total")
+total$key$label <- "Total"
+total_five <- compute_big_five(inventory = total, data = df_escs, key = key, scales = scales)
+total_difference <- compute_differences(inventory = total)$estimate
+big <- as.matrix(compute_big_five_scores(
+  inventory = inventory, data = df_escs, key = key, scales = scales, exclude = inventory$key$code
+))
+rest <- cor(residuals(lm(as.matrix(inventory$scores) ~ big)))
+```
+
+The most common neighbor is Agreeableness. Negative Expressivity is different: it goes with low Emotional Stability and with Extraversion. The five domains explain `r format_range(r2)` of the scales and `r format_decimal(total_five$r_squared)` of the mean of all seven, so about half of a total score is known from the Big Five already. The other half is not only noise. When the Big Five are taken out, the seven scales still correlate `r format_decimal(mean(rest[below]))` on average (`r format_decimal(mean(r[below]))` before).
+
+## Women, Men and Age
+
+```{r differences, fig.height=3.2}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+Women score higher in all seven scales, from d = `r format_decimal(min(d))` in `r names(which.min(d))` to `r format_decimal(max(d))` in `r names(which.max(d))`. In the mean of all seven the difference is `r format_decimal(total_difference[1])`. Age matters little. Only Empathic Concern is somewhat higher in older people (r = `r format_decimal(age["Empathic Concern"])`), and Attending to Emotions (`r format_decimal(age["Attending to Emotions"])`) and Negative Expressivity (`r format_decimal(age["Negative Expressivity"])`) are lower.
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their scale (%s)", nrow(items), format_range(items$own)),
+  Reliability = sprintf(
+    "Alpha %s; within %s of the published values", format_range(alpha),
+    format_decimal(max(abs(alpha_by_sex - published)))
+  ),
+  Factors = sprintf("%d in the items, %d in the scale scores", from_items$parallel, from_scales$parallel),
+  `Common core` = sprintf(
+    "%s of the variance of a total score (omega hierarchical)", format_decimal(omega$omega_h)
+  ),
+  `Big Five` = sprintf(
+    "They explain %s of the scales, above all through Agreeableness", format_range(r2)
+  ),
+  `Women and men` = sprintf("Women are higher in all seven (d = %s)", format_range(d))
+)
+```
+
+Use the seven scales one by one. A total score says roughly how open a person is to feelings, but not in which way, and it should not be read as an ability.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+{{< include _escs_fit.md >}}
+
+*Omega hierarchical* of a total score, from the loadings $g_i$ of the standardized items on the factor that all of them share and the variance $\sigma_X^2$ of their sum:
+
+$$\omega_h = \frac{\left(\sum_i g_i\right)^2}{\sigma_X^2}$$
+
+## References
+
+**Barchard, K. A. (2001).** *Emotional and social intelligence: Examining its place in the nomological network* [Doctoral dissertation]. University of British Columbia.
+
+**Goldberg, L. R., Johnson, J. A., Eber, H. W., Hogan, R., Ashton, M. C., Cloninger, C. R., & Gough, H. G. (2006).** The International Personality Item Pool and the future of public-domain personality measures. *Journal of Research in Personality*, *40*(1), 84-96.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Hu, L., & Bentler, P. M. (1999).** Cutoff criteria for fit indexes in covariance structure analysis: Conventional criteria versus new alternatives. *Structural Equation Modeling*, *6*(1), 1-55.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+**Zinbarg, R. E., Revelle, W., Yovel, I., & Li, W. (2005).** Cronbach's alpha, Revelle's beta, and McDonald's omega H: Their relations with each other and two alternative conceptualizations of reliability. *Psychometrika*, *70*(1), 123-133.
+
+{{< include _escs_source.md >}}

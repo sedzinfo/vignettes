@@ -1,0 +1,267 @@
+---
+title: "VIA Validation: Six Virtues or Fewer?"
+description: "IPIP version of the VIA Inventory of Strengths in the Eugene-Springfield Community Sample: 24 character strengths, the six virtues that they are sorted into, and the groups that people's answers form."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+Peterson and Seligman (2004) described what is good in people with 24 **character strengths**, such as curiosity, honesty and kindness. They sorted them into six **virtues**: *Wisdom*, *Courage*, *Humanity*, *Justice*, *Temperance* and *Transcendence*. The virtues come from the classic texts of eight traditions, such as Confucianism, Buddhism, Christianity and Greek philosophy (McGrath, 2015). They were not derived from the answers of people, and the authors knew that the answers might group in another way.
+
+The VIA Inventory of Strengths has one scale for every strength. This page validates the public-domain version from the [International Personality Item Pool](https://ipip.ori.org/newVIAKey.htm) (Goldberg et al., 2006), 213 items in 24 scales. **Do the strengths of a virtue go together in one person, and are there six groups of them?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "via")
+```
+
+{{< include _escs.md >}}
+
+All items of this page come from one questionnaire of 2004, the *Perceptions of Personal Qualities*. It had the 240 items of the original in the wording of the IPIP. Later, 39 of them were dropped and 12 other items added, so that the items of a scale agree better (McGrath, 2015). This sample did not take the original questionnaire, so the page can't say how close the two versions are.
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=5.4}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+*Think before I speak* looks misplaced: it goes much more with Judgment than with the rest of Prudence.
+
+## Reliability
+
+```{r reliability}
+reliability <- compute_reliability(inventory = inventory)
+generate_reliability_table(reliability = reliability)
+```
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+*Alpha* and *omega* come from this sample (see [Formulas](#formulas)), *published alpha* from the IPIP site.
+
+```{r prudence, include=FALSE}
+gap <- with(reliability, setNames(alpha - published, label))
+```
+
+The published values come back, with one exception: Prudence has `r format_decimal(alpha["Prudence"])` instead of `r format_decimal(alpha["Prudence"] - gap["Prudence"])`. The IPIP removed one of its items in a [later revision](https://ipip.ori.org/VIAkeys-explanation.htm), so the published value may belong to an older version of the scale. The others are within `r format_decimal(max(abs(gap[names(gap) != "Prudence"])))`. Choosing the items in this sample raised the mean alpha from .73 to .77 ([IPIP](https://ipip.ori.org/newVIATable.htm)), so expect a little less in other samples.
+
+## Six Virtues or Fewer?
+
+### How close is each strength to its virtue?
+
+If the virtues sort the strengths well, a strength goes along more with the strengths of its own virtue than with those of the other five. The figure has the average correlation of each strength with the strengths of each virtue. The darkest cell of a row should be in the column of its own virtue.
+
+```{r closeness, fig.height=6.6}
+virtue <- factor(inventory$scales$domain, levels = unique(inventory$scales$domain))
+r <- cor(inventory$scores)
+others <- r
+diag(others) <- NA
+closeness <- sapply(levels(virtue), function(x) rowMeans(others[, virtue == x], na.rm = TRUE))
+plot_loadings(
+  loadings = closeness, groups = virtue, title = "Each strength and the six virtues", threshold = 0, name = "r"
+) +
+  ggplot2::guides(x = ggplot2::guide_axis(n.dodge = 2))
+```
+
+```{r closeness-values, include=FALSE}
+nearest <- colnames(closeness)[apply(closeness, 1, which.max)]
+same <- outer(virtue, virtue, "==")
+below <- lower.tri(r)
+inside <- sapply(levels(virtue), function(x) mean(r[below & same & virtue == x]))
+```
+
+Strengths of the same virtue correlate `r format_decimal(mean(r[below & same]))` on average, strengths of different virtues `r format_decimal(mean(r[below & !same]))`. The virtues are not arbitrary, but they are weak groups. Only `r sum(nearest == virtue)` of the 24 strengths are closest to their own virtue:
+
+- **Wisdom** holds together. All five of its strengths are closest to it.
+- **Humanity and Justice** are nearly one group. Teamwork and Leadership are closer to Humanity than to Justice, and Kindness is closer to Justice than to Humanity. Fairness is a little closer to Temperance than to either.
+- **Courage** goes several ways. Perseverance stays, but Valor is closer to Wisdom, Zest is as close to Wisdom as to Courage, and Honesty is as close to three other virtues as to its own.
+- **Temperance** is the loosest group (average correlation `r format_decimal(inside["Temperance"])`). Forgiveness is closer to Justice, and Self-Regulation to Courage, because it goes with Perseverance (`r format_decimal(r["Self-Regulation/Self-Control", "Industry/Perseverance"])`).
+- **Transcendence** comes apart. Hope is closest to Courage, Beauty to Wisdom, and Gratitude and Humor to Humanity. Spirituality stays, but it is not close to anything (`r format_decimal(max(closeness["Spirituality/Religiousness", ]))` at most).
+
+### How many groups do the answers form?
+
+```{r factors, fig.height=6.4}
+set.seed(1)
+dimensions <- compute_dimensions(scores = inventory$scores)
+factors <- compute_factors(scores = inventory$scores, factors = 4)
+markers <- c(
+  Interpersonal = "Citizenship/Teamwork", Intellectual = "Love of Learning",
+  Perseverance = "Industry/Perseverance", `Fairness and restraint` = "Modesty/Humility"
+)
+columns <- apply(abs(factors$loadings[markers, ]), 1, which.max)
+loadings <- factors$loadings[, columns]
+colnames(loadings) <- names(markers)
+plot_loadings(loadings = loadings, groups = virtue, title = "Four factors of the 24 strengths")
+```
+
+```{r factor-values, include=FALSE}
+largest <- apply(abs(loadings), 1, max)
+```
+
+Parallel analysis (Horn, 1965) and the minimum average partial test both keep `r unique(c(dimensions$parallel, dimensions$map))` factors. None of them is one of the six virtues:
+
+- *Interpersonal* has the strengths of Humanity, Teamwork and Leadership, but also Humor, Gratitude and Hope.
+- *Intellectual* has three of the five strengths of Wisdom, and Appreciation of Beauty.
+- *Perseverance* is about seeing things through with a clear head: Perseverance, Self-Regulation and Judgment.
+- *Fairness and restraint* is about not putting oneself first: Modesty, Fairness, Prudence and Forgiveness.
+
+Spirituality, Valor and Zest belong to none of the four. Their largest loadings are only `r format_range(largest[c("Spirituality/Religiousness", "Valor/Bravery/Courage", "Zest/Enthusiasm")])`.
+
+In 458,998 Americans who took the original questionnaire, McGrath (2014) found five factors. He knew of no study that had found six (McGrath, 2015).
+
+### McGrath's three virtues
+
+McGrath (2015) then looked for the broadest groups, in four samples with more than a million people. He found the same three each time and called them *Caring*, *Inquisitiveness* and *Self-Control*. This sample was one of the four, so his analysis can be repeated here: three principal components with a varimax rotation.
+
+```{r mcgrath}
+published <- cbind(
+  Inquisitiveness = c(
+    0.76, 0.73, 0.40, 0.64, 0.64, 0.67, 0.28, 0.12, 0.62, 0.50, 0.32, 0.64,
+    0.19, 0.08, 0.58, 0.02, -0.45, -0.22, 0.16, 0.54, 0.31, 0.53, 0.52, 0.07
+  ),
+  Caring = c(
+    -0.13, 0.19, 0.03, 0.07, 0.12, -0.01, 0.07, 0.49, 0.29, 0.48, 0.72, 0.27,
+    0.61, 0.69, 0.27, 0.68, 0.45, 0.43, 0.04, 0.32, 0.73, 0.43, 0.33, 0.57
+  ),
+  `Self-Control` = c(
+    0.11, 0.22, 0.62, 0.07, 0.46, 0.23, 0.76, 0.61, 0.35, 0.17, 0.10, 0.15,
+    0.23, 0.21, 0.29, 0.09, 0.25, 0.61, 0.70, -0.18, 0.09, 0.35, -0.04, -0.06
+  )
+)
+components <- psych::principal(inventory$scores, nfactors = 3, rotate = "varimax")
+ours <- unclass(components$loadings)
+congruence <- crossprod(published, ours) / sqrt(outer(colSums(published^2), colSums(ours^2)))
+matched <- apply(congruence, 1, which.max)
+generate_number_table(
+  values = data.frame(names(matched), congruence[cbind(1:3, matched)]),
+  headers = c("Published group", "Congruence with this analysis")
+)
+```
+
+```{r mcgrath-values, include=FALSE}
+split_in <- cor(components$scores[, matched["Caring"]], factors$fit$scores[, columns])[1, ]
+names(split_in) <- names(markers)
+```
+
+A congruence of 1 means that the loadings have the same pattern, and these are close to it. The answers are the same as his, so this shows that the scores on this page are right. His other samples show that the three groups hold elsewhere too.
+
+The three groups are not at odds with the four factors. His Caring goes with two of them, the interpersonal strengths (r = `r format_decimal(split_in["Interpersonal"])`) and fairness and restraint (`r format_decimal(split_in["Fairness and restraint"])`). Whether one counts three groups or four depends on how closely one looks, but there are not six.
+
+## The Big Five Behind the Scales
+
+```{r people, include=FALSE}
+domains <- compute_big_five_scores(inventory = inventory, data = df_escs, key = key, scales = scales)
+```
+
+Of the `r nrow(inventory$people)` people, `r sum(complete.cases(domains))` also rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). No item is in both.
+
+```{r big-five, fig.height=6.8}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The strengths overlap with ordinary personality traits. Creativity goes with Intellect (`r format_decimal(b5["Originality/Creativity", "Intellect/Imagination"])`), Perseverance with Conscientiousness (`r format_decimal(b5["Industry/Perseverance", "Conscientiousness"])`) and Kindness with Agreeableness (`r format_decimal(b5["Kindness/Generosity", "Agreeableness"])`). Modesty goes with low Extraversion (`r format_decimal(b5["Modesty/Humility", "Extraversion"])`) and low Intellect (`r format_decimal(b5["Modesty/Humility", "Intellect/Imagination"])`). Spirituality is the strength that the Big Five say least about: they explain `r format_decimal(r2["Spirituality/Religiousness"])` of it.
+
+## Women, Men and Age
+
+```{r differences, fig.height=5.4}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+Women score higher in most strengths that are about other people, above all in Kindness (d = `r format_decimal(d["Kindness/Generosity"])`) and Gratitude (`r format_decimal(d["Gratitude"])`). Men score a little higher in Creativity (`r format_decimal(d["Originality/Creativity"])`) and Perseverance (`r format_decimal(d["Industry/Perseverance"])`). The strengths of one virtue can point in opposite directions: in Temperance, women are higher in Prudence (`r format_decimal(d["Prudence"])`) and men a little in Self-Regulation (`r format_decimal(d["Self-Regulation/Self-Control"])`). Older people are somewhat more prudent (r = `r format_decimal(age["Prudence"])`) and grateful (`r format_decimal(age["Gratitude"])`).
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their scale (%s)", nrow(items), format_range(items$own)),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `Six virtues` = sprintf("Only %d of 24 strengths are closest to their own virtue", sum(nearest == virtue)),
+  Factors = sprintf("%d in this sample, none of them one of the six virtues", dimensions$parallel),
+  `Three broad groups` = sprintf(
+    "Caring, Inquisitiveness and Self-Control come back (congruence %s)",
+    format_range(congruence[cbind(1:3, matched)])
+  ),
+  `Big Five` = sprintf("They explain %s of the strengths", format_range(r2)),
+  `Women and men` = "Women are higher in most strengths that are about other people"
+)
+```
+
+Use the 24 strengths one by one, or in three or four broad groups. The six virtues are a way to think about the strengths, not a way to score them.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+The *congruence* of two columns of loadings, $x_i$ and $y_i$, one for each scale $i$:
+
+$$\phi = \frac{\sum_i x_i \, y_i}{\sqrt{\sum_i x_i^2 \, \sum_i y_i^2}}$$
+
+## References
+
+**Goldberg, L. R., Johnson, J. A., Eber, H. W., Hogan, R., Ashton, M. C., Cloninger, C. R., & Gough, H. G. (2006).** The International Personality Item Pool and the future of public-domain personality measures. *Journal of Research in Personality*, *40*(1), 84-96.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**McGrath, R. E. (2014).** Scale- and item-level factor analyses of the VIA Inventory of Strengths. *Assessment*, *21*(1), 4-14.
+
+**McGrath, R. E. (2015).** Integrating psychological and cultural perspectives on virtue: The hierarchical structure of character strengths. *The Journal of Positive Psychology*, *10*(5), 407-424.
+
+**Peterson, C., & Seligman, M. E. P. (2004).** *Character strengths and virtues: A handbook and classification*. Oxford University Press; American Psychological Association.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+{{< include _escs_source.md >}}
+
+The answers to the VIA items are in a data set of their own:
+
+**Goldberg, L. R. (2018c).** *Perceptions of Personal Qualities (PPQ)* [Data set]. Harvard Dataverse. [doi.org/10.7910/DVN/BTNABX](https://doi.org/10.7910/DVN/BTNABX)

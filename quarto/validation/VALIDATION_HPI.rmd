@@ -1,0 +1,287 @@
+---
+title: "HPI Validation: Do 41 Clusters Form Seven Scales?"
+description: "IPIP version of the Hogan Personality Inventory in the Eugene-Springfield Community Sample: 41 short clusters of items, the seven scales they belong to and the Big Five behind them."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+The Hogan Personality Inventory (HPI; Hogan & Hogan, 1995) was designed around the Big Five, but it divides two of them. Extraversion became *Ambition* and *Sociability*, and Intellect became *Intellectance* and *School Success*. *Adjustment*, *Likeability* and *Prudence* stand for Emotional Stability, Agreeableness and Conscientiousness ([IPIP](https://ipip.ori.org/newFinding_Labeling_IPIP_Scales.htm)).
+
+Each of the seven scales is made of **clusters**: a handful of items about one narrow thing, such as liking parties or keeping one's temper. The HPI calls them homogeneous item composites. The [International Personality Item Pool](https://ipip.ori.org/newHPIKeys.htm) (Goldberg et al., 2006) has a public-domain version of every cluster, and this page validates the 41 that belong to one of the seven scales. **Do the clusters group into the scales they were made for?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(
+  data = df_escs, key = key, scales = scales, inventory = "hpi",
+  domains = c(
+    "Adjustment", "Ambition", "Sociability", "Likeability", "Prudence", "Intellectance",
+    "School Success"
+  )
+)
+```
+
+{{< include _escs.md >}}
+
+Some items belong to more than one cluster. The `r length(unique(inventory$key$code))` different items are therefore counted `r nrow(inventory$key)` times below.
+
+## Item List
+
+<details>
+<summary>Show the items with their scale, cluster and direction</summary>
+
+```{r itemlist, echo=FALSE}
+with(inventory$key, knitr::kable(
+  data.frame(domain, label, ifelse(key == 1, "+", "-"), text),
+  col.names = c("Scale", "Cluster", "Key", "Item")
+))
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its cluster is negative.
+
+```{r keycheck, fig.height=8.4}
+items <- compute_items(inventory = inventory)
+plot_items(items = items, title = "Each item against the rest of its cluster") +
+  ggplot2::labs(x = "correlation with the other items of the cluster")
+```
+
+The correlations go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own cluster than with any other cluster. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_number_table(
+  values = head(items[order(items$own), c("text", "label", "own", "nearest", "other")], 5),
+  headers = c("Item", "Its cluster", "r with the rest of it", "Closest other cluster", "r with that cluster")
+)
+```
+
+The items were chosen because the answers went along with the original cluster. That is not the same as being about it. Two of the six items of Math Ability are about comforting others (reversed). No Somatic Complaints asks about being afraid, desperate or easily hurt, but not about physical complaints.
+
+## Reliability
+
+```{r reliability, fig.height=8.2}
+reliability <- compute_reliability(inventory = inventory)
+plot_comparison(
+  values = with(reliability, data.frame(
+    label,
+    `IPIP cluster (this sample)` = alpha, `HPI cluster (published)` = original_alpha, check.names = FALSE
+  )),
+  x = "Cronbach's alpha", title = "Reliability of the IPIP and the original clusters"
+)
+```
+
+<details>
+<summary>Show the reliability of the `r nrow(reliability)` clusters</summary>
+
+```{r reliability-table, echo=FALSE}
+generate_number_table(
+  values = reliability[, c(
+    "label", "items", "alpha", "omega", "published", "original_alpha", "r_original", "r_corrected"
+  )],
+  headers = c(
+    "Cluster", "Items", "Alpha", "Omega", "Published alpha", "Original alpha", "r with original", "Corrected r"
+  )
+)
+```
+
+</details>
+
+*Alpha* and *omega* come from this sample, *published alpha* from the IPIP site. *Original alpha* is the published reliability of the original cluster, *r with original* the correlation of the two clusters in this sample, as published, and *corrected r* the same correlation without the unreliability of the two clusters (see [Formulas](#formulas)).
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+r_items <- mean(reliability$mean_r)
+short <- 6 * r_items / (1 + 5 * r_items)
+long <- 10 * r_items / (1 + 9 * r_items)
+weak <- sort(alpha)[1:3]
+```
+
+A cluster has only `r min(reliability$items)` to `r max(reliability$items)` items, and that limits its alpha. The items of a cluster correlate `r format_decimal(r_items)` with each other on average. Six such items give an alpha of `r format_decimal(short)`, and ten would give `r format_decimal(long)`. Even so, the IPIP clusters are more reliable than the original ones on average (`r format_decimal(mean(alpha))` and `r format_decimal(mean(reliability$original_alpha))`). But `r names(weak)[1]` (`r format_decimal(weak[1])`), `r names(weak)[2]` (`r format_decimal(weak[2])`) and `r names(weak)[3]` (`r format_decimal(weak[3])`) are too unreliable to say anything about one person.
+
+## Do 41 Clusters Form Seven Scales?
+
+### The closest scale
+
+The score of a scale is the mean of its clusters. Each cluster is correlated with the seven scales, but first the cluster itself and the items it shares with other clusters are taken out of them, so that no answer is compared with itself. If the clusters group as planned, each one is closest to its own scale.
+
+```{r closeness, fig.height=8.8}
+home <- inventory$scales$domain
+groups <- split(inventory$scales$label, factor(home, levels = unique(home)))
+closeness <- t(sapply(inventory$scales$label, function(cluster) {
+  codes <- inventory$key$code[inventory$key$label == cluster]
+  r <- sapply(groups, function(scale) {
+    parts <- sapply(setdiff(scale, cluster), function(other) {
+      columns <- inventory$key$label == other & !inventory$key$code %in% codes
+      return(rowMeans(inventory$items[, columns], na.rm = TRUE))
+    })
+    return(cor(inventory$scores[[cluster]], rowMeans(parts)))
+  })
+  return(r)
+}))
+plot_loadings(
+  loadings = closeness, groups = home, title = "Each cluster and the seven scales", threshold = 0.4, name = "r"
+)
+```
+
+```{r closest, echo=FALSE}
+nearest <- colnames(closeness)[apply(closeness, 1, which.max)]
+stray <- nearest != home
+stay <- table(factor(home[!stray], levels = names(groups)))
+elsewhere <- sapply(names(groups), function(scale) {
+  x <- stray & home == scale
+  return(paste0(rownames(closeness)[x], rep(" (", sum(x)), nearest[x], rep(")", sum(x)), collapse = ", "))
+})
+generate_number_table(
+  values = data.frame(names(groups), lengths(groups), as.vector(stay), elsewhere),
+  headers = c("Scale", "Clusters", "Closest to it", "Closest to another scale")
+)
+```
+
+```{r closeness-values, include=FALSE}
+scores <- as.data.frame(sapply(groups, function(scale) rowMeans(inventory$scores[, scale])))
+r <- cor(scores)
+work <- c("Moralistic", "Mastery")
+holding <- c("Not Spontaneous", "Impulse Control", "Avoids Trouble")
+twice <- with(inventory$key, intersect(code[label == "Education"], code[label == "Good Memory"]))
+```
+
+They group in part: `r sum(!stray)` of the 41 clusters are closest to their own scale. The rest shows where the borders are weak.
+
+- Adjustment and Ambition correlate `r format_decimal(r["Adjustment", "Ambition"])`. People who are calm are also confident, and clusters such as No Depression or No Guilt could belong to either.
+- Prudence has two sides. Not Spontaneous, Impulse Control and Avoids Trouble are about holding back. Moralistic and Mastery are about getting work done, and they correlate only `r format_range(cor(inventory$scores[work], inventory$scores[holding]))` with the first three.
+- Not Autonomous, the wish to be liked, belongs nowhere. None of its correlations with the seven scales is above `r format_decimal(max(abs(closeness["Not Autonomous", ])))` in size.
+
+### Seven factors
+
+```{r factors}
+set.seed(1)
+dimensions <- compute_dimensions(scores = inventory$scores)
+factors <- compute_factors(scores = inventory$scores, factors = 7, groups = home)
+```
+
+```{r factor-values, include=FALSE}
+hits <- tapply(factors$own, factor(home, names(groups)), sum)
+```
+
+A factor analysis says the same. Parallel analysis (Horn, 1965) keeps `r dimensions$parallel` factors and the minimum average partial test `r dimensions$map`, so seven is a fair number. But only `r sum(factors$own)` of the 41 clusters have their largest loading on the factor of their own scale. Ambition is the one scale whose `r hits["Ambition"]` clusters all stay together. School Success gets some help here, because a factor analysis can't leave out shared items: Education and Good Memory have `r length(twice)` items in common.
+
+### A shorter way
+
+The IPIP also has one 10-item scale for each of the seven HPI scales.
+
+```{r short-scales, echo=FALSE}
+primary <- compute_inventory(
+  data = df_escs, key = key, scales = scales, inventory = "hpi", domains = "Primary scales"
+)
+primary$scores <- primary$scores[match(inventory$people$id, primary$people$id), ]
+with_clusters <- sapply(seq_along(groups), function(i) {
+  codes <- primary$key$code[primary$key$label == primary$scales$label[i]]
+  parts <- sapply(groups[[i]], function(other) {
+    columns <- inventory$key$label == other & !inventory$key$code %in% codes
+    return(rowMeans(inventory$items[, columns], na.rm = TRUE))
+  })
+  return(cor(primary$scores[[i]], rowMeans(parts), use = "complete.obs"))
+})
+ten <- compute_reliability(inventory = primary)
+generate_number_table(
+  values = data.frame(ten$original, ten$label, ten$alpha, ten$original_alpha, ten$r_original, with_clusters),
+  headers = c("HPI scale", "10-item scale", "Alpha", "Original alpha", "r with original", "r with its clusters")
+)
+```
+
+The last column leaves out the items that the short scale shares with the clusters. With `r nrow(primary$key)` items instead of `r length(unique(inventory$key$code))`, the short scales are about as reliable as the original ones, and they correlate `r format_range(with_clusters)` with the clusters.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores. Here, as above, a scale is the mean of its clusters.
+
+```{r big-five, fig.height=3.6}
+seven <- inventory
+seven$scores <- scores
+seven$key$label <- seven$key$domain
+seven$scales <- data.frame(label = names(groups), domain = names(groups))
+big_five <- compute_big_five(inventory = seven, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The design of the HPI is easy to see. Adjustment goes with Emotional Stability (`r format_decimal(b5["Adjustment", "Emotional Stability"])`), Likeability with Agreeableness (`r format_decimal(b5["Likeability", "Agreeableness"])`) and Prudence with Conscientiousness (`r format_decimal(b5["Prudence", "Conscientiousness"])`). The two halves of Extraversion differ. Sociability goes with Extraversion above all (`r format_decimal(b5["Sociability", "Extraversion"])`), while Ambition is a mixture of Extraversion (`r format_decimal(b5["Ambition", "Extraversion"])`), Emotional Stability (`r format_decimal(b5["Ambition", "Emotional Stability"])`) and Intellect (`r format_decimal(b5["Ambition", "Intellect/Imagination"])`). Intellectance (`r format_decimal(b5["Intellectance", "Intellect/Imagination"])`) and School Success (`r format_decimal(b5["School Success", "Intellect/Imagination"])`) both go with Intellect.
+
+## Women, Men and Age
+
+```{r differences, fig.height=8.2}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+The clusters of one scale don't always point the same way. In Intellectance, men are higher in Intellectual Games (d = `r format_decimal(d["Intellectual Games"])`) and Thrill-Seeking (`r format_decimal(d["Thrill-Seeking"])`), and women in Culture (`r format_decimal(d["Culture"])`). In School Success, men are higher in Math Ability (`r format_decimal(d["Math Ability"])`) and women in Reading (`r format_decimal(d["Reading"])`). Likeability is the exception: in all five of its clusters, women have the higher mean.
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All items correlate with their cluster (%s)", format_range(items$own)),
+  Reliability = sprintf(
+    "Alpha %s for the clusters, %s for the 10-item scales", format_range(alpha), format_range(ten$alpha)
+  ),
+  `Same as the original` = sprintf("Corrected correlations %s for the clusters", format_range(corrected)),
+  `Closest scale` = sprintf("%d of 41 clusters are closest to their own scale", sum(!stray)),
+  `Seven factors` = sprintf("%d of 41 clusters load on the factor of their own scale", sum(factors$own)),
+  `Big Five` = paste(
+    "Four scales follow one domain each; Intellectance and School Success share Intellect;",
+    "Ambition mixes three"
+  ),
+  `Women and men` = "Opposite differences inside Intellectance and School Success"
+)
+```
+
+Use the clusters to compare groups of people, not to describe one person. When you want the seven scales, take the 10-item versions: they save two thirds of the items.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+The alpha of $k$ items that correlate $\bar{r}$ with each other on average:
+
+$$\alpha = \frac{k\,\bar{r}}{1 + (k - 1)\,\bar{r}}$$
+
+## References
+
+**Goldberg, L. R., Johnson, J. A., Eber, H. W., Hogan, R., Ashton, M. C., Cloninger, C. R., & Gough, H. G. (2006).** The International Personality Item Pool and the future of public-domain personality measures. *Journal of Research in Personality*, *40*(1), 84-96.
+
+**Hogan, R., & Hogan, J. (1995).** *Hogan Personality Inventory manual* (2nd ed.). Hogan Assessment Systems.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+{{< include _escs_source.md >}}

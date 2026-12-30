@@ -1,0 +1,213 @@
+---
+title: "BFAS Validation: Two Aspects in Every Domain?"
+description: "The Big Five Aspect Scales in the Eugene-Springfield Community Sample: reliability, one factor or two in each domain, and the sex differences that the domains hide."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+The Big Five are broad, and facets are narrow. DeYoung, Quilty and Peterson (2007) found a level in between: each of the five domains has two parts, which they called **aspects**. Neuroticism is *Volatility* and *Withdrawal*, Agreeableness *Compassion* and *Politeness*, Conscientiousness *Industriousness* and *Orderliness*, Extraversion *Enthusiasm* and *Assertiveness*, and the fifth domain *Intellect* and *Openness*. Their questionnaire, the **Big Five Aspect Scales** (BFAS), measures each aspect with ten IPIP items. The [IPIP site](https://ipip.ori.org/BFASKeys.htm) has the key.
+
+**Does every domain split in two, and what do the aspects show that the five domains don't?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "bfas")
+```
+
+{{< include _escs.md >}}
+
+The aspects were found partly in this sample. Four of the 100 items were not given to it. Two have no replacement, so Enthusiasm and Assertiveness have nine items here. For the other two, the opposite item takes their place and is reversed: *Put people under pressure* in Politeness and *Am rarely aware of the natural beauty in the environment* in Openness.
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=4}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+## Reliability
+
+```{r reliability}
+reliability <- compute_reliability(inventory = inventory)
+generate_reliability_table(reliability = reliability, r_header = "r with factor")
+```
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+*Alpha* and *omega* come from this sample (see [Formulas](#formulas)), *published alpha* from the IPIP site. The last column is the published correlation with the factor that the scale stands for.
+
+## Two Aspects in Every Domain?
+
+### One factor or two
+
+For each domain, a confirmatory model with one factor for all of its items is compared with a model of two correlated factors, one per aspect.
+
+```{r cfa, fig.height=2.9}
+aspects <- split(inventory$key$code, factor(inventory$key$label, levels = inventory$scales$label))
+pairs <- split(
+  inventory$scales$label, factor(inventory$scales$domain, levels = unique(inventory$scales$domain))
+)
+domains <- do.call(rbind, lapply(names(pairs), function(domain) {
+  codes <- aspects[pairs[[domain]]]
+  one <- compute_cfa(inventory = inventory, factors = list(domain = unlist(codes)))
+  two <- compute_cfa(inventory = inventory, factors = codes)
+  return(data.frame(
+    domain = domain, one = one$fit["cfi"], two = two$fit["cfi"], r = two$phi[1, 2],
+    bic = round(one$fit["bic"] - two$fit["bic"])
+  ))
+}))
+plot_comparison(
+  values = setNames(domains[, 1:3], c("domain", "one factor", "two aspects")), x = "CFI",
+  title = "Fit of the two models"
+)
+```
+
+```{r cfa-table, echo=FALSE}
+generate_number_table(
+  values = domains, headers = c(
+    "Domain", "CFI, one factor", "CFI, two aspects", "Correlation of the aspects",
+    "BIC, one minus two"
+  )
+)
+```
+
+Every domain splits. Two factors fit much better than one in all five, by `r min(domains$bic)` BIC points or more. The aspects of a domain correlate `r format_range(domains$r)` without unreliability: they belong together, but they are far from being the same thing. Neuroticism is the most united domain, `r domains$domain[which.min(domains$r)]` the least.
+
+### Neighbors across the borders
+
+```{r correlations, fig.height=5.6}
+plot_correlations(
+  scores = inventory$scores, groups = inventory$scales$domain,
+  title = "Correlations between the ten aspects"
+)
+```
+
+```{r correlation-values, include=FALSE}
+r <- cor(inventory$scores)
+```
+
+If the domains were all that mattered, every aspect would be closest to its own partner. Four are closer to an aspect of another domain:
+
+- Industriousness goes more with low Withdrawal (`r format_decimal(r["Industriousness", "Withdrawal"])`) than with Orderliness (`r format_decimal(r["Industriousness", "Orderliness"])`). People who are easily discouraged finish less.
+- Enthusiasm goes with Compassion (`r format_decimal(r["Enthusiasm", "Compassion"])`) a little more than with Assertiveness (`r format_decimal(r["Enthusiasm", "Assertiveness"])`). Both are about liking people.
+- Assertiveness and Intellect are each other's nearest neighbor (`r format_decimal(r["Assertiveness", "Intellect"])`). Both are about confidence.
+
+### Five factors from ten aspects
+
+```{r loadings, fig.height=4.8}
+factors <- compute_factors(scores = inventory$scores, factors = 5, groups = inventory$scales$domain)
+plot_loadings(
+  loadings = factors$loadings, groups = inventory$scales$domain,
+  title = "Five factors of the ten aspects"
+)
+```
+
+```{r loading-values, include=FALSE}
+assertive <- factors$loadings["Assertiveness", ]
+```
+
+Still, the five domains come back when the ten aspects are analyzed together: `r sum(factors$own)` of them have their largest loading on the factor of their own domain. Assertiveness is the one that doesn't. It splits between low Agreeableness (`r format_decimal(assertive["Agreeableness"])`), Extraversion (`r format_decimal(assertive["Extraversion"])`) and Conscientiousness (`r format_decimal(assertive["Conscientiousness"])`).
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=5.2}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The 100 items of the IPIP lean toward one side of some domains. Their Agreeableness is mostly Compassion (`r format_decimal(b5["Compassion", "Agreeableness"])`, Politeness `r format_decimal(b5["Politeness", "Agreeableness"])`) and their Intellect/Imagination mostly Intellect (`r format_decimal(b5["Intellect", "Intellect/Imagination"])`, Openness `r format_decimal(b5["Openness", "Intellect/Imagination"])`). Two tests that both say "Agreeableness" can therefore measure different halves of it.
+
+## Women, Men and Age
+
+```{r differences, fig.height=3.6}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+The aspects are most useful here. In Extraversion, women score higher in Enthusiasm (d = `r format_decimal(d["Enthusiasm"])`) and men, if anything, in Assertiveness (`r format_decimal(d["Assertiveness"])`). In the fifth domain, women are higher in Openness (`r format_decimal(d["Openness"])`) and men in Intellect (`r format_decimal(d["Intellect"])`). In Neuroticism, only Withdrawal differs (`r format_decimal(d["Withdrawal"])`, Volatility `r format_decimal(d["Volatility"])`). A score for the whole domain adds such opposites up and finds next to nothing.
+
+Weisberg, DeYoung and Hirsh (2011) compared the ten aspects in a larger sample. Nine of the ten results agree in direction, including the lack of a difference in Industriousness. The exception is Volatility, where women scored higher in their sample and there is no difference in this one.
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf(
+    "All %d items correlate with their aspect (%s)", nrow(items), format_range(items$own)
+  ),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `One factor or two` = sprintf("Two in all five domains; the aspects correlate %s", format_range(domains$r)),
+  `Neighbors` = "Industriousness, Enthusiasm, Assertiveness and Intellect are closest to an aspect of another domain",
+  `Five factors` = sprintf("%d of 10 aspects load on their own domain; Assertiveness splits", sum(factors$own)),
+  `Women and men` = "Opposite differences within Extraversion and within Openness/Intellect"
+)
+```
+
+Every domain has two parts, and they can point in opposite directions. When a result about a domain is weak or surprising, look at its two aspects.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_fit.md >}}
+
+A *confirmatory* model fixes most of the loadings at zero: here each item may load on one factor only. The models are fitted with [lavaan](https://lavaan.ugent.be/) to the people who answered every item. The robust versions of CFI, TLI and RMSEA allow for answers that aren't normally distributed.
+
+## References
+
+**DeYoung, C. G., Quilty, L. C., & Peterson, J. B. (2007).** Between facets and domains: 10 aspects of the Big Five. *Journal of Personality and Social Psychology*, *93*(5), 880-896.
+
+**Hu, L., & Bentler, P. M. (1999).** Cutoff criteria for fit indexes in covariance structure analysis: Conventional criteria versus new alternatives. *Structural Equation Modeling*, *6*(1), 1-55.
+
+**Weisberg, Y. J., DeYoung, C. G., & Hirsh, J. B. (2011).** Gender differences in personality across the ten aspects of the Big Five. *Frontiers in Psychology*, *2*, 178.
+
+{{< include _escs_source.md >}}

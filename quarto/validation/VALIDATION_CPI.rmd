@@ -1,0 +1,242 @@
+---
+title: "CPI Validation: What Do 33 Scales Share?"
+description: "IPIP version of the California Psychological Inventory in the Eugene-Springfield Community Sample: reliability, scales that can hardly be told apart and the five factors behind them."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+The California Psychological Inventory (CPI) describes people in everyday terms. Gough (1996) called them **folk concepts**: traits such as responsibility, sociability or tolerance, which people have in mind anyway when they talk about each other. The inventory has 20 folk scales in four groups (interpersonal, normative, intellectual and personal style), three broad scales called *vectors*, and special purpose scales that were added over the years, for example to find good managers.
+
+This page validates the public-domain version from the [International Personality Item Pool](https://ipip.ori.org/newCPIKey.htm) (Goldberg et al., 2006), 332 items in 33 scales. No item belongs to two scales. Most scales have another name than the original: Happiness, for example, stands for the CPI scale Managerial Potential. **Do 33 scales say 33 different things about a person, and if not, what do they share?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "cpi")
+```
+
+{{< include _escs.md >}}
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=7}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+Half of the items are closer to another scale than to their own. That is the first sign that the scales overlap, although they have no item in common.
+
+## Reliability
+
+```{r reliability, fig.height=7}
+reliability <- compute_reliability(inventory = inventory)
+plot_reliability(reliability = reliability, original = "CPI")
+```
+
+<details>
+<summary>Show the reliability of the `r nrow(reliability)` scales</summary>
+
+```{r reliability-table, echo=FALSE}
+generate_reliability_table(reliability = reliability)
+```
+
+</details>
+
+*Alpha* and *omega* come from this sample, *published alpha* from the IPIP site. *Original alpha* is the published reliability of the original scale, *r with original* the correlation of the two scales in this sample, as published, and *corrected r* the same correlation without the unreliability of the two scales (see [Formulas](#formulas)).
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+On average the IPIP scales are as reliable as the original ones (`r format_decimal(mean(alpha))` and `r format_decimal(mean(reliability$original_alpha))`). Responsibility (`r format_decimal(corrected["Responsibility"])`) and Good-Nature (`r format_decimal(corrected["Good-Nature"])`) have the lowest corrected correlations, so they differ most from the scales they stand for.
+
+## What Do 33 Scales Share?
+
+### Pairs that can hardly be told apart
+
+```{r pairs}
+r <- cor(inventory$scores)
+true_r <- r / sqrt(outer(alpha, alpha))
+below <- lower.tri(r)
+pairs <- data.frame(
+  first = colnames(r)[col(r)[below]], second = rownames(r)[row(r)[below]],
+  r = r[below], corrected = true_r[below]
+)
+pairs <- pairs[order(-abs(pairs$corrected)), ]
+```
+
+```{r pairs-table, echo=FALSE}
+original <- with(inventory$scales, setNames(original, label))
+top <- head(pairs, 8)
+generate_number_table(
+  values = data.frame(top$first, original[top$first], top$second, original[top$second], top$r, top$corrected),
+  headers = c("Scale", "CPI scale", "Second scale", "CPI scale", "r", "Corrected r")
+)
+```
+
+The corrected r is the correlation of two scales without their unreliability. For `r pairs$first[1]` and `r pairs$second[1]` it is `r format_decimal(pairs$corrected[1])`. A correlation can't be higher than 1, but the correction divides by the reliability, and alpha tends to be a little too low. The result can then end up above 1. Read it like this: apart from error, the two scales put people in the same order.
+
+Of all `r nrow(pairs)` pairs, `r sum(abs(pairs$corrected) > 0.85)` are above .85. `r names(which.max(table(unlist(pairs[abs(pairs$corrected) > 0.85, 1:2]))))` is in `r max(table(unlist(pairs[abs(pairs$corrected) > 0.85, 1:2])))` of them.
+
+### What each scale adds
+
+How much does a scale say that the other 32 don't? The other scales predict each scale in a regression. The share of its variance that they explain together is set against its alpha, the share that is reliable.
+
+```{r own-variance, fig.height=6.8}
+shared <- sapply(inventory$scales$label, function(label) {
+  others <- as.matrix(inventory$scores[, inventory$scales$label != label])
+  return(summary(lm(inventory$scores[[label]] ~ others))$adj.r.squared)
+})
+own <- sort(alpha - shared)
+plot_comparison(
+  values = data.frame(
+    scale = names(own), `explained by the other 32 scales` = shared[names(own)],
+    `reliable (alpha)` = alpha[names(own)], check.names = FALSE
+  ),
+  x = "share of the variance", title = "What a scale shares with the others and what is left"
+)
+```
+
+The distance between the two points is what is left for the scale itself. At the top there is almost nothing left: the other scales already contain what `r format_list(names(own)[1:5])` say. At the bottom, `r names(own)[33]` (`r format_decimal(own[33])`) and `r names(own)[32]` (`r format_decimal(own[32])`) add most. Political views and tidiness hardly come up in the other scales.
+
+All of this is about the IPIP versions. The scales of the CPI itself may overlap more or less than these.
+
+### Five factors
+
+```{r nfactors, fig.height=3.2}
+set.seed(1)
+dimensions <- compute_dimensions(scores = inventory$scores)
+plot_dimensions(dimensions = dimensions)
+```
+
+The first `r dimensions$parallel` eigenvalues are above those of random data (parallel analysis; Horn, 1965), and the minimum average partial test stops at `r dimensions$map` too. The next plot has the loadings of the scales on five factors. Each factor is named after the Big Five domain it correlates with most.
+
+```{r factors, fig.height=7.8}
+big <- compute_big_five_scores(
+  inventory = inventory, data = df_escs, key = key, scales = scales, exclude = inventory$key$code
+)
+factors <- compute_factors(scores = inventory$scores, factors = 5, reference = big)
+loadings <- factors$loadings
+largest <- colnames(loadings)[apply(abs(loadings), 1, which.max)]
+position <- order(match(largest, colnames(loadings)), -apply(abs(loadings), 1, max))
+plot_loadings(
+  loadings = loadings[position, ], groups = largest[position], title = "Five factors of the 33 scales"
+)
+```
+
+```{r factor-values, include=FALSE}
+left <- sum(key$inventory == "big5domain20" & !key$code %in% inventory$key$code)
+interpersonal <- largest[inventory$scales$domain == "Interpersonal"]
+```
+
+The names fit: every factor correlates `r format_range(diag(factors$match))` with its Big Five domain. These values are on the low side, because the items that the CPI scales share with the Big Five are left out, and only `r left` of the 100 remain. So the 33 scales are mostly combinations of the Big Five.
+
+- **Emotional Stability** has the most scales: `r sum(largest == "Emotional Stability")` of the 33 have their largest loading on it, with names as different as Optimism, Good-Nature, Calmness, Happiness and Forcefulness.
+- The four groups of folk scales are not the factors. The `r length(interpersonal)` interpersonal scales, for example, have their largest loadings on `r length(unique(interpersonal))` different factors.
+- Self-Control is not where its name suggests. It is low Extraversion (`r format_decimal(loadings["Self-Control", "Extraversion"])`) before it is Conscientiousness (`r format_decimal(loadings["Self-Control", "Conscientiousness"])`): the items ask about being loud, wild or demanding.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=8.4}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+On average the five domains explain `r format_decimal(mean(r2))` of a scale. They explain least of Liberalism (`r format_decimal(r2["Liberalism"])`) and Timidity (`r format_decimal(r2["Timidity"])`). Timidity is about avoiding danger and keeping to the rules.
+
+## Women, Men and Age
+
+```{r differences, fig.height=6.8}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+The two largest differences are in Sentimentality (d = `r format_decimal(d["Sentimentality"])`) and Timidity (`r format_decimal(d["Timidity"])`). Both stand for CPI scales called Femininity, so this is no surprise. Men are higher in Dominance (`r format_decimal(d["Dominance"])`), which stands for the Narcissism scale of the CPI, and in Forcefulness (`r format_decimal(d["Forcefulness"])`), which stands for Masculinity. Older people are higher in Self-Control (r = `r format_decimal(age["Self-Control"])`) and Stability (`r format_decimal(age["Stability"])`) and lower in Dominance (`r format_decimal(age["Dominance"])`).
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their scale (%s)", nrow(items), format_range(items$own)),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `Same as the original` = sprintf(
+    "Corrected correlations %s; Responsibility is the weakest", format_range(corrected)
+  ),
+  Overlap = sprintf(
+    "%d of %d pairs correlate above .85 without their unreliability",
+    sum(abs(pairs$corrected) > 0.85), nrow(pairs)
+  ),
+  `What a scale adds` = sprintf(
+    "%s add almost nothing to the others; %s add most",
+    format_list(names(own)[1:5]), format_list(names(own)[33:32])
+  ),
+  Factors = sprintf("%d factors, which are the Big Five", dimensions$parallel),
+  `Women and men` = "Large differences in the two scales that stand for Femininity"
+)
+```
+
+Read a profile of these scales as five results and a few details, not as 33 results. Low scores in Happiness, Optimism, Security and Calmness are one finding that shows up four times.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+## References
+
+**Goldberg, L. R., Johnson, J. A., Eber, H. W., Hogan, R., Ashton, M. C., Cloninger, C. R., & Gough, H. G. (2006).** The International Personality Item Pool and the future of public-domain personality measures. *Journal of Research in Personality*, *40*(1), 84-96.
+
+**Gough, H. G. (1996).** *CPI manual* (3rd ed.). Consulting Psychologists Press.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+{{< include _escs_source.md >}}

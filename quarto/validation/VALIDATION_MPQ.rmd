@@ -1,0 +1,254 @@
+---
+title: "MPQ Validation: Three Superfactors or Four?"
+description: "IPIP version of the Multidimensional Personality Questionnaire (MPQ) in the Eugene-Springfield Community Sample: reliability, three or four superfactors, and the place of joy among them."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+Tellegen's Multidimensional Personality Questionnaire (MPQ; Tellegen & Waller, 2008) measures 11 traits. Most of them belong to one of three broad traits, the superfactors:
+
+- **Positive Emotionality:** Wellbeing, Social Potency, Achievement and Social Closeness. High scorers enjoy life, people and work.
+- **Negative Emotionality:** Stress Reaction, Aggression and Alienation. High scorers are easily upset and feel mistreated.
+- **Constraint:** Control, Harmavoidance and Traditionalism. High scorers are careful, avoid danger and respect rules.
+
+Absorption, getting lost in thoughts and impressions, stands apart. There is also a version with four superfactors. It splits Positive Emotionality into an **agentic** half, about influence and success (Social Potency and Achievement), and a **communal** half, about joy and company (Wellbeing and Social Closeness).
+
+This page validates the public-domain version from the [International Personality Item Pool](https://ipip.ori.org/newMPQKey.htm) (Goldberg et al., 2006). It has a scale for each trait and a twelfth, Unlikely Virtues, that catches answers too good to be true. The scales have names of their own, so the plots of the factors give the MPQ name in brackets. **Are there three superfactors or four?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "mpq")
+```
+
+{{< include _escs.md >}}
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=4.4}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+All five are from Unlikely Virtues. Its items describe people who are too good to be true and have little else in common, so weak correlations are no surprise.
+
+## Reliability
+
+```{r reliability, fig.height=3.8}
+reliability <- compute_reliability(inventory = inventory)
+plot_reliability(reliability = reliability, original = "MPQ")
+```
+
+```{r reliability-table, echo=FALSE}
+generate_reliability_table(reliability = reliability)
+```
+
+*Alpha* and *omega* come from this sample, *published alpha* from the IPIP site. *Original alpha* is the published reliability of the original scale, *r with original* the correlation of the two scales in this sample, as published, and *corrected r* the same correlation without the unreliability of the two scales (see [Formulas](#formulas)).
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+The IPIP scales of the 11 traits have ten items where the originals have 19 to 34, and most are a little less reliable. Two are only loosely related to their originals: Distrust to Alienation (corrected r = `r format_decimal(corrected["Distrust"])`) and Risk-Avoidance to Harmavoidance (`r format_decimal(corrected["Risk-Avoidance"])`).
+
+## Three Superfactors or Four?
+
+### How many factors
+
+Unlikely Virtues is left out of the factor analyses, because it checks the answers and doesn't measure a trait.
+
+```{r nfactors}
+traits <- inventory$scales[inventory$scales$domain != "Validity", ]
+scores <- inventory$scores[, traits$label]
+names(scores) <- paste0(traits$label, " (", sub(" \\([A-Z]+\\)$", "", traits$original), ")")
+set.seed(1)
+dimensions <- compute_dimensions(scores = scores, maximum = 6)
+generate_fit_table(dimensions = dimensions)
+```
+
+```{r fit-values, include=FALSE}
+fits <- dimensions$fits
+```
+
+Parallel analysis (Horn, 1965) keeps `r dimensions$parallel` factors, and the minimum average partial test, a stricter rule here, only `r dimensions$map`. (The tests and the measures of fit are explained under [Formulas](#formulas).) By the fit of the models, three are too few: a fourth factor raises the TLI from `r format_decimal(fits$tli[3])` to `r format_decimal(fits$tli[4])` and lowers the BIC by `r round(fits$bic[3] - fits$bic[4])` points. The fifth adds less. So both answers are worth a look.
+
+### Three factors
+
+```{r three, fig.height=4.2}
+three <- compute_factors(scores = scores, factors = 3, groups = traits$domain)
+plot_loadings(loadings = three$loadings, groups = traits$domain, title = "Three factors of the 11 scales")
+```
+
+```{r three-values, include=FALSE}
+l3 <- three$loadings
+rownames(l3) <- traits$label
+```
+
+Negative Emotionality is clear, and Constraint is mostly Planfulness (`r format_decimal(l3["Planfulness", "Constraint"])`). Positive Emotionality falls apart. Power-Seeking (`r format_decimal(l3["Power-Seeking", "Positive Emotionality"])`) and Achievement-Seeking (`r format_decimal(l3["Achievement-Seeking", "Positive Emotionality"])`) are on its factor. Joyfulness (`r format_decimal(l3["Joyfulness", "Negative Emotionality"])`) and Friendliness (`r format_decimal(l3["Friendliness", "Negative Emotionality"])`) are the opposite of Negative Emotionality instead.
+
+### Four factors
+
+```{r four, fig.height=4.4}
+halves <- traits$domain
+halves[traits$label %in% c("Power-Seeking", "Achievement-Seeking")] <- "Agentic"
+halves[traits$label %in% c("Joyfulness", "Friendliness")] <- "Communal"
+four <- compute_factors(scores = scores, factors = 4, groups = halves)
+plot_loadings(loadings = four$loadings, groups = halves, title = "Four factors of the 11 scales")
+```
+
+```{r four-values, include=FALSE}
+l4 <- four$loadings
+rownames(l4) <- traits$label
+```
+
+Now the two halves have a factor each, as the version with four superfactors says. The agentic factor is Power-Seeking (`r format_decimal(l4["Power-Seeking", "Agentic"])`) and Achievement-Seeking (`r format_decimal(l4["Achievement-Seeking", "Agentic"])`), with Risk-Avoidance at the other end (`r format_decimal(l4["Risk-Avoidance", "Agentic"])`). The communal factor is Friendliness (`r format_decimal(l4["Friendliness", "Communal"])`) against Distrust (`r format_decimal(l4["Distrust", "Communal"])`). Joyfulness leans toward it (`r format_decimal(l4["Joyfulness", "Communal"])`), but it stays the opposite of Negative Emotionality (`r format_decimal(l4["Joyfulness", "Negative Emotionality"])`).
+
+### What one total would mix up
+
+```{r totals, fig.height=3.8}
+totals <- sapply(c("Communal", "Agentic", "Negative Emotionality", "Constraint"), function(half) {
+  return(rowMeans(scores[, halves == half]))
+})
+plot_correlations(scores = as.data.frame(totals), title = "Correlations between the four totals")
+```
+
+```{r total-values, include=FALSE}
+r <- cor(totals)
+```
+
+If Positive Emotionality were one thing, its two halves would have most to do with each other. They correlate `r format_decimal(r["Agentic", "Communal"])`. The communal half is closer to low Negative Emotionality (`r format_decimal(r["Communal", "Negative Emotionality"])`), which the agentic half has little to do with (`r format_decimal(r["Agentic", "Negative Emotionality"])`). A total of the four scales adds up two things that behave differently.
+
+### Is Joyfulness joy, or the lack of distress?
+
+In the MPQ, positive and negative feelings are two separate traits. Here Joyfulness and Emotional Instability correlate `r format_decimal(cor(inventory$scores)["Joyfulness", "Emotional Instability"])`. One reason is the wording. The original Wellbeing scale has 22 items about feeling good and only one that is reversed ([comparison table](https://ipip.ori.org/newMPQTable.htm)). The IPIP scale has five of each, and its reversed items are about feeling blue, bad moods and a dark outlook.
+
+```{r joy}
+joy <- inventory$key$label == "Joyfulness"
+parts <- sapply(c(`Five positive items` = 1, `Five reversed items` = -1), function(direction) {
+  return(rowMeans(inventory$items[, joy & inventory$key$key == direction], na.rm = TRUE))
+})
+others <- c("Emotional Instability", "Distrust", "Friendliness", "Power-Seeking")
+closeness <- cor(parts, inventory$scores[, others])
+generate_number_table(
+  values = data.frame(rownames(closeness), closeness),
+  headers = c("Half of Joyfulness", others)
+)
+```
+
+```{r joy-values, include=FALSE}
+positive <- scores
+positive[[1]] <- parts[, "Five positive items"]
+joy3 <- compute_factors(scores = positive, factors = 3, groups = traits$domain)$loadings[1, ]
+communal <- cor(rowMeans(positive[, halves == "Communal"]), totals[, "Negative Emotionality"])
+```
+
+The reversed items correlate `r format_decimal(closeness[2, "Emotional Instability"])` with Emotional Instability, the positive ones `r format_decimal(closeness[1, "Emotional Instability"])`. The wording is only a part of it, though. With the positive items alone, Joyfulness still goes more with low Negative Emotionality (`r format_decimal(joy3["Negative Emotionality"])` in a three-factor solution) than with Positive Emotionality (`r format_decimal(joy3["Positive Emotionality"])`), and the communal half still correlates `r format_decimal(communal)` with Negative Emotionality.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=5.4}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The halves differ here too. Power-Seeking and Achievement-Seeking go with Extraversion, Intellect and Conscientiousness, Joyfulness and Friendliness with Extraversion, Agreeableness and Emotional Stability. The Big Five explain least of Risk-Avoidance (`r format_decimal(r2["Risk-Avoidance"])`) and Conservatism (`r format_decimal(r2["Conservatism"])`).
+
+## Women, Men and Age
+
+```{r differences, fig.height=4}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+The largest difference is in Risk-Avoidance, where women score higher (d = `r format_decimal(d["Risk-Avoidance"])`). Men score higher in Belligerence (`r format_decimal(d["Belligerence"])`). Achievement-Seeking (r = `r format_decimal(age["Achievement-Seeking"])`) and Belligerence (`r format_decimal(age["Belligerence"])`) are lower in older people.
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their scale (%s)", nrow(items), format_range(items$own)),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `Same as the original` = sprintf(
+    "Corrected correlations %s; Distrust and Risk-Avoidance are the weakest", format_range(corrected)
+  ),
+  `Three factors` = "Joyfulness and Friendliness go with low Negative Emotionality",
+  `Four factors` = sprintf(
+    "Better fit (BIC %d lower); agentic and communal split", round(fits$bic[3] - fits$bic[4])
+  ),
+  `Agentic and communal totals` = sprintf(
+    "Correlate %s; the communal one correlates %s with Negative Emotionality",
+    format_decimal(r["Agentic", "Communal"]), format_decimal(r["Communal", "Negative Emotionality"])
+  ),
+  Joyfulness = "As much the lack of distress as joy"
+)
+```
+
+Four superfactors describe these scales better than three. Report the agentic and the communal scales apart, and don't use Joyfulness alone as a measure of positive feelings.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+{{< include _escs_fit.md >}}
+
+## References
+
+**Goldberg, L. R., Johnson, J. A., Eber, H. W., Hogan, R., Ashton, M. C., Cloninger, C. R., & Gough, H. G. (2006).** The International Personality Item Pool and the future of public-domain personality measures. *Journal of Research in Personality*, *40*(1), 84-96.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Hu, L., & Bentler, P. M. (1999).** Cutoff criteria for fit indexes in covariance structure analysis: Conventional criteria versus new alternatives. *Structural Equation Modeling*, *6*(1), 1-55.
+
+**Tellegen, A., & Waller, N. G. (2008).** Exploring personality through test construction: Development of the Multidimensional Personality Questionnaire. In G. J. Boyle, G. Matthews, & D. H. Saklofske (Eds.), *The SAGE handbook of personality theory and assessment* (Vol. 2, pp. 261-292). Sage.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+{{< include _escs_source.md >}}

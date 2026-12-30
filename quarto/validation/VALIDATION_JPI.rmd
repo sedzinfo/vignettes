@@ -1,0 +1,235 @@
+---
+title: "JPI-R Validation: Five Clusters or the Big Five?"
+description: "IPIP version of the Jackson Personality Inventory (JPI-R) in the Eugene-Springfield Community Sample: reliability, the five published clusters, factor analysis and the Big Five."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+The Jackson Personality Inventory (JPI-R; Jackson, 1994) describes people on 15 traits of everyday life: how much they worry, take risks, like company or hold on to tradition. The manual sorts the 15 scales into five clusters:
+
+- **Analytical:** Complexity, Breadth of Interest, Innovation and Tolerance
+- **Emotional:** Empathy, Anxiety and Cooperativeness
+- **Extroverted:** Sociability, Social Confidence and Energy Level
+- **Opportunistic:** Social Astuteness and Risk Taking
+- **Dependable:** Organization, Traditional Values and Responsibility
+
+This page validates the public-domain version from the [International Personality Item Pool](https://ipip.ori.org/newJPI-RKey.htm) (Goldberg et al., 2006), 15 scales that mostly have ten items each. Some have other names than the originals; the table under [Reliability](#reliability) has both. Five clusters sound a lot like the Big Five. **Are they the Big Five under other names, or another way to sort the same traits?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "jpi")
+```
+
+{{< include _escs.md >}}
+
+Three items belong to two scales. The `r length(unique(inventory$key$code))` different items are therefore counted `r nrow(inventory$key)` times below.
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=5}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+## Reliability
+
+```{r reliability, fig.height=4.4}
+reliability <- compute_reliability(inventory = inventory)
+plot_reliability(reliability = reliability, original = "JPI-R")
+```
+
+```{r reliability-table, echo=FALSE}
+generate_reliability_table(reliability = reliability)
+```
+
+*Alpha* and *omega* come from this sample, *published alpha* from the IPIP site. *Original alpha* is the published reliability of the original scale, *r with original* the correlation of the two scales in this sample, as published, and *corrected r* the same correlation without the unreliability of the two scales (see [Formulas](#formulas)).
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+The original scales have 20 items each. With half as many, the IPIP scales are as reliable: the mean alpha is `r format_decimal(mean(alpha))`, against `r format_decimal(mean(reliability$original_alpha))`. Only Machiavellianism is far from its original, Social Astuteness (corrected r = `r format_decimal(corrected["Machiavellianism"])`). Five of its six items ask about influencing or manipulating others, so its IPIP name describes it better.
+
+## Five Clusters or the Big Five?
+
+### Do the clusters hold together?
+
+The three items that belong to two scales are in Social-Confidence and Machiavellianism. *Have a natural talent for influencing people* is one of them. An item that is in two scales makes them correlate by itself, so this section leaves the three out of both.
+
+```{r correlations, fig.height=5.8}
+shared <- inventory$key$code[duplicated(inventory$key$code)]
+scores <- inventory$scores
+for (label in c("Social-Confidence", "Machiavellianism")) {
+  own <- inventory$key$label == label & !inventory$key$code %in% shared
+  scores[[label]] <- rowMeans(inventory$items[, own], na.rm = TRUE)
+}
+clusters <- inventory$scales$domain
+plot_correlations(scores = scores, groups = clusters)
+```
+
+```{r correlation-values, include=FALSE}
+r <- cor(scores)
+pairs <- lower.tri(r)
+same <- outer(clusters, clusters, "==")
+within <- sapply(unique(clusters), function(cluster) {
+  return(mean(abs(r[pairs & outer(clusters == cluster, clusters == cluster)])))
+})
+```
+
+Two scales of the same cluster correlate `r format_decimal(mean(abs(r[pairs & same])))` on average, two scales of different clusters `r format_decimal(mean(abs(r[pairs & !same])))` (without the sign). So the clusters mean something, but they are loose. Analytical is the tightest (`r format_decimal(within["Analytical"])`) and Emotional the loosest (`r format_decimal(within["Emotional"])`): Empathy correlates only `r format_decimal(r["Empathy", "Anxiety"])` with Anxiety and `r format_decimal(r["Empathy", "Conformity"])` with Conformity.
+
+### Five factors
+
+```{r nfactors, fig.height=3.2}
+set.seed(1)
+dimensions <- compute_dimensions(scores = scores, maximum = 7)
+plot_dimensions(dimensions = dimensions)
+```
+
+Parallel analysis (Horn, 1965) keeps `r dimensions$parallel` factors, the fifth by a small margin, and the BIC is lowest with `r which.min(dimensions$fits$bic)`. The minimum average partial test, a stricter rule here, stops at `r dimensions$map`. (The tests are explained under [Formulas](#formulas).) The factor analysis below knows nothing about the clusters. Each factor is named after the cluster with the largest loadings on it.
+
+```{r loadings, fig.height=5}
+factors <- compute_factors(scores = scores, factors = 5, groups = clusters)
+plot_loadings(loadings = factors$loadings, groups = clusters, title = "Five factors of the 15 scales")
+```
+
+```{r loading-values, include=FALSE}
+loading <- factors$loadings
+twice <- compute_factors(scores = inventory$scores, factors = 5, groups = clusters)
+```
+
+The clusters hold up. Each has a factor of its own, and `r sum(factors$own)` of the 15 scales have their largest loading on it. (With the three shared items counted twice it would be only `r sum(twice$own)`, so they matter.) The other three are:
+
+- **Activity-Level** is on the factor of Organization (`r format_decimal(loading["Activity-Level", "Dependable"])`) rather than with the sociable scales (`r format_decimal(loading["Activity-Level", "Extroverted"])`). Its items are about getting a lot done.
+- **Responsibility** is the opposite of Opportunistic (`r format_decimal(loading["Responsibility", "Opportunistic"])`) more than it is Dependable (`r format_decimal(loading["Responsibility", "Dependable"])`).
+- **Traditionalism** has no clear place. It has loadings of about the same size on three factors (`r format_range(sort(abs(loading["Traditionalism", ]), decreasing = TRUE)[1:3])` without the sign).
+
+### Are the factors the Big Five?
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). The plot shows how the scores of the five factors correlate with the Big Five. Items that are in both inventories are left out of the Big Five scores.
+
+```{r closeness, fig.height=2.9}
+domains <- compute_big_five_scores(
+  inventory = inventory, data = df_escs, key = key, scales = scales, exclude = inventory$key$code
+)
+factor_scores <- psych::factor.scores(
+  scores,
+  f = factors$loadings, Phi = factors$phi, method = "Thurstone"
+)$scores
+closeness <- t(cor(domains, factor_scores, use = "complete.obs"))
+plot_loadings(loadings = closeness, title = "The five factors (rows) and the Big Five (columns)", name = "r")
+```
+
+Four of the five have a clear partner. Analytical is Intellect/Imagination (`r format_decimal(closeness["Analytical", "Intellect/Imagination"])`), Emotional is low Emotional Stability (`r format_decimal(closeness["Emotional", "Emotional Stability"])`), Extroverted is Extraversion (`r format_decimal(closeness["Extroverted", "Extraversion"])`) and Dependable is Conscientiousness (`r format_decimal(closeness["Dependable", "Conscientiousness"])`).
+
+The domain without a factor of its own is Agreeableness. Part of it is in Extroverted (`r format_decimal(closeness["Extroverted", "Agreeableness"])`), part of it is the opposite of Opportunistic (`r format_decimal(closeness["Opportunistic", "Agreeableness"])`). And Opportunistic is more than low Agreeableness: it also goes with Intellect (`r format_decimal(closeness["Opportunistic", "Intellect/Imagination"])`) and Extraversion (`r format_decimal(closeness["Opportunistic", "Extraversion"])`).
+
+Paunonen and Jackson (1996) came to a similar result with the first version of the inventory. In ten data sets they found five clear factors close to the Big Five once three of the scales were left out, and not every scale had a place among the Big Five.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=6.3}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The Big Five explain little of Traditionalism (`r format_decimal(r2["Traditionalism"])`), Conformity (`r format_decimal(r2["Conformity"])`) and Risk-Taking (`r format_decimal(r2["Risk-Taking"])`). For all other scales the share is `r format_decimal(sort(r2)[4])` or more. These three are what the inventory adds to a Big Five questionnaire.
+
+## Women, Men and Age
+
+```{r differences, fig.height=4.4}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+Women score higher in Empathy (d = `r format_decimal(d["Empathy"])`) and Responsibility (`r format_decimal(d["Responsibility"])`), men in Risk-Taking (`r format_decimal(d["Risk-Taking"])`). A score for a whole cluster would blur this: Empathy and Anxiety (`r format_decimal(d["Anxiety"])`) are both Emotional, but their differences are far apart. Older people are lower in Activity-Level (r = `r format_decimal(age["Activity-Level"])`) and higher in Responsibility (`r format_decimal(age["Responsibility"])`).
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their scale (%s)", nrow(items), format_range(items$own)),
+  Reliability = sprintf("Alpha %s, with half the items of the originals", format_range(alpha)),
+  `Same as the original` = sprintf(
+    "Corrected correlations %s; only Machiavellianism is below %s", format_range(corrected),
+    format_decimal(sort(corrected)[2])
+  ),
+  `The five clusters` = sprintf("%d of 15 scales on the factor of their cluster", sum(factors$own)),
+  `Out of place` = "Activity-Level, Responsibility and Traditionalism",
+  `Clusters and the Big Five` = "Four are Big Five domains; Agreeableness has no cluster, Opportunistic is a mix",
+  `Beyond the Big Five` = "Traditionalism, Conformity and Risk-Taking"
+)
+```
+
+Four of the clusters are Big Five domains under other names, the fifth is not. If you need scores for the clusters, count Activity-Level as Dependable and Responsibility as the opposite of Opportunistic, and report Traditionalism by itself.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+{{< include _escs_fit.md >}}
+
+## References
+
+**Goldberg, L. R., Johnson, J. A., Eber, H. W., Hogan, R., Ashton, M. C., Cloninger, C. R., & Gough, H. G. (2006).** The International Personality Item Pool and the future of public-domain personality measures. *Journal of Research in Personality*, *40*(1), 84-96.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Hu, L., & Bentler, P. M. (1999).** Cutoff criteria for fit indexes in covariance structure analysis: Conventional criteria versus new alternatives. *Structural Equation Modeling*, *6*(1), 1-55.
+
+**Jackson, D. N. (1994).** *Jackson Personality Inventory-Revised manual*. Sigma Assessment Systems.
+
+**Paunonen, S. V., & Jackson, D. N. (1996).** The Jackson Personality Inventory and the five-factor model of personality. *Journal of Research in Personality*, *30*(1), 42-59.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+{{< include _escs_source.md >}}

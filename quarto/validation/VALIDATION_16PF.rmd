@@ -1,0 +1,312 @@
+---
+title: "16PF Validation: Sixteen Scales or Five Global Factors?"
+description: "The IPIP version of Cattell's 16PF in the Eugene-Springfield Community Sample: reliability of the 16 scales, the five global factors, and how they line up with the Big Five."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+Raymond Cattell started with the words that describe people and looked for the traits behind them with factor analysis. He ended up with sixteen, and each has a letter. His questionnaire, the **16PF**, has one scale for each. When he analyzed the sixteen scales themselves, he found a few broader factors above them. The present version of the questionnaire has five of these **global factors**: Extraversion, Anxiety, Tough-Mindedness, Independence and Self-Control (Cattell & Schuerger, 2003).
+
+The International Personality Item Pool has a public-domain scale for each of the sixteen ([scoring key](https://ipip.ori.org/new16PFKey.htm)). **Do these scales form the five global factors, and are these factors the Big Five?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "sixteenpf")
+```
+
+{{< include _escs.md >}}
+
+### The plan of the 16PF
+
+The IPIP scales often have other names than Cattell's. The table shows which scale stands for which, and to which global factors it contributes (Cattell & Schuerger, 2003, Figure 1.1). A minus means that a high score lowers the global factor.
+
+```{r plan}
+plan <- list(
+  Extraversion = c(A = 1, F = 1, H = 1, N = -1, Q2 = -1),
+  Anxiety = c(C = -1, L = 1, O = 1, Q4 = 1),
+  `Tough-Mindedness` = c(A = -1, I = -1, M = -1, Q1 = -1),
+  Independence = c(E = 1, H = 1, L = 1, Q1 = 1),
+  `Self-Control` = c(F = -1, G = 1, M = -1, Q3 = 1)
+)
+letter <- sub(".*\\((.*)\\)", "\\1", inventory$scales$original)
+```
+
+```{r plan-table, echo=FALSE}
+part <- sapply(letter, function(x) {
+  signs <- unlist(lapply(plan, function(scales) unname(scales[x])))
+  signs <- signs[!is.na(signs)]
+  return(paste(sprintf("%s (%s)", names(signs), ifelse(signs > 0, "+", "-")), collapse = ", "))
+})
+knitr::kable(
+  data.frame(inventory$scales$label, inventory$scales$original, part),
+  row.names = FALSE, col.names = c("IPIP scale", "16PF scale", "Part of")
+)
+```
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=4.8}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+## Reliability
+
+```{r reliability, fig.height=4.8}
+reliability <- compute_reliability(inventory = inventory)
+plot_reliability(reliability = reliability, original = "16PF")
+```
+
+```{r reliability-table, echo=FALSE}
+generate_reliability_table(reliability = reliability)
+```
+
+*Alpha* and *omega* come from this sample, *published alpha* from the IPIP site. *Original alpha* is the published reliability of the original scale, *r with original* the correlation of the two scales in this sample, as published, and *corrected r* the same correlation without the unreliability of the two scales (see [Formulas](#formulas)).
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+Most IPIP scales are more reliable than the originals and measure nearly the same. Three are further away: Emotionality (`r format_decimal(corrected["Emotionality"])`), Distrust (`r format_decimal(corrected["Distrust"])`) and Intellect (`r format_decimal(corrected["Intellect"])`). Intellect is a different kind of measure. Reasoning is a short test of ability in the 16PF, while the IPIP scale asks people how they see their own mind.
+
+The row of Friendliness is empty because the table of the IPIP site repeats the numbers of Warmth there.
+
+## Sixteen Scales or Five Global Factors?
+
+Reasoning is not part of any global factor, so this section uses the other 15 scales.
+
+### How many factors
+
+```{r nfactors, fig.height=3.2}
+primary <- letter != "B"
+scores <- inventory$scores[, primary]
+set.seed(1)
+dimensions <- compute_dimensions(scores = scores)
+plot_dimensions(dimensions = dimensions)
+```
+
+```{r nfactors-values, include=FALSE}
+eigenvalues <- dimensions$eigenvalues
+fits <- dimensions$fits
+```
+
+Five eigenvalues are above those of random data, the fifth only just (`r sprintf("%.2f", eigenvalues$eigenvalue[5])` against `r sprintf("%.2f", eigenvalues$limit[5])`). The minimum average partial test stops at `r dimensions$map`, and the BIC is lowest with `r which.min(fits$bic)` factors. Five is in the middle, and its fit is fair (TLI `r format_decimal(fits$tli[5])`, RMSEA `r format_decimal(fits$rmsea[5], digits = 3)`).
+
+### The plan and the data
+
+```{r loadings, fig.height=5}
+factors <- compute_factors(scores = scores, factors = 5, groups = inventory$scales$domain[primary])
+loadings <- factors$loadings
+loadings[, "Tough-Mindedness"] <- -loadings[, "Tough-Mindedness"]
+rownames(loadings) <- paste0(rownames(loadings), " (", letter[primary], ")")
+plot_framed <- function(values, frames, title, name, groups = NULL) {
+  result <- plot_loadings(loadings = values, groups = groups, title = title, threshold = 0.2, name = name)
+  cells <- result$data
+  cells <- cells[paste(cells$scale, cells$factor) %in% paste(frames$scale, frames$factor), ]
+  result <- result +
+    ggplot2::geom_tile(data = cells, fill = NA, color = "black", linewidth = 0.6)
+  return(result)
+}
+planned <- do.call(rbind, lapply(names(plan), function(k) {
+  data.frame(scale = rownames(loadings)[match(names(plan[[k]]), letter[primary])], factor = k, sign = plan[[k]])
+}))
+plot_framed(
+  values = loadings, frames = planned, title = "Five factors; the frames show the plan of the 16PF",
+  name = "loading"
+)
+```
+
+```{r plan-values, include=FALSE}
+found <- loadings[cbind(planned$scale, planned$factor)]
+outside <- loadings
+outside[cbind(planned$scale, planned$factor)] <- 0
+```
+
+The plan holds. All `r sum(found * planned$sign > 0)` framed loadings have the sign that they should have, and `r sum(abs(found) >= 0.3)` of them are at least .30. Three are weaker: Imagination on Tough-Mindedness, and Friendliness and Distrust on Independence. Outside the frames, the largest loading is that of Orderliness on Independence (`r format_decimal(max(outside))`).
+
+### Are they the Big Five?
+
+Cattell and Schuerger (2003, Rapid Reference 1.3) pair each global factor with one domain of the Big Five. The table has the correlations of these pairs for two versions of the Big Five: the [IPIP-100](VALIDATION_IPIP100.rmd), which comes from the words of everyday language, and the [domains of the NEO](VALIDATION_NEO_DOMAINS100.rmd).
+
+```{r global}
+position <- apply(abs(cor(factors$fit$loadings, factors$loadings)), 2, which.max)
+global <- factors$fit$scores[, position]
+global <- sweep(global, 2, sign(diag(cor(factors$fit$loadings[, position], loadings))), "*")
+colnames(global) <- colnames(loadings)
+score_reference <- function(reference) {
+  result <- compute_big_five_scores(
+    inventory = inventory, data = df_escs, key = key, scales = scales, exclude = inventory$key$code,
+    reference = reference
+  )
+  return(result)
+}
+lexical <- cor(global, score_reference(reference = "big5domain20"), use = "pairwise.complete.obs")
+neo <- cor(global, score_reference(reference = "neopird20"), use = "pairwise.complete.obs")
+```
+
+```{r global-table, echo=FALSE}
+partners <- c(
+  "Extraversion", "Emotional Stability", "Intellect/Imagination", "Agreeableness",
+  "Conscientiousness"
+)
+partners_neo <- c("Extraversion", "Neuroticism", "Openness", "Agreeableness", "Conscientiousness")
+generate_number_table(
+  values = data.frame(
+    colnames(global), partners, diag(lexical[, partners]), partners_neo, diag(neo[, partners_neo])
+  ),
+  headers = c("Global factor", "Partner in the IPIP-100", "r", "Partner in the NEO", "r")
+)
+```
+
+Extraversion and Anxiety are domains of the Big Five in both versions. The other three pairs are weaker, and they depend on the version. Tough-Mindedness is low Openness in the NEO, but with the IPIP-100 its closest domain is Agreeableness (`r format_decimal(lexical["Tough-Mindedness", "Agreeableness"])`). Independence is closer to Intellect/Imagination (`r format_decimal(lexical["Independence", "Intellect/Imagination"])`) and Extraversion (`r format_decimal(lexical["Independence", "Extraversion"])`) than to low Agreeableness.
+
+The ten aspects of the [BFAS](VALIDATION_BFAS.rmd) show why. They split each domain into two halves. The frames mark the published pairs again.
+
+```{r aspects, fig.height=4.2}
+measures <- score_reference(reference = "bfas")
+aspects <- t(cor(global, measures, use = "pairwise.complete.obs"))
+halves <- scales[scales$inventory == "bfas", ]
+domain <- c(
+  Extraversion = "Extraversion", Anxiety = "Neuroticism", `Tough-Mindedness` = "Openness/Intellect",
+  Independence = "Agreeableness", `Self-Control` = "Conscientiousness"
+)
+pairs <- do.call(rbind, lapply(names(domain), function(k) {
+  data.frame(scale = halves$label[halves$domain == domain[k]], factor = k)
+}))
+plot_framed(
+  values = aspects, frames = pairs, groups = halves$domain, name = "r",
+  title = "The ten aspects of the Big Five and the five global factors"
+)
+```
+
+Three global factors take halves from different domains:
+
+- **Tough-Mindedness** is low Compassion (`r format_decimal(aspects["Compassion", "Tough-Mindedness"])`) and low Openness (`r format_decimal(aspects["Openness", "Tough-Mindedness"])`).
+- **Independence** is Assertiveness (`r format_decimal(aspects["Assertiveness", "Independence"])`), Intellect (`r format_decimal(aspects["Intellect", "Independence"])`) and low Politeness (`r format_decimal(aspects["Politeness", "Independence"])`).
+- **Self-Control** is Orderliness (`r format_decimal(aspects["Orderliness", "Self-Control"])`) and Politeness (`r format_decimal(aspects["Politeness", "Self-Control"])`), with less interest in ideas and art.
+
+So the two halves of Agreeableness end up in different global factors: Compassion in Tough-Mindedness, Politeness in Independence and Self-Control.
+
+### What is left for the single scales
+
+```{r specific}
+shared <- factors$fit$communality
+specific <- alpha[primary] - shared
+```
+
+The five factors explain `r format_decimal(mean(shared))` of the variance of a scale on average. The scales measure `r format_decimal(mean(alpha[primary]))` of it reliably. The `r format_decimal(mean(specific))` in between belongs to the single scale and is lost when only the five global scores are used. It is largest for `r format_list(sprintf("%s (%s)", names(specific), format_decimal(specific))[order(-specific)[1:3]])` and almost nothing for Anxiety (`r format_decimal(specific["Anxiety"])`), which is the global factor of the same name.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=5.6}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+```{r shares, include=FALSE}
+shares <- sprintf("%s (%s)", names(r2), format_decimal(r2))[order(-r2)]
+```
+
+The five domains explain most of `r format_list(head(shares, 3))`, and least of `r format_list(rev(tail(shares, 3)))`.
+
+## Women, Men and Age
+
+```{r differences, fig.height=4.6}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+The largest difference is in Sensitivity (d = `r format_decimal(d["Sensitivity"])`), a scale about crying at movies and loving flowers, poetry and dance. Women also score higher in Warmth (`r format_decimal(d["Warmth"])`), men in Emotionality (`r format_decimal(d["Emotionality"])`) and Assertiveness (`r format_decimal(d["Assertiveness"])`). The name Emotionality is misleading here. The scale stands for Tension, and its items are about getting irritated and judging others quickly. Read the items before you explain a difference by the name of a scale.
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their scale (%s)", nrow(items), format_range(items$own)),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `Same as the original` = sprintf(
+    "Corrected correlations %s; Intellect is the lowest", format_range(corrected)
+  ),
+  `Global factors` = sprintf("All %d loadings of the plan have the right sign", nrow(planned)),
+  `Big Five` = "Extraversion and Anxiety match; the other three mix halves of different domains",
+  `Single scales` = sprintf(
+    "%s of the variance is reliable and not in the five factors", format_decimal(mean(specific))
+  ),
+  `Women and men` = sprintf(
+    "Sensitivity d = %s, Warmth %s", format_decimal(d["Sensitivity"]), format_decimal(d["Warmth"])
+  )
+)
+```
+
+The five global factors are in the data. They are five broad traits, but not the same five as the Big Five, so don't treat the two sets of names as translations of each other. The sixteen scales add something of their own.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+{{< include _escs_fit.md >}}
+
+## References
+
+**Cattell, H. E. P., & Schuerger, J. M. (2003).** *Essentials of 16PF assessment*. Wiley.
+
+**Conn, S. R., & Rieke, M. L. (Eds.). (1994).** *The 16PF Fifth Edition technical manual*. Institute for Personality and Ability Testing.
+
+**Goldberg, L. R. (1999).** A broad-bandwidth, public domain, personality inventory measuring the lower-level facets of several five-factor models. In I. Mervielde, I. Deary, F. De Fruyt, & F. Ostendorf (Eds.), *Personality psychology in Europe* (Vol. 7, pp. 7-28). Tilburg University Press.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Hu, L., & Bentler, P. M. (1999).** Cutoff criteria for fit indexes in covariance structure analysis: Conventional criteria versus new alternatives. *Structural Equation Modeling*, *6*(1), 1-55.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+{{< include _escs_source.md >}}

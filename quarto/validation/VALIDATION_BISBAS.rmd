@@ -1,0 +1,227 @@
+---
+title: "BIS/BAS Validation: One Approach System or Three?"
+description: "IPIP version of the BIS/BAS scales in the Eugene-Springfield Community Sample: reliability, confirmatory factor models and the Big Five behind the scales."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+Gray (1982) traced much of personality to two systems of the brain. The **behavioral inhibition system** (BIS) responds to signs of threat: it makes people anxious and holds them back. The **behavioral approach system** (BAS) responds to signs of reward and gets them moving. The questionnaire of Carver and White (1994) has one scale for the first system and three for the second: *Drive* (going after a goal), *Fun Seeking* (wanting new and exciting things, on the spur of the moment) and *Reward Responsiveness* (being pleased when something good happens).
+
+This page validates the public-domain version from the [International Personality Item Pool](https://ipip.ori.org/newBIS_BASkey.htm) (Goldberg et al., 2006), 36 items in four scales. Its Anxiety scale stands for the BIS. The three BAS scales are often added up into one score. **Is there one approach system behind them, or does the total mix up three things?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "bisbas")
+```
+
+{{< include _escs.md >}}
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=3}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+## Reliability
+
+```{r reliability, fig.height=2.6}
+reliability <- compute_reliability(inventory = inventory)
+plot_reliability(reliability = reliability, original = "BIS/BAS")
+```
+
+```{r reliability-table, echo=FALSE}
+generate_reliability_table(reliability = reliability)
+```
+
+*Alpha* and *omega* come from this sample, *published alpha* from the IPIP site. *Original alpha* is the published reliability of the original scale, *r with original* the correlation of the two scales in this sample, as published, and *corrected r* the same correlation without the unreliability of the two scales (see [Formulas](#formulas)).
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+Anxiety and Fun-Seeking measure nearly the same as the original scales. The corrected correlations of Drive (`r format_decimal(corrected["Drive"])`) and Reward-Responsiveness (`r format_decimal(corrected["Reward-Responsiveness"])`) are lower. The IPIP Drive scale has items about power and being the center of attention, which the original does not ask about, so the results below hold for the IPIP version first of all.
+
+## One Approach System or Three?
+
+### How the scales correlate
+
+If the three BAS scales measured one system, they would correlate about as much as their reliability allows.
+
+```{r correlations, fig.height=3.8}
+plot_correlations(scores = inventory$scores)
+```
+
+```{r correlation-values, include=FALSE}
+r <- cor(inventory$scores)
+true_r <- r / sqrt(outer(alpha, alpha))
+```
+
+They don't. Drive and Reward-Responsiveness correlate `r format_decimal(r["Drive", "Reward-Responsiveness"])`, Fun-Seeking correlates `r format_decimal(r["Fun-Seeking", "Drive"])` with Drive and `r format_decimal(r["Fun-Seeking", "Reward-Responsiveness"])` with Reward-Responsiveness. Without their unreliability these are `r format_decimal(true_r["Drive", "Reward-Responsiveness"])`, `r format_decimal(true_r["Fun-Seeking", "Drive"])` and `r format_decimal(true_r["Fun-Seeking", "Reward-Responsiveness"])`, far below 1. Anxiety is almost unrelated to all three, as the theory expects of two separate systems.
+
+### Three models of the items
+
+A confirmatory factor analysis compares the possible answers. The first model has one factor for all 36 items, the second a BIS and a BAS factor, the third a BIS factor and three BAS factors.
+
+```{r cfa}
+codes <- split(inventory$key$code, factor(inventory$key$label, levels = inventory$scales$label))
+models <- list(
+  `One factor` = compute_cfa(inventory = inventory, factors = list(All = unlist(codes))),
+  `BIS and one BAS factor` = compute_cfa(
+    inventory = inventory, factors = list(BIS = codes$Anxiety, BAS = unlist(codes[-1]))
+  ),
+  `BIS and three BAS factors` = compute_cfa(inventory = inventory, factors = codes)
+)
+generate_cfa_table(models = models)
+```
+
+```{r cfa-values, include=FALSE}
+bic <- sapply(models, function(model) model$fit["bic"])
+bas <- subset(models[[2]]$loadings, factor == "BAS")
+bas$scale <- inventory$key$label[match(bas$code, inventory$key$code)]
+load <- tapply(bas$loading, bas$scale, mean)
+```
+
+The model with three BAS factors is far ahead: its BIC is `r format(round(bic[2] - bic[3]), big.mark = ",")` points lower than with one. The single BAS factor is mostly Fun-Seeking (mean loading `r format_decimal(load["Fun-Seeking"])`); the items of Drive (`r format_decimal(load["Drive"])`) and Reward-Responsiveness (`r format_decimal(load["Reward-Responsiveness"])`) hardly belong to it. Even the best model leaves a CFI of `r format_decimal(models[[3]]$fit["cfi"])`. Values like this are common when every item of a questionnaire may load on one factor only, because many items also say a little about another scale.
+
+### Without telling the model about the scales
+
+An exploratory analysis of the items knows nothing of the four scales.
+
+```{r nfactors, fig.height=3.2}
+answers <- as.data.frame(na.omit(inventory$items))
+set.seed(1)
+dimensions <- compute_dimensions(scores = answers, maximum = 6)
+plot_dimensions(dimensions = dimensions)
+```
+
+```{r efa}
+factors <- compute_factors(scores = answers, factors = 4, groups = inventory$key$label)
+table(scale = inventory$key$label, `own factor` = ifelse(factors$own, "yes", "no"))
+```
+
+Four eigenvalues are above those of random data, the minimum average partial test also stops at `r dimensions$map`, and the BIC is lowest with `r which.min(dimensions$fits$bic)` factors. Of the 36 items, `r sum(factors$own)` have their largest loading on the factor of their own scale. The items ask for four things, and three of them are about approach.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=2.8}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The scales also stand in different places among the Big Five. Anxiety is low Emotional Stability, and the five domains explain `r format_decimal(r2["Anxiety"])` of it. Drive goes with Extraversion and Intellect, Reward-Responsiveness with Extraversion and Agreeableness. Fun-Seeking has the smallest share (`r format_decimal(r2["Fun-Seeking"])`): doing crazy things on a whim is something the Big Five barely cover.
+
+## Women, Men and Age
+
+```{r differences, fig.height=2.6}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+```{r total, include=FALSE}
+total <- inventory
+total$scores <- data.frame(BAS = rowMeans(inventory$scores[, -1]))
+total$scales <- data.frame(label = "BAS", domain = "BAS")
+total <- compute_differences(inventory = total)$estimate
+```
+
+This is where a total score does harm. The mean of the three BAS scales shows no difference at all between women and men (d = `r format_decimal(total[1])`). Behind it, women are higher in Reward-Responsiveness (`r format_decimal(d["Reward-Responsiveness"])`), and men in Drive (`r format_decimal(d["Drive"])`) and Fun-Seeking (`r format_decimal(d["Fun-Seeking"])`). The differences cancel out in the sum. Age tells them apart too: Fun-Seeking and Drive are lower in older people (r = `r format_decimal(age["Fun-Seeking"])` and `r format_decimal(age["Drive"])`), Reward-Responsiveness is not (`r format_decimal(age["Reward-Responsiveness"])`).
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their scale (%s)", nrow(items), format_range(items$own)),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `Same as the original` = sprintf(
+    "Corrected correlations %s; Drive and Reward-Responsiveness are the weakest", format_range(corrected)
+  ),
+  `Correlations of the BAS scales` = sprintf(
+    "%s, and %s without their unreliability", format_range(r[2:4, 2:4][lower.tri(diag(3))]),
+    format_range(true_r[2:4, 2:4][lower.tri(diag(3))])
+  ),
+  `Confirmatory models` = sprintf(
+    "Three BAS factors fit far better than one (BIC %s lower)",
+    format(round(bic[2] - bic[3]), big.mark = ",")
+  ),
+  `Exploratory analysis` = sprintf(
+    "%d factors; %d of 36 items on the factor of their scale", dimensions$parallel, sum(factors$own)
+  ),
+  `Women and men` = "Opposite differences in the three BAS scales, which a total hides"
+)
+```
+
+The data speak for three approach scales. Use them one by one rather than as one BAS score.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+{{< include _escs_fit.md >}}
+
+A *confirmatory* model fixes most of the loadings at zero: here each item may load on one factor only. The models are fitted with [lavaan](https://lavaan.ugent.be/) to the people who answered every item. The robust versions of CFI, TLI and RMSEA allow for answers that aren't normally distributed.
+
+## References
+
+**Carver, C. S., & White, T. L. (1994).** Behavioral inhibition, behavioral activation, and affective responses to impending reward and punishment: The BIS/BAS scales. *Journal of Personality and Social Psychology*, *67*(2), 319-333.
+
+**Goldberg, L. R., Johnson, J. A., Eber, H. W., Hogan, R., Ashton, M. C., Cloninger, C. R., & Gough, H. G. (2006).** The International Personality Item Pool and the future of public-domain personality measures. *Journal of Research in Personality*, *40*(1), 84-96.
+
+**Gray, J. A. (1982).** *The neuropsychology of anxiety: An enquiry into the functions of the septo-hippocampal system*. Oxford University Press.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Hu, L., & Bentler, P. M. (1999).** Cutoff criteria for fit indexes in covariance structure analysis: Conventional criteria versus new alternatives. *Structural Equation Modeling*, *6*(1), 1-55.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+{{< include _escs_source.md >}}

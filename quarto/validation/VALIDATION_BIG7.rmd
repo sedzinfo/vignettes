@@ -1,0 +1,215 @@
+---
+title: "Big Seven Validation: Do Two More Factors Add to the Big Five?"
+description: "The IPIP version of the Big Seven in the Eugene-Springfield Community Sample: how many factors the items need and what Attractiveness and Negative Valence measure."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+The studies that found the Big Five left out most words that judge a person, such as *attractive* or *evil*. When such words stay in, two more factors can appear. Almagor, Tellegen and Waller (1995) found seven factors in Hebrew. Saucier (1997) found seven in English too: the Big Five, **Attractiveness** and **Negative Valence**, the words for people one would rather avoid.
+
+The [IPIP version](https://ipip.ori.org/new7FactorKey.htm) has 70 items, ten for each of Saucier's seven factors. **Do the two additional scales measure something that the Big Five miss, and is it what their names say?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "big7")
+```
+
+{{< include _escs.md >}}
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=3.6}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+The two new scales have the weakest items. Several Attractiveness items are about as close to Conscientiousness, Intellect or Extraversion as to their own scale.
+
+## Reliability
+
+```{r reliability}
+reliability <- compute_reliability(inventory = inventory)
+generate_reliability_table(reliability = reliability, r_header = "r with factor")
+```
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+*Alpha* and *omega* come from this sample (see [Formulas](#formulas)), *published alpha* from the IPIP site. The last two columns are the published correlation with Saucier's factor of the same name, and the same correlation without unreliability.
+
+Attractiveness has the lowest alpha (`r format_decimal(alpha["Attractiveness"])`). Negative Valence has the lowest correlation with its factor (`r format_decimal(reliability$r_original[7])`, corrected `r format_decimal(corrected["Negative Valence"])`): the scale and the factor share a name more than a meaning.
+
+## Do Two More Factors Add to the Big Five?
+
+### How many factors the items need
+
+```{r nfactors, fig.height=3.2}
+answers <- as.data.frame(na.omit(inventory$items))
+set.seed(1)
+dimensions <- compute_dimensions(scores = answers, maximum = 9, samples = 50)
+plot_dimensions(dimensions = dimensions)
+```
+
+```{r fits, echo=FALSE}
+generate_fit_table(dimensions = dimensions)
+```
+
+Seven. Parallel analysis keeps `r dimensions$parallel` factors, the minimum average partial test `r dimensions$map`, and the BIC is lowest with `r which.min(dimensions$fits$bic)`.
+
+### Which factors
+
+```{r efa}
+seven <- compute_factors(scores = answers, factors = 7, groups = inventory$key$label)
+five <- compute_factors(scores = answers, factors = 5, groups = inventory$key$label)
+nearest <- colnames(five$loadings)[apply(abs(five$loadings), 1, which.max)]
+```
+
+```{r efa-table, echo=FALSE}
+label <- factor(inventory$key$label, levels = inventory$scales$label)
+own <- as.vector(tapply(seven$own, label, sum))
+where <- vapply(levels(label), function(scale) {
+  counts <- sort(table(nearest[label == scale]), decreasing = TRUE)
+  paste(names(counts), counts, collapse = ", ")
+}, character(1))
+knitr::kable(
+  data.frame(levels(label), own, where),
+  row.names = FALSE, align = "lrl",
+  col.names = c(
+    "Scale (10 items)", "With seven factors: items on the scale's own",
+    "With five factors: where the items go"
+  )
+)
+```
+
+With seven factors, both new scales get a factor of their own: `r own[7]` Negative Valence items and `r own[6]` Attractiveness items have their largest loading there. With only five, the Attractiveness items join mostly Conscientiousness, and the Negative Valence items scatter. So the Big Five don't absorb either of them as a block.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=3.6}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The five domains explain `r format_decimal(r2["Attractiveness"])` of Attractiveness, about as much as of the Conscientiousness scale (`r format_decimal(r2["Conscientiousness"])`), but the pieces come from everywhere: Conscientiousness, Extraversion and Agreeableness each give a part. It is a mixture more than a new trait. Of Negative Valence they explain only `r format_decimal(r2["Negative Valence"])`. Whatever this scale measures, it is the one thing here that the Big Five really miss.
+
+## Is It What the Names Say?
+
+```{r wording, echo=FALSE}
+new <- items[items$label %in% c("Attractiveness", "Negative Valence"), ]
+new$mean <- colMeans(
+  inventory$items[, inventory$key$label %in% c("Attractiveness", "Negative Valence")],
+  na.rm = TRUE
+)
+new <- new[order(new$label, -new$own), ]
+knitr::kable(
+  data.frame(
+    new$label, new$text, ifelse(new$key == 1, "+", "-"), format_decimal(new$own),
+    format_decimal(new$mean)
+  ),
+  row.names = FALSE, align = "llcrr",
+  col.names = c("Scale", "Item", "Key", "r with its scale", "Mean after reversing")
+)
+```
+
+Not quite.
+
+- **Attractiveness** asks about dressing well, tidiness and the wish to succeed. It is about caring for one's looks and one's worth, not about being attractive.
+- **Negative Valence** asks about pleasing, copying and impressing others and about wanting attention. That is a need for approval. The harsh words that define the factor, such as *evil*, are missing. Almost nobody agrees with those, so a scale of them would have a mean close to 1 and a long tail. This one has a mean of `r format_decimal(mean(inventory$scores[["Negative Valence"]]))` and hardly any skew (`r format_decimal(psych::skew(inventory$scores[["Negative Valence"]]))`).
+
+## Women, Men and Age
+
+```{r differences, fig.height=3.2}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+Women are higher in Agreeableness (d = `r format_decimal(d["Agreeableness"])`) and in Attractiveness (`r format_decimal(d["Attractiveness"])`), whose items on clothes and appearance fit that. Conscientiousness rises with age here (r = `r format_decimal(age["Conscientiousness"])`), more than in the [IPIP-100](VALIDATION_IPIP100.rmd): this version of the scale is mostly about rules and self-control.
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All 70 items correlate with their scale (%s)", format_range(items$own)),
+  Reliability = sprintf("Alpha %s; Attractiveness is the lowest", format_range(alpha)),
+  `Number of factors` = sprintf("Seven, by parallel analysis, partial correlations and BIC"),
+  `Own factor` = sprintf("%d of 10 Negative Valence items, %d of 10 Attractiveness items", own[7], own[6]),
+  `Explained by the Big Five` = sprintf(
+    "%s of Attractiveness, %s of Negative Valence", format_decimal(r2["Attractiveness"]), format_decimal(
+      r2["Negative Valence"]
+    )
+  ),
+  `Meaning` = "Attractiveness is care for looks and worth; Negative Valence is need for approval"
+)
+```
+
+The items need seven factors, but the two new ones are not the ones that Saucier found among adjectives. If you use the scales, read Negative Valence as a need for approval.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+{{< include _escs_fit.md >}}
+
+## References
+
+**Almagor, M., Tellegen, A., & Waller, N. G. (1995).** The Big Seven model: A cross-cultural replication and further exploration of the basic dimensions of natural language trait descriptors. *Journal of Personality and Social Psychology*, *69*(2), 300-307.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Hu, L., & Bentler, P. M. (1999).** Cutoff criteria for fit indexes in covariance structure analysis: Conventional criteria versus new alternatives. *Structural Equation Modeling*, *6*(1), 1-55.
+
+**Saucier, G. (1997).** Effects of variable selection on the factor structure of person descriptors. *Journal of Personality and Social Psychology*, *73*(6), 1296-1312.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+{{< include _escs_source.md >}}

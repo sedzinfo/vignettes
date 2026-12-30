@@ -1,0 +1,275 @@
+---
+title: "IPIP-NEO-300 Validation: Do 30 Facets Form Five Domains?"
+description: "The 300-item IPIP-NEO in the Eugene-Springfield Community Sample: reliability of the 30 facets, five factors under three rotations, and the sex differences that the domains hide."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+The NEO-PI-R (Costa & McCrae, 1992) measures the five domains of personality and splits each of them into six **facets**. Neuroticism, for example, has facets for anxiety, anger, depression, self-consciousness, impulsiveness and vulnerability. The **IPIP-NEO-300** has a public-domain scale of ten items for each of the 30 facets ([scoring key](https://ipip.ori.org/newNEOFacetsKey.htm)). Two forms of 120 items were cut out of it later: [Johnson's](VALIDATION_IPIPNEO120.rmd) and [Maples'](VALIDATION_IPIPNEO120_MAPLES.rmd).
+
+Five domains with six facets each is a tidy plan. **Do the 30 facets really gather in the five domains they were written for?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "neopirf")
+```
+
+{{< include _escs.md >}}
+
+One item of Artistic Interests, *Enjoy the beauty of nature*, was not given to this sample. Its opposite, *Am rarely aware of the natural beauty in the environment*, takes its place and is reversed.
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=7}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+```{r borders, include=FALSE}
+moved <- subset(items, own < abs(other))
+outside <- sum(inventory$scales$domain[match(moved$nearest, inventory$scales$label)] != moved$domain)
+```
+
+Of the `r nrow(moved)` items that are closer to another facet, `r outside` are closer to a facet of another *domain*. Items of Cooperation go with Anger, items of Dutifulness with Morality, items of Self-Consciousness with Friendliness. The borders between the domains are already visible here.
+
+## Reliability
+
+```{r reliability, fig.height=7}
+reliability <- compute_reliability(inventory = inventory)
+plot_reliability(reliability = reliability, original = "NEO-PI-R")
+```
+
+<details>
+<summary>Show the reliability of the `r nrow(reliability)` scales</summary>
+
+```{r reliability-table, echo=FALSE}
+generate_reliability_table(reliability = reliability)
+```
+
+</details>
+
+*Alpha* and *omega* come from this sample, *published alpha* from the IPIP site. *Original alpha* is the published reliability of the original scale, *r with original* the correlation of the two scales in this sample, as published, and *corrected r* the same correlation without the unreliability of the two scales (see [Formulas](#formulas)).
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+In `r sum(reliability$alpha >= reliability$original_alpha)` of the 30 facets, the IPIP scale is at least as reliable as the original. It also has ten items instead of eight. Every facet measures nearly the same as its original: the corrected correlations are `r format_range(corrected)`.
+
+## Do 30 Facets Form Five Domains?
+
+### How many factors
+
+```{r nfactors, fig.height=3.2}
+set.seed(1)
+dimensions <- compute_dimensions(scores = inventory$scores)
+plot_dimensions(dimensions = dimensions)
+```
+
+```{r nfactors-values, include=FALSE}
+fits <- dimensions$fits
+```
+
+Exactly five eigenvalues are above those of random data, as the plan asks for. The minimum average partial test stops at `r dimensions$map`, and the fit with five factors is modest (TLI `r format_decimal(fits$tli[5])`, RMSEA `r format_decimal(fits$rmsea[5], digits = 3)`). Five factors hold most of what the facets share, but not all of it.
+
+### Five factors
+
+```{r loadings, fig.height=7.6}
+domains <- inventory$scales$domain
+factors <- compute_factors(scores = inventory$scores, factors = 5, groups = domains)
+plot_loadings(loadings = factors$loadings, groups = domains, title = "Five factors of the 30 facets")
+```
+
+The five factors are the five domains. Each one gathers the facets of one domain, and `r sum(factors$own)` of the 30 facets have their largest loading where they belong. The other `r sum(!factors$own)` sit on a border:
+
+```{r borderline, echo=FALSE}
+size <- abs(factors$loadings)
+place <- max.col(size)
+first <- cbind(seq_len(30), place)
+home <- cbind(seq_len(30), match(domains, colnames(size)))
+border <- data.frame(
+  facet = rownames(size), domain = domains, home = factors$loadings[home], factor = colnames(size)[place],
+  largest = factors$loadings[first]
+)[!factors$own, ]
+generate_number_table(
+  values = border, headers = c("Facet", "Its domain", "Loading there", "Largest loading on", "Loading")
+)
+```
+
+These six make sense. Assertive people talk to others, but they also push their own way (low Agreeableness). Dutifulness is about work and about being fair to other people. Trust is about liking people and about expecting no harm from them.
+
+### The same factors from another angle
+
+A facet that lies between two factors goes to one or the other depending on where the axes are drawn. The rotation above (oblimin) draws them where they give the simplest picture, with each facet high on few factors. McCrae and colleagues (1996) turned them toward a target instead: the factors that the NEO-PI-R has in its norm sample. Here the target is simply the plan, with a 1 for the domain of the facet and a 0 for the other four. The turn doesn't move the facets. It only changes the angle from which we look at them.
+
+Can such a turn find any plan that we ask for? To check, the 30 facets are also dealt out at random to the five domains, 1,000 times, and the axes are turned to each of these plans.
+
+```{r rotations}
+varimax <- compute_factors(scores = inventory$scores, factors = 5, groups = domains, rotate = "varimax")
+plan <- outer(domains, unique(domains), "==") * 1
+count_matches <- function(plan) {
+  parts <- svd(t(varimax$loadings) %*% plan)
+  turned <- varimax$loadings %*% parts$u %*% t(parts$v)
+  result <- sum(max.col(abs(turned)) == max.col(plan))
+  return(result)
+}
+set.seed(1)
+random <- replicate(1000, count_matches(plan = plan[sample(nrow(plan)), ]))
+```
+
+```{r rotation-table, echo=FALSE}
+knitr::kable(
+  data.frame(
+    c(
+      "Oblimin: simplest picture, correlated factors", "Varimax: simplest picture, uncorrelated factors",
+      "Turned to the plan of the NEO", "Turned to a random plan (average of 1,000)"
+    ),
+    c(sum(factors$own), sum(varimax$own), count_matches(plan = plan), round(mean(random)))
+  ),
+  col.names = c("Rotation", "Facets on their own factor (of 30)"), align = "lr"
+)
+```
+
+Seen from the angle of the NEO, `r count_matches(plan = plan)` of the 30 facets are where they should be. Only Activity Level is not: it goes a little more with Conscientiousness. A random plan gets `r round(mean(random))` facets right on average and never more than `r max(random)`, so the turn doesn't invent the pattern. The plan is in the data, but it is only one view of the same five dimensions.
+
+### A sixth factor
+
+```{r six}
+six <- compute_factors(scores = inventory$scores, factors = 6, groups = domains)$loadings
+sixth <- six[, "Factor 6"]
+sort(round(sixth[abs(sixth) >= 0.3], 2))
+```
+
+The factor that comes next is about acting on impulse. It takes Excitement-Seeking from Extraversion, Cautiousness (low) and Dutifulness (low) from Conscientiousness, Immoderation from Neuroticism, Adventurousness from Openness and Morality (low) from Agreeableness. Every domain gives something to it. Whiteside and Lynam (2001) came to a similar result with the NEO-PI-R: impulsive behavior is not one trait but is spread over several domains.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=7.8}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The facets differ a lot in how much the Big Five already say about them. The five domains explain `r format_decimal(r2["Friendliness"])` of Friendliness, but only `r format_decimal(r2["Excitement-Seeking"])` of Excitement-Seeking, `r format_decimal(r2["Liberalism"])` of Liberalism and `r format_decimal(r2["Artistic Interests"])` of Artistic Interests. Here, 30 facets tell you something that five scores can't.
+
+## Women, Men and Age
+
+```{r differences, fig.height=7}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+```{r domain-differences, include=FALSE}
+total <- inventory
+total$scores <- as.data.frame(
+  sapply(unique(domains), function(domain) rowMeans(inventory$scores[, domains == domain]))
+)
+total$scales <- data.frame(label = unique(domains), domain = unique(domains))
+total <- subset(compute_differences(inventory = total), measure == "women - men (d)")
+total <- setNames(total$estimate, total$label)
+```
+
+The domains hide much of this. For all of Extraversion the difference between women and men is `r format_decimal(total["Extraversion"])`. Yet women are higher in Friendliness (`r format_decimal(d["Friendliness"])`), and men in Assertiveness (`r format_decimal(d["Assertiveness"])`) and above all in Excitement-Seeking (`r format_decimal(d["Excitement-Seeking"])`). In Openness (`r format_decimal(total["Openness"])`), women are higher in Artistic Interests (`r format_decimal(d["Artistic Interests"])`) and Emotionality (`r format_decimal(d["Emotionality"])`), men in Imagination (`r format_decimal(d["Imagination"])`) and Intellect (`r format_decimal(d["Intellect"])`). Only in Agreeableness (`r format_decimal(total["Agreeableness"])`) do all six facets point the same way.
+
+Costa, Terracciano and McCrae (2001) compared women and men with the NEO-PI-R in many countries. They found women higher in Neuroticism, Agreeableness, Warmth (here Friendliness) and Openness to Feelings (Emotionality), and men higher in Assertiveness and Openness to Ideas (Intellect). This sample shows the same pattern.
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their facet (%s)", nrow(items), format_range(items$own)),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `Same as the original` = sprintf("Corrected correlations %s", format_range(corrected)),
+  `Number of factors` = sprintf(
+    "%d by parallel analysis, %d by the minimum average partial test", dimensions$parallel,
+    dimensions$map
+  ),
+  `Facets on their own factor` = sprintf(
+    "%d of 30 with oblimin, %d of 30 when turned to the plan of the NEO", sum(factors$own), count_matches(
+      plan = plan
+    )
+  ),
+  `Sixth factor` = "Acting on impulse, with facets from all five domains",
+  `Women and men` = "Opposite differences within Extraversion and within Openness"
+)
+```
+
+The five domains are there, but they are regions with open borders rather than five boxes of six facets. Use the domains for a short description, and the facets whenever a difference or a prediction matters.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+{{< include _escs_fit.md >}}
+
+The turn to a plan $P$ (orthogonal Procrustes rotation) comes from the singular value decomposition of the loadings $\Lambda$ multiplied by the plan:
+
+$$\Lambda' P = U D V', \qquad \Lambda_{turned} = \Lambda \, U V'$$
+
+## References
+
+**Costa, P. T., Jr., & McCrae, R. R. (1992).** *Revised NEO Personality Inventory (NEO-PI-R) and NEO Five-Factor Inventory (NEO-FFI) professional manual*. Psychological Assessment Resources.
+
+**Costa, P. T., Jr., Terracciano, A., & McCrae, R. R. (2001).** Gender differences in personality traits across cultures: Robust and surprising findings. *Journal of Personality and Social Psychology*, *81*(2), 322-331.
+
+**Goldberg, L. R. (1999).** A broad-bandwidth, public domain, personality inventory measuring the lower-level facets of several five-factor models. In I. Mervielde, I. Deary, F. De Fruyt, & F. Ostendorf (Eds.), *Personality psychology in Europe* (Vol. 7, pp. 7-28). Tilburg University Press.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Hu, L., & Bentler, P. M. (1999).** Cutoff criteria for fit indexes in covariance structure analysis: Conventional criteria versus new alternatives. *Structural Equation Modeling*, *6*(1), 1-55.
+
+**McCrae, R. R., Zonderman, A. B., Costa, P. T., Jr., Bond, M. H., & Paunonen, S. V. (1996).** Evaluating replicability of factors in the Revised NEO Personality Inventory: Confirmatory factor analysis versus Procrustes rotation. *Journal of Personality and Social Psychology*, *70*(3), 552-566.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+**Whiteside, S. P., & Lynam, D. R. (2001).** The Five Factor Model and impulsivity: Using a structural model of personality to understand impulsivity. *Personality and Individual Differences*, *30*(4), 669-689.
+
+{{< include _escs_source.md >}}

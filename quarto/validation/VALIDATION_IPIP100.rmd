@@ -1,0 +1,222 @@
+---
+title: "IPIP-100 Validation: What Do Ten More Items per Scale Add?"
+description: "The 100-item IPIP Big Five against its 50-item short version: reliability, the facets that the scales explain and how independent they stay."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+The Big Five were found in the adjectives that people use to describe each other, and the adjectives of Goldberg (1992) are their standard markers. The [International Personality Item Pool](https://ipip.ori.org/newBigFive5broadKey.htm) (Goldberg et al., 2006) measures the same five factors with short sentences, in two lengths: ten items per factor or twenty. The long version contains the short one. The short one, the IPIP-50, has [a page of its own](VALIDATION_OCEAN.rmd) with the answers of 19,719 people online.
+
+This page validates the 100 items. **What do ten more items per scale add: a better measure of the same five factors, or something new?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "big5domain20")
+```
+
+{{< include _escs.md >}}
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=3}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+## Reliability
+
+```{r reliability}
+reliability <- compute_reliability(inventory = inventory)
+generate_reliability_table(reliability = reliability, r_header = "r with adjectives")
+```
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+*Alpha* and *omega* come from this sample (see [Formulas](#formulas)), *published alpha* from the IPIP site. The last two columns are the published correlation with the scales of Goldberg's 100 adjectives, and the same correlation without unreliability.
+
+With the 50 items the published correlations with the adjectives are `r format_range(as.numeric(scales$r_original[scales$inventory == "big5domain10"]))`, with the 100 items `r format_range(reliability$r_original)`. Agreeableness has the lowest in both.
+
+## What Do Ten More Items Add?
+
+### Reliability, as predicted
+
+A longer scale is more reliable. The Spearman-Brown formula says by how much, if the new items are as good as the old ones:
+
+$$\alpha_{20} = \frac{2\,\alpha_{10}}{1 + \alpha_{10}}$$
+
+```{r halves, fig.height=2.9}
+short_codes <- key$code[key$inventory == "big5domain10"]
+halves <- do.call(rbind, lapply(inventory$scales$label, function(label) {
+  answers <- inventory$items[, inventory$key$label == label]
+  first <- inventory$key$code[inventory$key$label == label] %in% short_codes
+  alpha_first <- compute_alpha(items = answers[, first])
+  alpha_new <- compute_alpha(items = answers[, !first])
+  r <- cor(rowMeans(answers[, first], na.rm = TRUE), rowMeans(answers[, !first], na.rm = TRUE))
+  return(data.frame(
+    label = label, first = alpha_first, new = alpha_new, all = compute_alpha(items = answers),
+    predicted = 2 * alpha_first / (1 + alpha_first), r = r, corrected = r / sqrt(alpha_first * alpha_new)
+  ))
+}))
+plot_comparison(
+  values = setNames(
+    halves[, c("label", "first", "all", "predicted")],
+    c("scale", "ten items (IPIP-50)", "twenty items", "predicted for twenty")
+  ),
+  x = "Cronbach's alpha", title = "Reliability of the short and the long scales"
+)
+```
+
+```{r halves-table, echo=FALSE}
+generate_number_table(
+  values = halves,
+  headers = c(
+    "Scale", "First ten items", "Ten new items", "All twenty", "Predicted", "r of the halves",
+    "Corrected r"
+  )
+)
+```
+
+With ten items alpha is `r format_range(halves$first)`, with twenty `r format_range(halves$all)`. That is nearly the gain that the formula predicts. For a single person this is worth having. The standard error of a score is $\sqrt{1 - \alpha}$ standard deviations: on average `r format_decimal(mean(sqrt(1 - halves$first)))` with ten items and `r format_decimal(mean(sqrt(1 - halves$all)))` with twenty.
+
+### The same five factors
+
+The ten new items also measure the same thing as the first ten. The last two columns of the table have the correlation between the two halves of each scale. Without unreliability it is close to 1 for four of the five scales. Extraversion is the exception (`r format_decimal(halves$corrected[1])`): the first ten items are about talking and parties, and the new ones add feeling at ease with people, taking the lead and keeping one's feelings private.
+
+```{r efa}
+answers <- as.data.frame(na.omit(inventory$items))
+factors <- compute_factors(scores = answers, factors = 5, groups = inventory$key$label)
+inventory$key$text[!factors$own]
+```
+
+In an exploratory analysis with five factors, `r sum(factors$own)` of the 100 items have their largest loading on the factor of their own scale. The one that doesn't is *Am hard to get to know*, an Agreeableness item that goes to Extraversion.
+
+### A little more of the facets
+
+Do the long scales cover more of personality? The 30 facets of the [IPIP-NEO-300](VALIDATION_IPIPNEO300.rmd) are a map to test this on. The plot shows how much of each facet the five scales explain together, with 50 and with 100 items. Items that a facet shares with the Big Five are left out.
+
+```{r facets, fig.height=7}
+facets <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "neopirf")
+explained <- sapply(c("big5domain10", "big5domain20"), function(reference) {
+  big_five <- compute_big_five(
+    inventory = facets, data = df_escs, key = key, scales = scales, reference = reference
+  )
+  return(big_five$r_squared)
+})
+plot_comparison(
+  values = data.frame(
+    facet = facets$scales$label, `50 items` = explained[, 1], `100 items` = explained[, 2], check.names = FALSE
+  ),
+  x = "share of the facet's variance", title = "What the Big Five explain of 30 facets"
+)
+```
+
+```{r facet-values, include=FALSE}
+gain <- setNames(explained[, 2] - explained[, 1], facets$scales$label)
+```
+
+The 100 items explain more in `r sum(gain > 0)` of the 30 facets, on average `r format_decimal(mean(explained[, 2]))` instead of `r format_decimal(mean(explained[, 1]))`. That is `r round(100 * (mean(explained[, 2]) / mean(explained[, 1]) - 1))`% more, and the reliability of the scales went up by `r round(100 * (mean(halves$all) / mean(halves$first) - 1))`%. So nearly all of the gain is the better reliability. The largest gain is in `r names(which.max(gain))`, because new items such as *Will not probe deeply into a subject* and *Carry the conversation to a higher level* are close to it. The facets that the Big Five miss with 50 items, such as Excitement-Seeking and Liberalism, they also miss with 100.
+
+### Scales that overlap more
+
+```{r independence, fig.height=3.6}
+short <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "big5domain10")
+r_short <- cor(short$scores)
+r_long <- cor(inventory$scores)
+pairs <- which(upper.tri(r_long), arr.ind = TRUE)
+overlap <- data.frame(
+  pair = paste(rownames(r_long)[pairs[, 1]], "and", colnames(r_long)[pairs[, 2]]),
+  `50 items` = r_short[pairs], `100 items` = r_long[pairs], check.names = FALSE
+)
+overlap <- overlap[order(-overlap$`100 items`), ]
+plot_comparison(values = overlap, x = "correlation", title = "Correlations between the five scales")
+```
+
+There is a price. The long scales correlate more with each other, on average `r format_decimal(mean(overlap[[3]]))` instead of `r format_decimal(mean(overlap[[2]]))`. Extraversion and Agreeableness go from `r format_decimal(r_short["Extraversion", "Agreeableness"])` to `r format_decimal(r_long["Extraversion", "Agreeableness"])`, more than their higher reliability explains. Some of the new items, such as *Am hard to get to know*, *Make friends easily* and *Know how to comfort others*, are a little of both.
+
+## Women, Men and Age
+
+```{r differences, fig.height=2.8}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+Women score higher in Agreeableness (d = `r format_decimal(d["Agreeableness"])`), the one large difference. In Intellect/Imagination men are slightly higher (`r format_decimal(d["Intellect/Imagination"])`). Age has little to do with any of the five in this sample: no correlation is above `r format_decimal(max(abs(age)))`.
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All 100 items correlate with their scale (%s)", format_range(items$own)),
+  Reliability = sprintf(
+    "Alpha %s with twenty items, %s with ten: nearly the predicted gain",
+    format_range(halves$all), format_range(halves$first)
+  ),
+  `New items against the first ten` = sprintf(
+    "Corrected correlations %s: the same five factors", format_range(halves$corrected)
+  ),
+  Structure = sprintf("%d of 100 items load on the factor of their own scale", sum(factors$own)),
+  `Facets explained` = sprintf(
+    "%s of their variance on average, %s with 50 items", format_decimal(mean(explained[, 2])),
+    format_decimal(mean(explained[, 1]))
+  ),
+  `Independence` = sprintf(
+    "Mean correlation between the scales %s, %s with 50 items", format_decimal(mean(overlap[[3]])),
+    format_decimal(mean(overlap[[2]]))
+  )
+)
+```
+
+Ten more items per scale add precision, not content. The 50 items are enough to compare groups or to correlate the Big Five with something else. The 100 items are better when the score of one person matters.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+## References
+
+**Goldberg, L. R. (1992).** The development of markers for the Big-Five factor structure. *Psychological Assessment*, *4*(1), 26-42.
+
+**Goldberg, L. R., Johnson, J. A., Eber, H. W., Hogan, R., Ashton, M. C., Cloninger, C. R., & Gough, H. G. (2006).** The International Personality Item Pool and the future of public-domain personality measures. *Journal of Research in Personality*, *40*(1), 84-96.
+
+{{< include _escs_source.md >}}

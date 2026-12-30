@@ -1,0 +1,269 @@
+---
+title: "TCI Validation: Are Temperament and Character Separate?"
+description: "IPIP version of the Temperament and Character Inventory (TCI) in the Eugene-Springfield Community Sample: reliability, and how much of character is already in temperament."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+Cloninger, Svrakic and Przybeck (1993) divide personality into two parts. In their theory, **temperament** is inherited and shows early in life. It has four dimensions: *Novelty Seeking*, *Harm Avoidance*, *Reward Dependence* and *Persistence*. **Character** matures in adulthood, as people form an idea of who they are. It has three: *Self-Directedness*, *Cooperativeness* and *Self-Transcendence*. The Temperament and Character Inventory (TCI) measures the seven dimensions with several facets each.
+
+This page validates the public-domain version from the [International Personality Item Pool](https://ipip.ori.org/newTCIKey.htm) (Goldberg et al., 2006). It has scales for 30 facets, 16 of temperament and 14 of character. The facet Spiritual Acceptance has none. **When people describe themselves, are temperament and character two separate things?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "tci")
+```
+
+{{< include _escs.md >}}
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=7}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+```{r halves, include=FALSE}
+dimension <- inventory$scales$domain
+seven <- unique(dimension)
+temperament <- dimension %in% seven[1:4]
+from <- match(items$label, inventory$scales$label)
+to <- match(items$nearest, inventory$scales$label)
+far <- items$own <= abs(items$other)
+```
+
+Of the `r sum(far)` items that are closer to another scale, `r sum(far & dimension[from] == dimension[to])` are closest to one of the same dimension. About as many (`r sum(far & temperament[from] != temperament[to])`) are closest to one from the other half of the inventory: character instead of temperament, or the other way round.
+
+## Reliability
+
+```{r reliability, fig.height=6.6}
+reliability <- compute_reliability(inventory = inventory)
+plot_reliability(reliability = reliability, original = "TCI")
+```
+
+```{r reliability-table, echo=FALSE}
+generate_reliability_table(reliability = reliability)
+```
+
+*Alpha* and *omega* come from this sample, *published alpha* from the IPIP site. *Original alpha* is the published reliability of the original scale, *r with original* the correlation of the two scales in this sample, as published, and *corrected r* the same correlation without the unreliability of the two scales (see [Formulas](#formulas)).
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+The names of the IPIP scales say what their items ask about, and some are far from the names of the original facets. Two of these scales are also far from the originals themselves: Conservatism, which stands for *Enlightened* (corrected r = `r format_decimal(corrected["Conservatism"])`), and Low Self-Efficacy, for *Fatigability & Asthenia* (`r format_decimal(corrected["Low Self-Efficacy"])`). The furthest of all is Self-Acceptance (`r format_decimal(corrected["Self-Acceptance"])`), in spite of its name.
+
+## Are Temperament and Character Separate?
+
+### Across the border
+
+If the two were separate, a temperament dimension would have little to do with a character dimension. Each of the seven is scored here as the mean of its scales.
+
+```{r dimensions, fig.height=4.6}
+dimension <- inventory$scales$domain
+seven <- unique(dimension)
+temperament <- dimension %in% seven[1:4]
+totals <- as.data.frame(sapply(seven, function(name) rowMeans(inventory$scores[, dimension == name])))
+plot_correlations(
+  scores = totals, groups = rep(c("Temperament", "Character"), c(4, 3)),
+  title = "Temperament (first four) and character (last three)"
+)
+```
+
+```{r dimension-values, include=FALSE}
+r7 <- cor(totals)
+r <- cor(inventory$scores)
+different <- lower.tri(r) & outer(dimension, dimension, "!=")
+halves <- outer(temperament, temperament, "+")
+mean_r <- function(value) mean(abs(r[different & halves == value]))
+```
+
+The largest correlation crosses the border: Harm Avoidance and Self-Directedness correlate `r format_decimal(r7["Harm Avoidance", "Self-Directedness"])`. Persistence goes with Self-Directedness (`r format_decimal(r7["Persistence", "Self-Directedness"])`) and Reward Dependence with Cooperativeness (`r format_decimal(r7["Reward Dependence", "Cooperativeness"])`), as closely as Self-Directedness and Cooperativeness, both character, go with each other (`r format_decimal(r7["Self-Directedness", "Cooperativeness"])`).
+
+The 30 scales say the same. Two scales of different dimensions correlate `r format_decimal(mean_r(2))` on average when both are temperament, `r format_decimal(mean_r(0))` when both are character, and `r format_decimal(mean_r(1))` when there is one of each (without the sign). So a scale is as close to the other half as to the other dimensions of its own half.
+
+### How much of character is in temperament
+
+If character were separate, the temperament scales would explain little of it, and much less than the other character scales do. The plot compares the two for each character scale. The third point is the reliability (alpha) of the scale. Other scales can't explain much more than that, because the rest is noise.
+
+```{r variance-explained, fig.height=4.2}
+character_scales <- names(inventory$scores)[!temperament]
+explained <- sapply(character_scales, function(scale) {
+  y <- inventory$scores[[scale]]
+  others <- as.matrix(inventory$scores[, setdiff(character_scales, scale)])
+  by_temperament <- summary(lm(y ~ as.matrix(inventory$scores[, temperament])))$adj.r.squared
+  by_character <- summary(lm(y ~ others))$adj.r.squared
+  return(c(temperament = by_temperament, character = by_character))
+})
+plot_comparison(
+  values = data.frame(
+    scale = character_scales, `16 temperament scales` = explained["temperament", ],
+    `13 other character scales` = explained["character", ], `reliability (alpha)` = alpha[character_scales],
+    check.names = FALSE
+  ),
+  x = "share of the variance", title = "How much other scales explain of each character scale"
+)
+```
+
+```{r variance-explained-values, include=FALSE}
+share <- explained["temperament", ] / alpha[character_scales]
+```
+
+They explain about the same. On average the temperament scales explain `r format_decimal(mean(explained["temperament", ]))` of the variance of a character scale, and the other character scales `r format_decimal(mean(explained["character", ]))` (adjusted R²). Of what can be explained at all, temperament covers `r round(100 * mean(share))`%. For Resourcefulness it is `r round(100 * share["Resourcefulness"])`%, so hardly anything is left. Conservatism (`r round(100 * share["Conservatism"])`%) and Compassion (`r round(100 * share["Compassion"])`%) have the most of their own.
+
+### Factors
+
+Each half has most of the structure that the theory gives it, as long as the other half is left out. The table counts the scales that have their largest loading on the factor of their own dimension, in three factor analyses: the four factors of temperament, the three of character, and the seven of both together.
+
+```{r factors}
+together <- compute_factors(scores = inventory$scores, factors = 7, groups = dimension)
+apart <- c(
+  compute_factors(scores = inventory$scores[, temperament], factors = 4, groups = dimension[temperament])$own,
+  compute_factors(scores = inventory$scores[, !temperament], factors = 3, groups = dimension[!temperament])$own
+)
+own <- factor(dimension, levels = seven)
+generate_number_table(
+  values = data.frame(
+    seven, as.integer(table(own)),
+    as.integer(tapply(apart, own, sum)), as.integer(tapply(together$own, own, sum))
+  ),
+  headers = c("Dimension", "Scales", "On their own factor, half alone", "On their own factor, all seven")
+)
+```
+
+Alone, `r sum(apart)` of the 30 scales are in their place. Together, only `r sum(together$own)` are, and none of the Harm Avoidance scales is. The four have their largest loadings on four different factors:
+
+```{r harm-avoidance}
+harm <- together$loadings[dimension == "Harm Avoidance", ]
+largest <- apply(abs(harm), 1, which.max)
+generate_number_table(
+  values = data.frame(rownames(harm), colnames(harm)[largest], harm[cbind(1:4, largest)]),
+  headers = c("Harm Avoidance scale", "Its largest loading is on", "Loading")
+)
+```
+
+```{r nfactors}
+set.seed(1)
+dimensions <- compute_dimensions(scores = inventory$scores)
+```
+
+The scales don't ask for seven factors either. Parallel analysis (Horn, 1965) keeps `r dimensions$parallel`, and the minimum average partial test stops at `r dimensions$map` (both are explained under [Formulas](#formulas)).
+
+Farmer and Goldberg (2008) had a similar result with the original inventory in the same community sample: their factor analyses did not support the way the facets are divided among the temperament and character dimensions. Cloninger (2008) replied that linear factor analysis is not the right test of the theory, and that the distinction helps the TCI to find personality disorders better than other inventories do.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=9.8}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+```{r big-five-means, include=FALSE}
+means <- tapply(r2, ifelse(temperament, "temperament", "character"), mean)
+strongest <- c(apply(abs(b5[temperament, ]), 2, max), apply(abs(b5[!temperament, ]), 2, max))
+```
+
+The Big Five don't see a border either. They explain as much of the temperament scales (`r format_decimal(means["temperament"])` on average) as of the character scales (`r format_decimal(means["character"])`), and each of the five correlates at least `r format_decimal(min(strongest))` with some scale on either side.
+
+## Women, Men and Age
+
+```{r differences, fig.height=6.8}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+Women score higher in Femininity (d = `r format_decimal(d["Femininity"])`) and Empathy (`r format_decimal(d["Empathy"])`), which are character, and in Sentimentality (`r format_decimal(d["Sentimentality"])`) and Harm-Avoidance (`r format_decimal(d["Harm-Avoidance"])`), which are temperament. Men score higher in Rebelliousness (`r format_decimal(d["Rebelliousness"])`).
+
+By the theory, character matures in adulthood. There is little sign of it here: the character scales correlate between `r format_decimal(min(age[!temperament]))` and `r format_decimal(max(age[!temperament]))` with age. Temperament goes with age at least as much. Extravagance (`r format_decimal(age["Extravagance"])`) and Rebelliousness (`r format_decimal(age["Rebelliousness"])`) are lower in older people. These are people of different ages at one time, though, not people followed as they grow older.
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their scale (%s)", nrow(items), format_range(items$own)),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `Same as the original` = sprintf("Corrected correlations %s", format_range(corrected)),
+  `Across the border` = sprintf(
+    "Harm Avoidance and Self-Directedness correlate %s",
+    format_decimal(r7["Harm Avoidance", "Self-Directedness"])
+  ),
+  `Character explained by temperament` = sprintf(
+    "%.0f%% of what can be explained, on average", 100 * mean(share)
+  ),
+  Factors = sprintf(
+    "%d of 30 scales in place when each half is alone, %d together", sum(apart), sum(together$own)
+  ),
+  Age = "Goes with character no more than with temperament"
+)
+```
+
+In people's descriptions of themselves, temperament and character are not separate. That doesn't settle where the traits come from, which is what the theory is about: two traits with different origins can still go together. But a character profile is not all new information next to a temperament profile. On average, `r round(100 * mean(share))`% of what can be known about a character scale is already there.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+## References
+
+**Cloninger, C. R. (2008).** The psychobiological theory of temperament and character: Comment on Farmer and Goldberg (2008). *Psychological Assessment*, *20*(3), 292-299.
+
+**Cloninger, C. R., Svrakic, D. M., & Przybeck, T. R. (1993).** A psychobiological model of temperament and character. *Archives of General Psychiatry*, *50*(12), 975-990.
+
+**Farmer, R. F., & Goldberg, L. R. (2008).** A psychometric evaluation of the revised Temperament and Character Inventory (TCI-R) and the TCI-140. *Psychological Assessment*, *20*(3), 281-291.
+
+**Goldberg, L. R., Johnson, J. A., Eber, H. W., Hogan, R., Ashton, M. C., Cloninger, C. R., & Gough, H. G. (2006).** The International Personality Item Pool and the future of public-domain personality measures. *Journal of Research in Personality*, *40*(1), 84-96.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+{{< include _escs_source.md >}}

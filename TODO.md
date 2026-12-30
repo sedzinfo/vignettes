@@ -7,9 +7,11 @@ downloads than the published ones.
 
 ### Fonts
 
-- The validation and illustration sites still draw in the system's sans font: Arial on Windows,
-  Noto Sans on Linux. Copy the Noto Sans registration of `quarto/example/R/code_options.R` into
-  their `R/code_options.R`. VALIDATION_BFI44's figures have been in Arial since 2026-12-24.
+- The illustration site still draws in the system's sans font: Arial on Windows, Noto Sans on
+  Linux. Copy the Noto Sans registration of `quarto/example/R/code_options.R` into its
+  `R/code_options.R`.
+- The 11 older pages of the validation site were rendered before its `R/code_options.R` registered
+  Noto Sans, so they keep their old figures until they run again. VALIDATION_BFI44's are in Arial.
 
 ### Numbers that depend on the machine
 
@@ -115,6 +117,17 @@ Delete only after the user's OK.
   `ggplot()` charts need `library(ggplot2)`.
 - EXAMPLE_MNIST, EXAMPLE_MSTR and EXAMPLE_SIMULATION_catR still capitalize their axis titles
   ("Predicted", "True theta", "Questions asked"): make them lowercase when the pages run again.
+
+## IPIP pages of the validation site
+
+The 19 pages that use `data/df_escs.rda`.
+
+- `data/prepare_escs.R` has not run on the original files. Harvard Dataverse refuses downloads from
+  scripts, so it was tested on copies of the same answers. Download the three files that its header
+  names in a browser and run it once: `df_escs.rda` should not change.
+- Decide: two pages could be tested on larger samples of other people, VALIDATION_16PF with the data
+  of openpsychometrics.org and VALIDATION_IPIPNEO300 with Johnson's. Neither source states a license
+  for its data.
 
 ## Validation and illustration sites
 

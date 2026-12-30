@@ -1,0 +1,230 @@
+---
+title: "IPIP-NEO Domains (100 Items) Validation: Which Facets Do the Domains Cover?"
+description: "The 100-item IPIP version of the NEO-PI-R domains against the 30 facets of the same model: which facets the five short domain scales stand for and which they miss."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+In the **NEO-PI-R** (Costa & McCrae, 1992) each of the five domains is the sum of six facets. Extraversion, for example, is warmth, gregariousness, assertiveness, activity, excitement-seeking and positive emotions, in equal parts. The International Personality Item Pool has the whole model in [300 items](VALIDATION_IPIPNEO300.rmd), ten per facet, and the [domains alone](https://ipip.ori.org/newNEODomainsKey.htm) in 100 or [50 items](VALIDATION_NEO_DOMAINS50.rmd).
+
+The items of the domain scales were chosen for the domain as a whole, not for its six parts. This page validates the 100 items. **Which facets do the five domain scales cover, and which are missing?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "neopird20")
+```
+
+{{< include _escs.md >}}
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=3}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+## Reliability
+
+```{r reliability}
+reliability <- compute_reliability(inventory = inventory)
+generate_reliability_table(reliability = reliability, r_header = "r with NEO-PI-R")
+```
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+*Alpha* and *omega* come from this sample (see [Formulas](#formulas)), *published alpha* from the IPIP site. The last two columns are the published correlation with the domain of the NEO-PI-R, and the same correlation without unreliability.
+
+## Which Facets Do the Domains Cover?
+
+### The items
+
+```{r coverage, fig.height=6.6}
+library(ggplot2)
+
+facets <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "neopirf")
+position <- match(inventory$key$code, facets$key$code)
+facet <- factor(facets$key$label[position], levels = facets$scales$label)
+coverage <- data.frame(
+  facet = factor(facets$scales$label, levels = rev(facets$scales$label)),
+  domain = factor(facets$scales$domain, levels = unique(facets$scales$domain)), items = as.vector(table(facet))
+)
+ggplot(coverage, aes(x = items, y = facet)) +
+  geom_segment(aes(xend = 0, yend = facet), color = "grey75") +
+  geom_point(color = "#2a78d6", size = 2.5) +
+  facet_grid(domain ~ ., scales = "free_y", space = "free_y") +
+  scale_x_continuous(breaks = 0:7) +
+  labs(
+    x = "items of the domain scales that also belong to the facet", y = NULL,
+    title = "The facets behind the 100 items"
+  ) +
+  generate_theme() +
+  theme(strip.text.y = element_text(angle = 0, size = 8, hjust = 0))
+```
+
+```{r coverage-values, include=FALSE}
+none <- as.character(coverage$facet[coverage$items == 0])
+top <- coverage[order(-coverage$items), ]
+```
+
+Of the 100 items, `r sum(!is.na(facet))` are also in one of the 30 facet scales, and they are spread very unevenly. `r format_list(as.character(top$facet[top$items >= 6]))` have six or seven each. The other end has no item at all: `r format_list(none)`.
+
+### The scores
+
+An item can be about a facet without being in its scale, so the scores have the last word. The plot has the correlation of each facet with the five domain scales. Shared items are left out of the domain score.
+
+```{r facet-correlations, fig.height=7.6}
+domain_scores <- function(exclude) {
+  compute_big_five_scores(
+    inventory = facets, data = df_escs, key = key, scales = scales, exclude = exclude, reference = "neopird20"
+  )
+}
+r <- t(sapply(facets$scales$label, function(label) {
+  scores <- domain_scores(exclude = facets$key$code[facets$key$label == label])
+  return(cor(facets$scores[[label]], scores, use = "complete.obs"))
+}))
+colnames(r) <- inventory$scales$label
+plot_loadings(
+  loadings = r, groups = facets$scales$domain, title = "The 30 facets and the five domain scales",
+  threshold = 0.3, name = "r"
+)
+```
+
+```{r facet-values, include=FALSE}
+own <- setNames(r[cbind(seq_len(30), match(facets$scales$domain, colnames(r)))], rownames(r))
+nearest <- colnames(r)[apply(abs(r), 1, which.max)]
+elsewhere <- names(own)[nearest != facets$scales$domain]
+weak <- sort(own)
+rest <- sapply(inventory$scales$label, function(domain) {
+  codes <- facets$key$code[facets$key$domain == domain]
+  mine <- inventory$key$code[inventory$key$label == domain]
+  left <- facets$key$domain == domain & !facets$key$code %in% mine
+  scores <- compute_big_five_scores(
+    inventory = facets, data = df_escs, key = key, scales = scales, reference = "neopird20"
+  )
+  return(cor(rowMeans(facets$items[, left], na.rm = TRUE), scores[[domain]], use = "complete.obs"))
+})
+```
+
+Of the 30 facets, `r sum(nearest == facets$scales$domain)` correlate most with their own domain. The correlation with it goes from `r format_decimal(weak[1])` to `r format_decimal(weak[30])`, so the domain scales stand well for some facets and poorly for others:
+
+- **Neuroticism** is Anxiety, Depression and Vulnerability. Immoderation (`r format_decimal(own["Immoderation"])`) is further away.
+- **Extraversion** is Friendliness, Gregariousness and Assertiveness. Excitement-Seeking (`r format_decimal(own["Excitement-Seeking"])`) and Activity Level (`r format_decimal(own["Activity Level"])`) are hardly in it.
+- **Openness** is Intellect, Artistic Interests and Adventurousness. Liberalism (`r format_decimal(own["Liberalism"])`) and Emotionality (`r format_decimal(own["Emotionality"])`) are the weakest.
+- **Agreeableness** is Altruism, Morality and Cooperation. Modesty is the facet with the lowest correlation of all (`r format_decimal(own["Modesty"])`); it goes with low Extraversion instead (`r format_decimal(r["Modesty", "Extraversion"])`).
+- **Conscientiousness** is Self-Discipline, Achievement-Striving and Self-Efficacy. Dutifulness (`r format_decimal(own["Dutifulness"])`) is just as close to Agreeableness (`r format_decimal(r["Dutifulness", "Agreeableness"])`).
+
+The facets that are closer to another domain than to their own are `r format_list(elsewhere)`.
+
+### The sum of the facets
+
+Does the uneven coverage matter for the domain score? The last test correlates each domain scale with all the items of its six facets that it does not contain.
+
+```{r rest-table, echo=FALSE}
+generate_number_table(
+  values = data.frame(names(rest), rest),
+  headers = c("Domain", "r with the other items of its facets")
+)
+```
+
+Less than one would fear. The correlations are `r format_range(rest)`. The parts of a domain go together, so a scale that skips some of them still ranks people nearly as the full domain does. Extraversion loses the most.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=2.9}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The lexical Big Five is a second yardstick. Agreeableness is the scale that differs most from it: it goes with Agreeableness (`r format_decimal(b5["Agreeableness", "Agreeableness"])`) and with Emotional Stability (`r format_decimal(b5["Agreeableness", "Emotional Stability"])`). The [page of the 50 items](VALIDATION_NEO_DOMAINS50.rmd) shows why.
+
+## Women, Men and Age
+
+```{r differences, fig.height=2.8}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+```{r facet-differences, include=FALSE}
+d_facets <- with(
+  subset(compute_differences(inventory = facets), measure == "women - men (d)"),
+  setNames(estimate, label)
+)
+```
+
+Here the missing facets do matter. Extraversion shows no difference between women and men (d = `r format_decimal(d["Extraversion"])`). Its facets do: Friendliness `r format_decimal(d_facets["Friendliness"])`, Assertiveness `r format_decimal(d_facets["Assertiveness"])` and Excitement-Seeking `r format_decimal(d_facets["Excitement-Seeking"])`, and the last one is barely in the domain scale. In Openness the same happens with Artistic Interests (`r format_decimal(d_facets["Artistic Interests"])`) and Imagination (`r format_decimal(d_facets["Imagination"])`).
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All 100 items correlate with their scale (%s)", format_range(items$own)),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `Items` = sprintf("%d are also in a facet scale; %d facets have none", sum(!is.na(facet)), length(none)),
+  `Facets` = sprintf(
+    "Correlate %s with their own domain; %s are the lowest", format_range(own),
+    format_list(names(weak)[1:3])
+  ),
+  `Domains` = sprintf("Correlate %s with the other items of their facets", format_range(rest))
+)
+```
+
+The domain scales are good short measures of the five domains. They are not a short form of the facets: if modesty, excitement-seeking or activity matter to your question, measure them.
+
+{{< include _escs_formulas.md >}}
+
+## References
+
+**Costa, P. T., Jr., & McCrae, R. R. (1992).** *Revised NEO Personality Inventory (NEO-PI-R) and NEO Five-Factor Inventory (NEO-FFI) professional manual*. Psychological Assessment Resources.
+
+**Goldberg, L. R. (1999).** A broad-bandwidth, public domain, personality inventory measuring the lower-level facets of several five-factor models. In I. Mervielde, I. Deary, F. De Fruyt, & F. Ostendorf (Eds.), *Personality Psychology in Europe* (Vol. 7, pp. 7-28). Tilburg University Press.
+
+{{< include _escs_source.md >}}

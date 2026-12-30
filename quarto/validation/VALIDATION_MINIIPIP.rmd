@@ -1,0 +1,269 @@
+---
+title: "Mini-IPIP Validation: What Do Twenty Items Give Up?"
+description: "The 20-item Mini-IPIP against the 50 items it comes from, in two samples: reliability, overlap, factor structure and what the short scales miss."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+The **Mini-IPIP** (Donnellan, Oswald, Baird, & Lucas, 2006) measures the Big Five with 20 items, four per factor. They were chosen from the 50 items of the [IPIP-50](VALIDATION_OCEAN.rmd). The [IPIP site](https://ipip.ori.org/MiniIPIPKey.htm) has the key.
+
+A short test saves time and pays for it somewhere. **What do the 20 items give up against the 50 they come from?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "miniipip")
+```
+
+{{< include _escs.md >}}
+
+The Mini-IPIP is an exception. Its authors chose the items in samples of students, not here, so this sample is a fair test of them.
+
+A second sample is a harder one: people who answered the IPIP-50 online, from the [Open-Source Psychometrics Project](https://openpsychometrics.org/_rawdata/). [`data/ocean_key.csv`](https://github.com/sedzinfo/vignettes/blob/main/quarto/validation/data/ocean_key.csv) says which column has which item.
+
+```{r online}
+load("data/df_ocean.rda")
+ocean_key <- read.csv("data/ocean_key.csv", stringsAsFactors = FALSE)
+answers <- df_ocean[, ocean_key$item]
+names(answers) <- ocean_key$code
+answers[answers == 0] <- NA
+answers <- data.frame(id = seq_len(nrow(answers)), sex = NA, age = NA, answers)
+online <- compute_inventory(data = answers, key = key, scales = scales, inventory = "miniipip", minimum = 1)
+```
+
+These are `r format(nrow(online$people), big.mark = ",")` people. One more in the file answered nothing and is left out.
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=3}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+## Reliability
+
+```{r reliability}
+reliability <- compute_reliability(inventory = inventory)
+generate_reliability_table(reliability = reliability, r_header = "r with 50 items")
+```
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+*Alpha* and *omega* come from this sample (see [Formulas](#formulas)), *published alpha* from the IPIP site. The last column is the published correlation with the scale of ten items that the four come from.
+
+## What Do Twenty Items Give Up?
+
+### Reliability
+
+Each scale of four is compared with its parent of ten items in both samples.
+
+```{r four-and-ten-items, fig.height=5}
+compare_forms <- function(data, sample) {
+  mini <- compute_inventory(data = data, key = key, scales = scales, inventory = "miniipip")
+  parent <- compute_inventory(data = data, key = key, scales = scales, inventory = "big5domain10")
+  people <- intersect(mini$people$id, parent$people$id)
+  short <- mini$items[match(people, mini$people$id), ]
+  long <- parent$items[match(people, parent$people$id), ]
+  result <- do.call(rbind, lapply(1:5, function(i) {
+    four <- short[, mini$key$scale == mini$scales$scale[i]]
+    ten <- long[, parent$key$scale == parent$scales$scale[i]]
+    left_out <- ten[, !sub(".* ", "", colnames(ten)) %in% sub(".* ", "", colnames(four))]
+    r <- abs(cor(rowMeans(four, na.rm = TRUE), rowMeans(left_out, na.rm = TRUE)))
+    alpha <- c(compute_alpha(items = four), compute_alpha(items = left_out))
+    return(data.frame(
+      sample = sample, label = mini$scales$label[i], four = alpha[1], ten = compute_alpha(items = ten),
+      r = r, corrected = r / sqrt(prod(alpha))
+    ))
+  }))
+  return(result)
+}
+forms <- rbind(
+  compare_forms(data = df_escs, sample = "this sample"), compare_forms(data = answers, sample = "online")
+)
+plot_comparison(
+  values = data.frame(
+    scale = paste0(forms$label, " (", forms$sample, ")"), `four items` = forms$four, `ten items` = forms$ten,
+    check.names = FALSE
+  ),
+  x = "Cronbach's alpha", title = "Reliability of the short and the long scales"
+)
+```
+
+This is the main loss. Alpha is `r format_range(forms$four[1:5])` here and `r format_range(forms$four[6:10])` online with four items, against `r format_range(forms$ten[1:5])` and `r format_range(forms$ten[6:10])` with ten. The standard error of a person's score, $\sqrt{1 - \alpha}$ standard deviations, goes from `r format_decimal(mean(sqrt(1 - forms$ten)))` to `r format_decimal(mean(sqrt(1 - forms$four)))` on average. That is too much to judge a single person. It matters little when large groups are compared.
+
+### Do the four items stand for the ten?
+
+A short scale always correlates highly with its parent, because its items are inside it (Levy, 1967). The fair comparison is with the six items that were left out.
+
+```{r left-out-table, echo=FALSE}
+generate_number_table(
+  values = data.frame(
+    forms$label[1:5], forms$r[1:5], forms$corrected[1:5], forms$r[6:10], forms$corrected[6:10]
+  ),
+  headers = c("Scale", "r with the six others", "Corrected r", "r online", "Corrected r online")
+)
+```
+
+For four of the five scales the corrected correlation is about 1 in both samples: the four items measure the same as the six that were dropped. Intellect/Imagination is the exception, with `r format_decimal(forms$corrected[5])` here and `r format_decimal(forms$corrected[10])` online.
+
+### Intellect/Imagination: two pairs of twins
+
+The correlations of its four items show why.
+
+```{r intellect, fig.height=4.6}
+own <- inventory$key$label == "Intellect/Imagination"
+intellect <- as.data.frame(inventory$items[, own])
+names(intellect) <- inventory$key$text[own]
+intellect <- na.omit(intellect[c(1, 4, 2, 3)])
+plot_correlations(scores = intellect, title = "The four Intellect/Imagination items (negative ones reversed)")
+```
+
+```{r intellect-values, include=FALSE}
+r <- cor(intellect)
+twins <- c(r[1, 2], r[3, 4])
+others <- r[1:2, 3:4]
+r_online <- cor(online$items[, own])[c(1, 4, 2, 3), c(1, 4, 2, 3)]
+```
+
+Two items are about imagination and two about abstract ideas. The items of a pair correlate `r format_decimal(twins[1])` and `r format_decimal(twins[2])`, items of different pairs only `r format_range(others)`. Online it is the same: `r format_decimal(r_online[1, 2])` and `r format_decimal(r_online[3, 4])` against `r format_range(r_online[1:2, 3:4])`. The ten items of the parent also ask about a rich vocabulary, difficult words and being quick to understand things. The short scale has none of this.
+
+### The five factors
+
+```{r cfa}
+codes <- split(inventory$key$code, factor(inventory$key$label, levels = inventory$scales$label))
+models <- list(
+  `This sample` = compute_cfa(inventory = inventory, factors = codes),
+  Online = compute_cfa(inventory = online, factors = codes)
+)
+generate_cfa_table(models = models)
+```
+
+```{r efa}
+factors <- lapply(list(this_sample = inventory, online = online), function(sample) {
+  compute_factors(scores = as.data.frame(na.omit(sample$items)), factors = 5, groups = sample$key$label)
+})
+sapply(factors, function(solution) sum(solution$own))
+```
+
+A model with five factors and no other links between the items fits moderately, partly because of pairs of items that say nearly the same thing, such as the two above. In an exploratory analysis all 20 items have their largest loading on the factor of their own scale, in both samples. The structure survives the cut.
+
+### Less of the facets
+
+The 30 facets of the [IPIP-NEO-300](VALIDATION_IPIPNEO300.rmd) show what the five scales reach. The plot has the share of each facet that they explain together, with 20 and with 50 items. Items that a facet shares with the Big Five are left out.
+
+```{r facets, fig.height=7}
+facets <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "neopirf")
+explained <- sapply(c("miniipip", "big5domain10"), function(reference) {
+  big_five <- compute_big_five(
+    inventory = facets, data = df_escs, key = key, scales = scales, reference = reference
+  )
+  return(big_five$r_squared)
+})
+plot_comparison(
+  values = data.frame(
+    facet = facets$scales$label, `20 items` = explained[, 1], `50 items` = explained[, 2], check.names = FALSE
+  ),
+  x = "share of the facet's variance", title = "What the Big Five explain of 30 facets"
+)
+```
+
+```{r facet-values, include=FALSE}
+loss <- setNames(explained[, 2] - explained[, 1], facets$scales$label)
+loss <- sort(loss, decreasing = TRUE)
+```
+
+The 20 items explain `r format_decimal(mean(explained[, 1]))` of a facet on average, the 50 items `r format_decimal(mean(explained[, 2]))`. The largest losses are in `r format_list(names(loss)[1:3])`.
+
+## Women, Men and Age
+
+```{r differences, fig.height=2.8}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+The short scales show the same differences as the [100 items](VALIDATION_IPIP100.rmd): women are higher in Agreeableness (d = `r format_decimal(d["Agreeableness"])`), men in Intellect/Imagination (`r format_decimal(d["Intellect/Imagination"])`), and older people are slightly lower in Neuroticism (r = `r format_decimal(age["Neuroticism"])`).
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All 20 items correlate with their scale (%s)", format_range(items$own)),
+  Reliability = sprintf(
+    "Alpha %s, with ten items %s", format_range(forms$four[1:5]), format_range(forms$ten[1:5])
+  ),
+  `Items left out` = "Four scales measure the same as the six items that were dropped",
+  `Weakest scale` = sprintf(
+    "Intellect/Imagination: two pairs of similar items, corrected r %s here and %s online",
+    format_decimal(forms$corrected[5]), format_decimal(forms$corrected[10])
+  ),
+  Structure = "All 20 items load on the factor of their own scale in both samples",
+  `Facets explained` = sprintf(
+    "%s of their variance on average, %s with 50 items", format_decimal(mean(explained[, 1])),
+    format_decimal(mean(explained[, 2]))
+  )
+)
+```
+
+The Mini-IPIP gives up precision, and the vocabulary and quick understanding of the Intellect scale. For a survey with little room that is a fair price. For the score of one person use the [IPIP-50](VALIDATION_OCEAN.rmd) or the [IPIP-100](VALIDATION_IPIP100.rmd).
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_fit.md >}}
+
+A *confirmatory* model fixes most of the loadings at zero: here each item may load on one factor only. The models are fitted with [lavaan](https://lavaan.ugent.be/) to the people who answered every item. The robust versions of CFI, TLI and RMSEA allow for answers that aren't normally distributed.
+
+## References
+
+**Donnellan, M. B., Oswald, F. L., Baird, B. M., & Lucas, R. E. (2006).** The Mini-IPIP scales: Tiny-yet-effective measures of the Big Five factors of personality. *Psychological Assessment*, *18*(2), 192-203.
+
+**Goldberg, L. R. (1992).** The development of markers for the Big-Five factor structure. *Psychological Assessment*, *4*(1), 26-42.
+
+**Hu, L., & Bentler, P. M. (1999).** Cutoff criteria for fit indexes in covariance structure analysis: Conventional criteria versus new alternatives. *Structural Equation Modeling*, *6*(1), 1-55.
+
+**Levy, P. (1967).** The correction for spurious correlation in the evaluation of short-form tests. *Journal of Clinical Psychology*, *23*(1), 84-86.
+
+{{< include _escs_source.md >}}
+
+The online answers: Open-Source Psychometrics Project, [openpsychometrics.org/_rawdata](https://openpsychometrics.org/_rawdata/).

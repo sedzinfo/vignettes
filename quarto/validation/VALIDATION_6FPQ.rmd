@@ -1,0 +1,261 @@
+---
+title: "6FPQ Validation: Is Conscientiousness One Factor or Two?"
+description: "IPIP version of the Six Factor Personality Questionnaire (6FPQ) in the Eugene-Springfield Community Sample: reliability, and whether order and hard work are two factors."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+In the Big Five, Conscientiousness holds two things together: being orderly and careful, and working hard toward a goal. Jackson, Paunonen, Fraboni and Goffin (1996) argued that these are two factors, and that personality has six factors, not five. The Six Factor Personality Questionnaire (6FPQ; Jackson, Paunonen, & Tremblay, 2000) has a scale for each: **Methodicalness** for order and **Industriousness** for hard work. The other four are Extraversion, Agreeableness, Independence and Openness to Experience. Each factor has three facets.
+
+This page validates the public-domain version from the [International Personality Item Pool](https://ipip.ori.org/new6FPQKey.htm) (Goldberg et al., 2006). It measures the 18 facets and, with other items, the six broad factors. **Is Conscientiousness one factor or two?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "sixfpq")
+```
+
+{{< include _escs.md >}}
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=6}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+```{r family, include=FALSE}
+family <- with(inventory$scales, ifelse(domain == "Broad scales", sub("Intellectual-", "", label), domain))
+names(family) <- inventory$scales$label
+far <- items$own <= abs(items$other)
+near <- far & family[items$label] == family[items$nearest]
+```
+
+Of the `r sum(far)` items that are closer to another scale, `r sum(near)` are closest to one of the same factor, such as a facet item to the broad scale above it. That is as it should be.
+
+## Reliability
+
+```{r reliability, fig.height=5.6}
+reliability <- compute_reliability(inventory = inventory)
+plot_reliability(reliability = reliability, original = "6FPQ")
+```
+
+```{r reliability-table, echo=FALSE}
+generate_reliability_table(reliability = reliability)
+```
+
+*Alpha* and *omega* come from this sample, *published alpha* from the IPIP site. *Original alpha* is the published reliability of the original scale, *r with original* the correlation of the two scales in this sample, as published, and *corrected r* the same correlation without the unreliability of the two scales (see [Formulas](#formulas)).
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+The original facets have six items each. The IPIP versions have eight to ten and are mostly more reliable. Self-Sufficiency (`r format_decimal(alpha["Self-Sufficiency"])`) and Conservatism (`r format_decimal(alpha["Conservatism"])`) are still too unreliable to say much about one person. Docility (corrected r = `r format_decimal(corrected["Docility"])`), Adaptability (`r format_decimal(corrected["Adaptability"])`) and Resourcefulness (`r format_decimal(corrected["Resourcefulness"])`) are the furthest from their originals.
+
+## Is Conscientiousness One Factor or Two?
+
+### The six facets alone
+
+Methodicalness has the facets Conservatism, Deliberateness and Orderliness, Industriousness has Achievement-Striving, Resourcefulness and Playfulness. The last one is keyed the other way: the 6FPQ facet is Seriousness, and the IPIP scale counts play. It is reversed from here on and called Seriousness.
+
+```{r facets}
+scores <- inventory$scores
+scores$Playfulness <- 6 - scores$Playfulness
+names(scores)[names(scores) == "Playfulness"] <- "Seriousness"
+domains <- inventory$scales$domain
+two_domains <- domains %in% c("Methodicalness", "Industriousness")
+set.seed(1)
+dimensions <- compute_dimensions(scores = scores[, two_domains], maximum = 2)
+generate_fit_table(dimensions = dimensions)
+```
+
+```{r two-factors, fig.height=3}
+two <- compute_factors(scores = scores[, two_domains], factors = 2, groups = domains[two_domains])
+plot_loadings(loadings = two$loadings, groups = domains[two_domains], title = "Two factors of the six facets")
+```
+
+```{r two-factors-values, include=FALSE}
+l2 <- two$loadings
+r <- cor(scores)
+```
+
+One factor fits badly. Two fit better, if not well, and parallel analysis (Horn, 1965) keeps `r dimensions$parallel`. They look like the two that the 6FPQ expects, and they correlate only `r format_decimal(two$phi[1, 2])`. (The test and the measures of fit are explained under [Formulas](#formulas).)
+
+Two of the facets don't fit in, though. Achievement-Striving is on both factors (`r format_decimal(l2["Achievement-Striving", "Industriousness"])` and `r format_decimal(l2["Achievement-Striving", "Methodicalness"])`). And Seriousness is in the wrong place: it goes with Methodicalness (`r format_decimal(l2["Seriousness", "Methodicalness"])`) and against Industriousness (`r format_decimal(l2["Seriousness", "Industriousness"])`). In these scales, people who get a lot done are, if anything, the more playful ones.
+
+### All 18 facets
+
+```{r six-factors, fig.height=6}
+facets <- domains != "Broad scales"
+set.seed(1)
+number <- compute_dimensions(scores = scores[, facets], maximum = 7)
+six <- compute_factors(scores = scores[, facets], factors = 6, groups = domains[facets])
+plot_loadings(loadings = six$loadings, groups = domains[facets], title = "Six factors of the 18 facets")
+```
+
+```{r six-factors-values, include=FALSE}
+l6 <- six$loadings
+```
+
+By the plan of the 6FPQ, the 18 facets have six factors. The tests don't agree on it: parallel analysis keeps `r number$parallel`, and the BIC is lowest with `r which.min(number$fits$bic)`. The plot shows six.
+
+Order and hard work are together here. Orderliness (`r format_decimal(l6["Orderliness", "Industriousness"])`) is on one factor with Achievement-Striving (`r format_decimal(l6["Achievement-Striving", "Industriousness"])`) and Resourcefulness (`r format_decimal(l6["Resourcefulness", "Industriousness"])`). The correlations say the same: Orderliness correlates `r format_decimal(r["Orderliness", "Achievement-Striving"])` with Achievement-Striving, more than with Deliberateness (`r format_decimal(r["Orderliness", "Deliberateness"])`) and Conservatism (`r format_decimal(r["Orderliness", "Conservatism"])`), the other facets of Methodicalness.
+
+What stands apart is caution. The factor of Methodicalness has Seriousness (`r format_decimal(l6["Seriousness", "Methodicalness"])`) and Deliberateness (`r format_decimal(l6["Deliberateness", "Methodicalness"])`) on one side and Adventurousness (`r format_decimal(l6["Adventurousness", "Methodicalness"])`) on the other. None of its own three facets has its largest loading on it.
+
+### The items of the broad scales
+
+The two broad scales correlate `r format_decimal(cor(scores)["Methodicalness", "Industriousness"])`, so they do measure different things. Which things, their 20 items can tell. Items marked with (-) are reversed.
+
+```{r items, fig.height=5}
+pair <- c("Methodicalness", "Industriousness")
+own <- inventory$key$label %in% pair
+answers <- as.data.frame(inventory$items[, own])
+names(answers) <- with(inventory$key[own, ], paste0(text, ifelse(key < 0, " (-)", "")))
+item_scale <- inventory$key$label[own]
+from_items <- compute_factors(scores = answers, factors = 2, groups = item_scale)
+plot_loadings(loadings = from_items$loadings, groups = item_scale, title = "Two factors of the 20 items")
+```
+
+```{r item-values, include=FALSE}
+working <- c("Work hard.", "Complete tasks successfully.", "Put little time and effort into my work. (-)")
+```
+
+The items of Industriousness about working well, such as *Work hard* and *Complete tasks successfully*, are on the factor of order (`r format_range(from_items$loadings[working, "Methodicalness"])`). What is left for the second factor is being busy: *Have too many things to do*, *Am under constant pressure*, no extra time and no slow pace. So the broad Industriousness scale stands apart because it asks how busy people are.
+
+### Two ways to a score
+
+Each of the two can be scored from its three facets or with its broad scale.
+
+```{r totals}
+totals <- sapply(pair, function(domain) rowMeans(scores[, domains == domain]))
+broad <- inventory$scores[, pair]
+generate_number_table(
+  values = data.frame(
+    pair,
+    sapply(pair, function(domain) compute_alpha(items = scores[, domains == domain])), alpha[pair],
+    diag(cor(totals, broad))
+  ),
+  headers = c(
+    "Factor", "Alpha of the three facets", "Alpha of the broad scale", "r of their total with the broad scale"
+  )
+)
+```
+
+```{r total-values, include=FALSE}
+r_totals <- cor(totals)[1, 2]
+r_broad <- cor(broad)[1, 2]
+```
+
+The three facets of Industriousness don't add up to a score, because Seriousness works against the other two. The broad scale does better. The two broad scales are also less alike (r = `r format_decimal(r_broad)`) than the two totals (`r format_decimal(r_totals)`).
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=8.4}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The Conscientiousness of the Big Five holds order and hard work too: it correlates `r format_decimal(b5["Orderliness", "Conscientiousness"])` with Orderliness and `r format_decimal(b5["Achievement-Striving", "Conscientiousness"])` with Achievement-Striving. It has less to do with the broad Industriousness scale (`r format_decimal(b5["Industriousness", "Conscientiousness"])`). All five domains together explain only `r format_decimal(r2["Industriousness"])` of this scale, so a Big Five questionnaire doesn't tell how busy people are.
+
+One more scale differs from its Big Five namesake. The six factors have no place for Emotional Stability, and much of it is in the broad Agreeableness scale, which correlates `r format_decimal(b5["Agreeableness", "Emotional Stability"])` with Emotional Stability and `r format_decimal(b5["Agreeableness", "Agreeableness"])` with the Agreeableness of the Big Five.
+
+## Women, Men and Age
+
+```{r differences, fig.height=5.4}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+Age tells the two broad scales apart. Methodicalness has nothing to do with it (r = `r format_decimal(age["Methodicalness"])`), while Industriousness is lower in older people (`r format_decimal(age["Industriousness"])`). Most of its items ask about work or being busy, so retirement may be a part of this. Women and men differ in neither. The largest differences are in Self-Sufficiency (d = `r format_decimal(d["Self-Sufficiency"])`, men higher) and Culture (`r format_decimal(d["Culture"])`, women higher).
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their scale (%s)", nrow(items), format_range(items$own)),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `Same as the original` = sprintf("Corrected correlations %s", format_range(corrected)),
+  `The six facets alone` = sprintf("Two factors that correlate %s", format_decimal(two$phi[1, 2])),
+  `All 18 facets` = "Order and hard work share a factor; caution stands apart",
+  `Items of the broad scales` = "Hard work goes with order; being busy stands apart",
+  `Playfulness, reversed to Seriousness` = "Not a part of Industriousness",
+  `Conscientiousness of the Big Five` = sprintf(
+    "Correlates %s with Orderliness and %s with Achievement-Striving",
+    format_decimal(b5["Orderliness", "Conscientiousness"]),
+    format_decimal(b5["Achievement-Striving", "Conscientiousness"])
+  )
+)
+```
+
+In these scales order and hard work are one factor, as in the Big Five. Read the broad Industriousness scale as a measure of how busy people are, and don't add up the three facets of Industriousness.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+{{< include _escs_fit.md >}}
+
+## References
+
+**Goldberg, L. R., Johnson, J. A., Eber, H. W., Hogan, R., Ashton, M. C., Cloninger, C. R., & Gough, H. G. (2006).** The International Personality Item Pool and the future of public-domain personality measures. *Journal of Research in Personality*, *40*(1), 84-96.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Hu, L., & Bentler, P. M. (1999).** Cutoff criteria for fit indexes in covariance structure analysis: Conventional criteria versus new alternatives. *Structural Equation Modeling*, *6*(1), 1-55.
+
+**Jackson, D. N., Paunonen, S. V., Fraboni, M., & Goffin, R. D. (1996).** A five-factor versus six-factor model of personality structure. *Personality and Individual Differences*, *20*(1), 33-45.
+
+**Jackson, D. N., Paunonen, S. V., & Tremblay, P. F. (2000).** *Six Factor Personality Questionnaire manual*. Sigma Assessment Systems.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+{{< include _escs_source.md >}}

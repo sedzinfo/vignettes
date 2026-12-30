@@ -1,0 +1,233 @@
+---
+title: "IPIP-NEO Domains (50 Items) Validation: Do Two Big Fives Agree?"
+description: "Two 50-item measures of the Big Five in the same people: the IPIP version of the NEO-PI-R domains against the scales of the lexical Big Five."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+There are two Big Fives. One comes from the adjectives of everyday language (Goldberg, 1992), the other from questionnaires: the Five-Factor Model of the **NEO-PI-R** (Costa & McCrae, 1992). Their names are nearly the same, and many articles treat the two as one.
+
+The International Personality Item Pool has a 50-item set for each: the [scales of the NEO domains](https://ipip.ori.org/newNEODomainsKey.htm), validated here, and the [IPIP-50](VALIDATION_OCEAN.rmd) of the lexical Big Five. The two are often mixed up. The same people answered both. **Do two Big Fives agree, or do they only share their names?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "neopird10")
+```
+
+{{< include _escs.md >}}
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=3}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+## Reliability
+
+```{r reliability}
+reliability <- compute_reliability(inventory = inventory)
+generate_reliability_table(reliability = reliability, r_header = "r with NEO-PI-R")
+```
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+*Alpha* and *omega* come from this sample (see [Formulas](#formulas)), *published alpha* from the IPIP site. The last two columns are the published correlation with the domain of the NEO-PI-R, and the same correlation without unreliability.
+
+## Do Two Big Fives Agree?
+
+### Scale against scale
+
+The two sets have `r sum(inventory$key$code %in% key$code[key$inventory == "big5domain10"])` items in common, and an item correlates perfectly with itself. The fair comparison leaves the shared items out on both sides.
+
+```{r lexical}
+lexical <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "big5domain10")
+lexical_items <- lexical$items[match(inventory$people$id, lexical$people$id), ]
+correlate_domains <- function(shared) {
+  r <- sapply(lexical$scales$label, function(column) {
+    sapply(inventory$scales$label, function(row) {
+      a <- inventory$key$label == row
+      b <- lexical$key$label == column
+      both <- if (shared) character(0) else intersect(inventory$key$code[a], lexical$key$code[b])
+      return(cor(
+        rowMeans(inventory$items[, a & !inventory$key$code %in% both], na.rm = TRUE),
+        rowMeans(lexical_items[, b & !lexical$key$code %in% both], na.rm = TRUE)
+      ))
+    })
+  })
+  return(
+    r[, c("Emotional Stability", "Extraversion", "Intellect/Imagination", "Agreeableness", "Conscientiousness")]
+  )
+}
+r <- correlate_domains(shared = FALSE)
+```
+
+```{r correlations, fig.height=3.6}
+plot_loadings(
+  loadings = r, title = "NEO domains (rows) and lexical Big Five (columns), without shared items",
+  threshold = 0.1, name = "r"
+)
+```
+
+```{r correlation-values, include=FALSE}
+same <- setNames(abs(diag(r)), rownames(r))
+all_items <- setNames(abs(diag(correlate_domains(shared = TRUE))), rownames(r))
+other <- abs(r)
+diag(other) <- NA
+```
+
+This is the logic of Campbell and Fiske (1959): two measures of one trait should correlate highly, and measures of different traits should not. The five matching pairs on the diagonal are the highest value of their row and of their column. Neuroticism (`r format_decimal(same["Neuroticism"])`, with Emotional Stability reversed) and Extraversion (`r format_decimal(same["Extraversion"])`) agree best, and Agreeableness least (`r format_decimal(same["Agreeableness"])`). With the shared items the same five correlations would look like `r format_range(all_items)`.
+
+Agreeableness also has the largest correlation off the diagonal: the NEO version goes with Emotional Stability (`r format_decimal(r["Agreeableness", "Emotional Stability"])`) nearly as much as with the lexical Agreeableness.
+
+### Ten scales, five factors
+
+```{r loadings, fig.height=4}
+lexical_scores <- lexical$scores[match(inventory$people$id, lexical$people$id), ]
+lexical_scores$`Emotional Stability` <- 6 - lexical_scores$`Emotional Stability`
+names(lexical_scores)[4] <- "Emotional Stability, reversed"
+both <- cbind(
+  setNames(inventory$scores, paste("NEO", inventory$scales$label)),
+  setNames(lexical_scores, paste("Lexical", names(lexical_scores)))
+)
+both <- both[, c(1, 9, 2, 6, 3, 10, 4, 7, 5, 8)]
+domains <- inventory$scales$label
+factors <- compute_factors(scores = both, factors = 5, groups = rep(domains, each = 2))
+plot_loadings(loadings = factors$loadings, title = "Five factors of the ten scales")
+```
+
+Together the ten scales make five clean pairs: each factor has one NEO scale and its lexical partner. (The shared items are in the scores here, which helps.) At the level of the five broad factors the two models agree.
+
+### Same name, other questions
+
+```{r content, echo=FALSE}
+own_items <- function(source, scale) {
+  codes <- lexical$key$code
+  if (identical(source, lexical)) codes <- inventory$key$code
+  rows <- source$key$label == scale & !source$key$code %in% codes
+  paste(source$key$text[rows], collapse = " ")
+}
+partners <- c(
+  "Emotional Stability", "Extraversion", "Intellect/Imagination", "Agreeableness",
+  "Conscientiousness"
+)
+knitr::kable(
+  data.frame(
+    paste0(domains, ifelse(domains == partners, "", paste0(" (", partners, ")"))),
+    vapply(domains, function(scale) own_items(source = inventory, scale = scale), character(1)),
+    vapply(partners, function(scale) own_items(source = lexical, scale = scale), character(1))
+  ),
+  row.names = FALSE, col.names = c("Domain", "Only in the NEO version", "Only in the lexical version")
+)
+```
+
+The items show where the two part:
+
+- **Agreeableness.** The NEO version is about trust and not hurting people (*Get back at others*, *Have a sharp tongue*, *Suspect hidden motives in others*, all reversed). The lexical one is about sympathy (*Have a soft heart*, *Feel others' emotions*). Anger belongs to the first, so it leans on Emotional Stability.
+- **Openness or Intellect.** The NEO version asks about art, philosophy and voting for liberal candidates, the lexical one about vocabulary, quick understanding and good ideas.
+- **Neuroticism.** The NEO version adds disliking oneself and feeling down, the lexical one irritation and changing moods.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=2.9}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The 100 lexical items give the same picture as the 50 above. NEO Agreeableness is again divided between Agreeableness (`r format_decimal(b5["Agreeableness", "Agreeableness"])`) and Emotional Stability (`r format_decimal(b5["Agreeableness", "Emotional Stability"])`).
+
+## Women, Men and Age
+
+```{r differences, fig.height=2.8}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+```{r lexical-differences, include=FALSE}
+d_lexical <- with(
+  subset(compute_differences(inventory = lexical), measure == "women - men (d)"),
+  setNames(estimate, label)
+)
+```
+
+The choice of a Big Five changes results. In Agreeableness women score `r format_decimal(d["Agreeableness"])` standard deviations higher than men with the NEO version and `r format_decimal(d_lexical["Agreeableness"])` with the lexical one. In the fifth domain, women are higher in Openness (`r format_decimal(d["Openness"])`) and men in Intellect/Imagination (`r format_decimal(d_lexical["Intellect/Imagination"])`): the sign flips with the questionnaire.
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All 50 items correlate with their scale (%s)", format_range(items$own)),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `Agreement of the two` = sprintf(
+    "Matching scales correlate %s without shared items; Agreeableness is the weakest", format_range(same)
+  ),
+  `Joint factors` = "Five clean pairs",
+  `Different content` = "Agreeableness (trust or sympathy) and the fifth domain (art and politics or ideas and words)",
+  `Women and men` = "The difference in the fifth domain changes its sign with the questionnaire"
+)
+```
+
+The two sets measure the same five broad factors, and different halves of two of them. Say which one you used, and don't compare the scores of one with the norms of the other.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+## References
+
+**Campbell, D. T., & Fiske, D. W. (1959).** Convergent and discriminant validation by the multitrait-multimethod matrix. *Psychological Bulletin*, *56*(2), 81-105.
+
+**Costa, P. T., Jr., & McCrae, R. R. (1992).** *Revised NEO Personality Inventory (NEO-PI-R) and NEO Five-Factor Inventory (NEO-FFI) professional manual*. Psychological Assessment Resources.
+
+**Goldberg, L. R. (1992).** The development of markers for the Big-Five factor structure. *Psychological Assessment*, *4*(1), 26-42.
+
+{{< include _escs_source.md >}}

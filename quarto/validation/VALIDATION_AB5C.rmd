@@ -1,0 +1,277 @@
+---
+title: "AB5C Validation: Do 45 Facets Sit Where the Circumplex Puts Them?"
+description: "The 45 facets of the IPIP AB5C inventory in the Eugene-Springfield Community Sample: reliability, five factors, and the place of each facet on its circle."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+Few traits belong to one of the Big Five alone. Most are blends: friendliness is Extraversion with some Agreeableness, and leadership is Extraversion with some Intellect. Hofstee, de Raad and Goldberg (1992) turned this into a model, the **Abridged Big Five Dimensional Circumplex** (AB5C). Each trait is described by the two factors it depends on most. Every pair of factors makes a circle, ten circles in all, and each circle is cut into twelve sectors of 30 degrees.
+
+The [IPIP version](https://ipip.ori.org/newAB5CKey.htm) has 45 facets, nine for each factor: one pure facet and eight blends, one for each side of the other four factors. *I+/II+*, for example, is Friendliness: high in factor I (Extraversion) first and in factor II (Agreeableness) second. The model makes a claim that few inventories make: it says in advance where every scale should be. **Do the 45 facets sit where the circumplex puts them?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "ab5c")
+```
+
+{{< include _escs.md >}}
+
+The items of each facet were chosen by where they fell between the five factors, with the answers of this same community sample. The positions below are therefore a check of the scales more than a test of the model.
+
+One item of Reflection, *Enjoy the beauty of nature*, was not given to this sample. Its opposite, *Am rarely aware of the natural beauty in the environment*, takes its place and is reversed.
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=9.5}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+About half of the items are closer to another facet than to their own. In this inventory that is no fault: neighbors on a circle share a factor, and the facets were meant to blend into each other. It does mean that 45 scores are far less than 45 separate pieces of information.
+
+## Reliability
+
+```{r reliability}
+reliability <- compute_reliability(inventory = inventory)
+generate_reliability_table(reliability = reliability)
+```
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+*Alpha* and *omega* come from this sample (see [Formulas](#formulas)), *published alpha* from the IPIP site.
+
+## Do the Facets Sit Where They Should?
+
+### Five factors behind 45 facets
+
+```{r nfactors, fig.height=3.2}
+set.seed(1)
+dimensions <- compute_dimensions(scores = inventory$scores)
+plot_dimensions(dimensions = dimensions)
+```
+
+Parallel analysis keeps `r dimensions$parallel` factors, and the sixth eigenvalue is far below the fifth. The circles need factors that don't correlate, so the five are rotated with varimax.
+
+```{r efa}
+factors <- compute_factors(
+  scores = inventory$scores, factors = 5, groups = inventory$scales$domain, rotate = "varimax"
+)
+```
+
+### One circle as an example
+
+The code of a facet tells where it should be. The first factor is the primary one, the second pulls it to one side by about 30 degrees.
+
+```{r positions}
+roman <- c(
+  I = "Extraversion", II = "Agreeableness", III = "Conscientiousness", IV = "Emotional Stability",
+  V = "Intellect"
+)
+code <- sub(" vs.*", "", inventory$scales$facet_code) # such as I+/II-
+poles <- do.call(rbind, strsplit(code, "/"))
+primary <- unname(roman[sub("[+-]", "", poles[, 1])])
+secondary <- unname(roman[sub("[+-]", "", poles[, 2])])
+side <- ifelse(grepl("-", poles[, 2], fixed = TRUE), -1, 1)
+loadings <- factors$loadings
+row <- seq_len(nrow(loadings))
+positions <- data.frame(
+  domain = inventory$scales$domain, label = inventory$scales$label, code = code,
+  first = loadings[cbind(row, match(primary, colnames(loadings)))],
+  second = side * loadings[cbind(row, match(secondary, colnames(loadings)))]
+)
+positions$angle <- atan2(positions$second, positions$first) * 180 / pi
+```
+
+```{r circle, fig.height=5.6}
+library(ggplot2)
+
+pair <- c("Extraversion", "Agreeableness")
+shown <- primary %in% pair & secondary %in% pair
+facets <- data.frame(x = loadings[shown, pair[1]], y = loadings[shown, pair[2]], code = code[shown])
+facets$label <- paste0(rownames(loadings)[shown], "\n", facets$code)
+facets$left <- facets$x < 0.2
+turn <- seq(0, 2 * pi, length.out = 200)
+borders <- (seq(0, 330, 30) + 15) * pi / 180
+ggplot(facets, aes(x = x, y = y)) +
+  geom_path(data = data.frame(x = cos(turn), y = sin(turn)), color = "grey60") +
+  geom_segment(
+    data = data.frame(x = cos(borders), y = sin(borders)), aes(xend = 0, yend = 0), color = "grey85"
+  ) +
+  geom_segment(aes(xend = 0, yend = 0), color = "#2a78d6", linewidth = 0.7) +
+  geom_point(color = "#2a78d6", size = 2.5) +
+  geom_text(
+    aes(x = x + ifelse(left, -0.04, 0.04), label = label, hjust = ifelse(left, 1, 0)),
+    size = 2.8, lineheight = 0.9
+  ) +
+  coord_equal(xlim = c(-1.1, 1.3), ylim = c(-1, 1)) +
+  labs(
+    x = "loading on Extraversion (I)", y = "loading on Agreeableness (II)",
+    title = "The circle of Extraversion and Agreeableness"
+  ) +
+  generate_theme()
+```
+
+The gray lines are the borders of the twelve sectors. *Gregariousness* and *Understanding* are the pure facets, close to the axes. *Friendliness*, *Warmth*, *Provocativeness* and *Cooperation* are the blends, and each lies in its own sector or close to it.
+
+### All 40 blends
+
+```{r angles, fig.height=8.5}
+blends <- positions[primary != secondary, ]
+blends$name <- factor(paste0(blends$label, " (", blends$code, ")"))
+blends$name <- factor(blends$name, levels = rev(as.character(blends$name)))
+blends$domain <- factor(blends$domain, levels = roman)
+ggplot(blends, aes(x = angle, y = name)) +
+  annotate("rect", xmin = 15, xmax = 45, ymin = -Inf, ymax = Inf, fill = "#2a78d6", alpha = 0.12) +
+  geom_vline(xintercept = 30, color = "grey60") +
+  geom_point(color = "#2a78d6", size = 2.2) +
+  facet_grid(domain ~ ., scales = "free_y", space = "free_y") +
+  scale_x_continuous(breaks = seq(0, 60, 15), limits = c(0, 60)) +
+  labs(
+    x = "angle from the primary toward the secondary factor (degrees)", y = NULL,
+    title = "Where the 40 blends are", subtitle = "Blue: the sector that the model gives them"
+  ) +
+  generate_theme() +
+  theme(strip.text.y = element_text(angle = 0, size = 8, hjust = 0))
+```
+
+```{r position-values, include=FALSE}
+size <- abs(loadings)
+largest <- colnames(loadings)[apply(size, 1, which.max)]
+top_two <- vapply(row, function(i) {
+  setequal(colnames(loadings)[order(-size[i, ])[1:2]], c(primary[i], secondary[i]))
+}, logical(1))
+blend <- primary != secondary
+inside <- blends$angle >= 15 & blends$angle <= 45
+```
+
+They do sit where they should:
+
+- The primary factor is right for `r sum(largest == primary)` of the 45 facets: their largest loading is on it. The exceptions are `r format_list(rownames(loadings)[largest != primary])`, which lean a little more to their second factor.
+- The second factor pulls in the right direction for `r format_count(blends$second > 0)` blends. For `r sum(top_two[blend])` of them the two factors of the code are the two largest of the five.
+- The angle is right for `r sum(inside)` of the 40: they are inside their sector. The average angle is `r round(mean(blends$angle))` degrees, and the center of the sector is 30.
+
+### What the five factors leave out
+
+```{r specific}
+reliability$explained <- rowSums(loadings^2)
+reliability$specific <- reliability$alpha - reliability$explained
+specific <- head(reliability[order(-reliability$specific), c("label", "alpha", "explained", "specific")], 6)
+generate_number_table(
+  values = specific, headers = c("Facet", "Alpha", "Explained by the five factors", "Reliable rest")
+)
+```
+
+The five factors explain `r format_decimal(mean(reliability$explained))` of a facet on average, and `r format_decimal(mean(reliability$alpha))` of it is reliable. So only `r format_decimal(mean(reliability$specific))` is a stable part of its own. The table has the six facets with the most. For the pure facet Conscientiousness or for Sympathy next to nothing is left: their scores can be guessed from the Big Five.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=13}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+Here the Big Five are the 100 items of the IPIP, a different set of factors from the ones above. The pattern is the same: strong colors on the primary factor and weaker ones on the secondary.
+
+## Women, Men and Age
+
+```{r differences, fig.height=9}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+```{r difference-values, include=FALSE}
+d <- sort(d, decreasing = TRUE)
+```
+
+The facets show what a domain score averages out. Women are higher in all nine Agreeableness facets, from `r format_decimal(min(d[inventory$scales$label[inventory$scales$domain == "Agreeableness"]]))` to `r format_decimal(max(d))` in `r names(d)[1]`, the largest difference of all. In Extraversion, women are higher in Friendliness (`r format_decimal(d["Friendliness"])`) and men in Provocativeness (`r format_decimal(d["Provocativeness"])`). In Emotional Stability, men are much higher in Imperturbability (`r format_decimal(d["Imperturbability"])`) and women in Calmness (`r format_decimal(d["Calmness"])`).
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their facet (%s)", nrow(items), format_range(items$own)),
+  Reliability = sprintf("Alpha %s", format_range(alpha)),
+  `Number of factors` = sprintf("Parallel analysis keeps %d factors, the Big Five", dimensions$parallel),
+  `Primary factor` = sprintf("Right for %d of 45 facets", sum(largest == primary)),
+  `Secondary factor` = sprintf("Right direction for %s blends", format_count(blends$second > 0)),
+  `Angle` = sprintf(
+    "%d of 40 blends in their sector, average %d degrees", sum(inside), round(mean(blends$angle))
+  ),
+  `Beyond the five factors` = sprintf(
+    "%s of a facet's variance on average", format_decimal(mean(reliability$specific))
+  )
+)
+```
+
+The scales do what the model asks of them. Use the AB5C to see which mix of the Big Five a result comes from, not as 45 separate traits.
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+{{< include _escs_factors.md >}}
+
+The *angle* of a facet in its circle, from its loading $\lambda_1$ on the primary factor and its loading $\lambda_2$ on the secondary one (with the sign turned around when the facet belongs on the negative side):
+
+$$\theta = \arctan \frac{\lambda_2}{\lambda_1}$$
+
+## References
+
+**Goldberg, L. R. (1999).** A broad-bandwidth, public domain, personality inventory measuring the lower-level facets of several five-factor models. In I. Mervielde, I. Deary, F. De Fruyt, & F. Ostendorf (Eds.), *Personality Psychology in Europe* (Vol. 7, pp. 7-28). Tilburg University Press.
+
+**Hofstee, W. K. B., de Raad, B., & Goldberg, L. R. (1992).** Integration of the Big Five and circumplex approaches to trait structure. *Journal of Personality and Social Psychology*, *63*(1), 146-163.
+
+**Horn, J. L. (1965).** A rationale and test for the number of factors in factor analysis. *Psychometrika*, *30*(2), 179-185.
+
+**Velicer, W. F. (1976).** Determining the number of components from the matrix of partial correlations. *Psychometrika*, *41*(3), 321-327.
+
+{{< include _escs_source.md >}}

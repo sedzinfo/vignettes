@@ -1,0 +1,291 @@
+---
+title: "IPIP-NEO-120 (Maples) Validation: Two Ways to Shorten 300 Items"
+description: "The 120-item IPIP-NEO of Maples and colleagues next to Johnson's in the Eugene-Springfield Community Sample: reliability, coverage of each facet, five factors and sex differences."
+author: ""
+---
+
+```{r options, echo=FALSE, warning=FALSE, message=FALSE}
+directory <- if (rstudioapi::isAvailable()) paste0(dirname(rstudioapi::getActiveDocumentContext()$path), "/") else ""
+source(paste0(directory, "R/code_options.R"))
+source(paste0(directory, "R/code_ipip.R"))
+knitr::opts_chunk$set(cache = FALSE)
+```
+
+## Description
+
+The [IPIP-NEO-300](VALIDATION_IPIPNEO300.rmd) measures the 30 facets of the NEO-PI-R with ten items each. Two studies cut it down to four items per facet. Johnson (2014) developed his form with the answers of 21,588 people on the Internet. It has [a page of its own](VALIDATION_IPIPNEO120.rmd) on this site. Maples, Guan, Carter and Miller (2014) chose their items with item response theory ([scoring key](https://ipip.ori.org/30FacetNEO-PI-RItems_Maples_etal.htm)).
+
+This page validates Maples' form and compares it with Johnson's. **Does it matter which four items stand for a facet?**
+
+### Data
+
+```{r load}
+load("data/df_escs.rda")
+key <- read.csv("data/escs_key.csv", stringsAsFactors = FALSE)
+scales <- read.csv("data/escs_scales.csv", stringsAsFactors = FALSE)
+inventory <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "mneopirf")
+```
+
+{{< include _escs.md >}}
+
+## Item List
+
+<details>
+<summary>Show the `r nrow(inventory$key)` items with their scale and direction</summary>
+
+```{r itemlist, echo=FALSE}
+generate_item_table(inventory = inventory)
+```
+
+</details>
+
+## Checking the Scoring Key
+
+If an item is keyed in the wrong direction, its correlation with the rest of its scale is negative.
+
+```{r keycheck, fig.height=7}
+items <- compute_items(inventory = inventory)
+plot_items(items = items)
+```
+
+The correlations of the `r nrow(items)` items go from `r format_range(items$own)`, so none is keyed in the wrong direction, and `r format_count(items$own > abs(items$other))` correlate more with their own scale than with any other scale of the inventory. The five weakest:
+
+```{r weakitems, echo=FALSE}
+generate_weak_item_table(items = items)
+```
+
+## Reliability
+
+```{r reliability, fig.height=7}
+reliability <- compute_reliability(inventory = inventory)
+plot_reliability(reliability = reliability, original = "NEO-PI-R")
+```
+
+<details>
+<summary>Show the reliability of the `r nrow(reliability)` scales</summary>
+
+```{r reliability-table, echo=FALSE}
+generate_reliability_table(reliability = reliability)
+```
+
+</details>
+
+*Alpha* and *omega* come from this sample, *published alpha* from the IPIP site. *Original alpha* is the published reliability of the original scale, *r with original* the correlation of the two scales in this sample, as published, and *corrected r* the same correlation without the unreliability of the two scales (see [Formulas](#formulas)).
+
+```{r reliability-values, include=FALSE}
+alpha <- with(reliability, setNames(alpha, label))
+corrected <- with(reliability, setNames(r_corrected, label))
+```
+
+Four items can't be as reliable as the eight of a NEO-PI-R facet. The average alpha is `r format_decimal(mean(alpha))` against `r format_decimal(mean(reliability$original_alpha))`. The corrected correlations (`r format_range(corrected)`) show that most facets still measure nearly the same as the original. Emotionality is the lowest, and we come back to it below.
+
+## Does It Matter Which Four?
+
+### What the two forms share
+
+```{r forms}
+full <- compute_inventory(data = df_escs, key = key, scales = scales, inventory = "neopirf")
+johnson <- key$code[key$inventory == "jneopirf"]
+in_maples <- full$key$code %in% inventory$key$code
+in_johnson <- full$key$code %in% johnson
+facets <- full$scales$label
+shared <- table(factor(full$key$label, levels = facets)[in_maples & in_johnson])
+```
+
+```{r shared-table, echo=FALSE}
+groups <- split(names(shared), factor(shared, levels = 4:1))
+knitr::kable(
+  data.frame(names(groups), lengths(groups), sapply(groups, format_list)),
+  row.names = FALSE, align = "rrl", col.names = c("Items in common", "Facets", "Which")
+)
+```
+
+Of their 120 items, `r sum(shared)` are the same and `r 120 - sum(shared)` are different. In `r sum(shared == 4)` facets the two forms are identical.
+
+### Reliability
+
+```{r alphas, fig.height=7}
+compute_form <- function(chosen) {
+  result <- sapply(facets, function(facet) {
+    compute_alpha(items = full$items[, full$key$label == facet & chosen])
+  })
+  return(result)
+}
+alphas <- data.frame(
+  facet = facets, `Maples (4 items)` = compute_form(chosen = in_maples),
+  `Johnson (4 items)` = compute_form(chosen = in_johnson), `all ten items` = compute_form(chosen = TRUE),
+  check.names = FALSE
+)
+plot_comparison(
+  values = alphas, x = "Cronbach's alpha",
+  title = "Reliability of the two short forms and the long one"
+)
+```
+
+(Where only one of the two colors shows, the forms have the same items.)
+
+Neither form wins. The average alpha is `r format_decimal(mean(alphas[[2]]))` for Maples' form and `r format_decimal(mean(alphas[[3]]))` for Johnson's, and both lose about as much against the ten items (`r format_decimal(mean(alphas[[4]]))`). For single facets the forms can be far apart, though: `r format_decimal(alphas["Self-Discipline", 2])` and `r format_decimal(alphas["Self-Discipline", 3])` for Self-Discipline, `r format_decimal(alphas["Emotionality", 2])` and `r format_decimal(alphas["Emotionality", 3])` for Emotionality.
+
+### A high alpha is not everything
+
+Items agree with each other most when they all ask the same thing. In these two facets, Maples' form has a much higher alpha than Johnson's:
+
+```{r wording, echo=FALSE}
+show <- c("Self-Discipline", "Emotionality")
+table <- do.call(rbind, lapply(show, function(facet) {
+  own <- full$key$label == facet
+  sign <- ifelse(full$key$key == 1, "", " (-)")
+  return(data.frame(
+    facet = facet, maples = paste0(full$key$text, sign)[own & in_maples],
+    johnson = paste0(full$key$text, sign)[own & in_johnson]
+  ))
+}))
+table$facet[duplicated(table$facet)] <- ""
+knitr::kable(table, col.names = c("Facet", "Maples", "Johnson"))
+```
+
+All four of Maples' Self-Discipline items are about getting started. Johnson's also ask about carrying out plans, being prepared and wasting time. A narrow scale has a higher alpha, but it covers less of the facet.
+
+The items that neither form uses are a test of that. They belong to the facet too, so four good items should agree with them.
+
+```{r coverage, fig.height=7}
+rest <- !in_maples & !in_johnson
+score_form <- function(chosen) {
+  result <- sapply(facets, function(facet) {
+    rowMeans(full$items[, full$key$label == facet & chosen, drop = FALSE], na.rm = TRUE)
+  })
+  return(as.data.frame(result))
+}
+scores <- lapply(list(maples = in_maples, johnson = in_johnson, rest = rest), score_form)
+coverage <- data.frame(
+  facet = facets, `Maples` = diag(cor(scores$maples, scores$rest)),
+  `Johnson` = diag(cor(scores$johnson, scores$rest))
+)
+plot_comparison(
+  values = coverage, x = "correlation with the unused items of the facet",
+  title = "How well four items stand for the rest"
+)
+```
+
+```{r coverage-values, include=FALSE}
+rownames(coverage) <- facets
+forms <- diag(cor(scores$maples, scores$johnson))
+names(forms) <- facets
+```
+
+Again the averages are the same (`r format_decimal(mean(coverage$Maples))` and `r format_decimal(mean(coverage$Johnson))`). In Emotionality, the scale with the lower alpha is the better one here: Johnson's items correlate `r format_decimal(coverage["Emotionality", "Johnson"])` with the rest of the facet, Maples' `r format_decimal(coverage["Emotionality", "Maples"])`. For Self-Discipline it is a draw (`r format_decimal(coverage["Self-Discipline", "Johnson"])` and `r format_decimal(coverage["Self-Discipline", "Maples"])`), and for Cheerfulness it is the other way around: Maples' items have the lower alpha (`r format_decimal(alphas["Cheerfulness", 2])` against `r format_decimal(alphas["Cheerfulness", 3])`) and stand better for the rest (`r format_decimal(coverage["Cheerfulness", "Maples"])` against `r format_decimal(coverage["Cheerfulness", "Johnson"])`).
+
+### Domains and factors
+
+```{r domains}
+domains <- full$scales$domain
+compute_domains <- function(scores) {
+  result <- sapply(unique(domains), function(domain) rowMeans(scores[, domains == domain]))
+  return(result)
+}
+factors <- lapply(list(full = full$scores, maples = scores$maples, johnson = scores$johnson), function(x) {
+  compute_factors(scores = x, factors = 5, groups = domains)
+})
+compute_congruence <- function(x, y) {
+  result <- colSums(x * y) / sqrt(colSums(x^2) * colSums(y^2))
+  return(result)
+}
+congruence <- sapply(factors[-1], function(x) compute_congruence(x = x$loadings, y = factors$full$loadings))
+```
+
+```{r domain-table, echo=FALSE}
+same <- diag(cor(compute_domains(scores = scores$maples), compute_domains(scores = scores$johnson)))
+values <- data.frame(
+  domain = unique(domains), same = same, maples = congruence[, "maples"], johnson = congruence[, "johnson"]
+)
+generate_number_table(
+  values = values,
+  headers = c(
+    "Domain", "Scores: Maples with Johnson (r)", "Factors: Maples with the 300 items (congruence)",
+    "Factors: Johnson with the 300 items (congruence)"
+  )
+)
+```
+
+For the five domains, the choice of items hardly matters. The scores of the two forms correlate `r format_range(same)`. The five factors of the facets are the same as with all 300 items: the congruence of their loadings is `r format_range(congruence)`, where 1 means the same pattern. Maples' form has `r sum(factors$maples$own)` of the 30 facets on the factor of their own domain, Johnson's `r sum(factors$johnson$own)`, and the 300 items `r sum(factors$full$own)`.
+
+For single facets it can matter. The two forms correlate `r format_decimal(mean(forms))` on average, but only `r format_decimal(forms["Self-Consciousness"])` for Self-Consciousness, where they share one item.
+
+## The Big Five Behind the Scales
+
+The same people rated the 100 Big Five items of the [IPIP-100](VALIDATION_IPIP100.rmd). Items that a scale shares with the Big Five are left out of the Big Five scores.
+
+```{r big-five, fig.height=7.8}
+big_five <- compute_big_five(inventory = inventory, data = df_escs, key = key, scales = scales)
+plot_big_five(big_five = big_five)
+```
+
+```{r big-five-values, include=FALSE}
+b5 <- as.matrix(big_five[, 3:7])
+rownames(b5) <- big_five$label
+r2 <- with(big_five, setNames(r_squared, label))
+```
+
+The pattern is that of [all 300 items](VALIDATION_IPIPNEO300.rmd). Friendliness (`r format_decimal(r2["Friendliness"])`) and Depression (`r format_decimal(r2["Depression"])`) are closest to the Big Five, Excitement-Seeking (`r format_decimal(r2["Excitement-Seeking"])`) and Liberalism (`r format_decimal(r2["Liberalism"])`) are furthest away. The shares are a little lower than with ten items, because four items measure less exactly.
+
+## Women, Men and Age
+
+```{r differences, fig.height=7}
+differences <- compute_differences(inventory = inventory)
+plot_differences(differences = differences)
+```
+
+On the left, a point to the right of zero means that women score higher, in standard deviations. On the right, it means that older people do.
+
+```{r differences-values, include=FALSE}
+d <- with(subset(differences, measure == "women - men (d)"), setNames(estimate, label))
+age <- with(subset(differences, measure == "age (r)"), setNames(estimate, label))
+```
+
+```{r differences-full, include=FALSE}
+long <- subset(compute_differences(inventory = full), measure == "women - men (d)")
+top <- head(sort(d, decreasing = TRUE), 3)
+```
+
+The largest differences are in `r format_list(sprintf("%s (%s)", names(top), format_decimal(top)))`, where women score higher, and in Excitement-Seeking (`r format_decimal(d["Excitement-Seeking"])`), where men do. The long form gives the same picture: the 30 differences of the two versions correlate `r format_decimal(cor(d, long$estimate))`.
+
+## Summary
+
+```{r summary, echo=FALSE}
+generate_summary_table(
+  `Scoring key` = sprintf("All %d items correlate with their facet (%s)", nrow(items), format_range(items$own)),
+  `Same items` = sprintf("%d of 120; %d facets are identical in the two forms", sum(shared), sum(shared == 4)),
+  Reliability = sprintf(
+    "Average alpha %s, Johnson %s, ten items %s", format_decimal(mean(alphas[[2]])),
+    format_decimal(mean(alphas[[3]])), format_decimal(mean(alphas[[4]]))
+  ),
+  Coverage = sprintf(
+    "Correlation with the unused items %s, Johnson %s", format_decimal(mean(coverage$Maples)),
+    format_decimal(mean(coverage$Johnson))
+  ),
+  Domains = sprintf("The two forms correlate %s", format_range(same)),
+  Facets = sprintf("The two forms correlate %s", format_range(forms))
+)
+```
+
+The two forms are equally good on average, and for the five domains you can use either. If you study a single facet, read its four items first: they decide which part of the facet you measure. Johnson's form has one practical advantage, the answers of 619,150 people that he shared for comparison ([IPIP-NEO-120](VALIDATION_IPIPNEO120.rmd)).
+
+{{< include _escs_formulas.md >}}
+
+{{< include _escs_model.md >}}
+
+The congruence of two columns of loadings $x$ and $y$ over the 30 facets:
+
+$$\phi = \frac{\sum_i x_i y_i}{\sqrt{\sum_i x_i^2 \; \sum_i y_i^2}}$$
+
+## References
+
+**Costa, P. T., Jr., & McCrae, R. R. (1992).** *Revised NEO Personality Inventory (NEO-PI-R) and NEO Five-Factor Inventory (NEO-FFI) professional manual*. Psychological Assessment Resources.
+
+**Goldberg, L. R. (1999).** A broad-bandwidth, public domain, personality inventory measuring the lower-level facets of several five-factor models. In I. Mervielde, I. Deary, F. De Fruyt, & F. Ostendorf (Eds.), *Personality psychology in Europe* (Vol. 7, pp. 7-28). Tilburg University Press.
+
+**Johnson, J. A. (2014).** Measuring thirty facets of the Five Factor Model with a 120-item public domain inventory: Development of the IPIP-NEO-120. *Journal of Research in Personality*, *51*, 78-89.
+
+**Maples, J. L., Guan, L., Carter, N. T., & Miller, J. D. (2014).** A test of the International Personality Item Pool representation of the Revised NEO Personality Inventory and development of a 120-item IPIP-based measure of the Five-Factor Model. *Psychological Assessment*, *26*(4), 1070-1084.
+
+{{< include _escs_source.md >}}
